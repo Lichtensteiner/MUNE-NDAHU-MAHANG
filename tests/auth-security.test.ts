@@ -39,7 +39,12 @@ import {
   buildSafeStorageObjectPath,
   validateUploadMetadata,
 } from '../src/utils/fileValidation';
-import { detectIOSDevice } from '../src/hooks/usePWAInstall';
+import {
+  PWA_DISMISS_COOLDOWN_MS,
+  detectIOSDevice,
+  isPromptDismissedRecently,
+  shouldShowAutoInstallPromptOnPath,
+} from '../src/hooks/usePWAInstall';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -552,6 +557,31 @@ function runTests() {
   assert.ok(netlifyToml.includes("worker-src 'self'"), 'worker-src manquant dans CSP Netlify');
   assert.ok(netlifyToml.includes("manifest-src 'self'"), 'manifest-src manquant dans CSP Netlify');
   assert.ok(netlifyToml.includes('for = "/sw.js"'), 'Règle non-cache /sw.js manquante dans netlify.toml');
+
+  // Déclencheur automatique PWA (cooldown 7 jours & exclusion des pages sensibles)
+  const baseNow = 1_766_000_000_000;
+  assert.equal(isPromptDismissedRecently(null, baseNow), false);
+  assert.equal(isPromptDismissedRecently('invalid', baseNow), false);
+  assert.equal(isPromptDismissedRecently(String(baseNow - 60_000), baseNow), true);
+  assert.equal(
+    isPromptDismissedRecently(String(baseNow - PWA_DISMISS_COOLDOWN_MS - 1), baseNow),
+    false
+  );
+  assert.equal(shouldShowAutoInstallPromptOnPath('/'), true);
+  assert.equal(shouldShowAutoInstallPromptOnPath('/temple'), true);
+  assert.equal(shouldShowAutoInstallPromptOnPath('/connexion'), false);
+  assert.equal(shouldShowAutoInstallPromptOnPath('/espace-patient'), false);
+  assert.equal(shouldShowAutoInstallPromptOnPath('/administration'), false);
+  assert.equal(shouldShowAutoInstallPromptOnPath('/visioconference/123'), false);
+
+  const publicLayoutContent = fs.readFileSync(
+    path.join(rootDir, 'src/layouts/PublicLayout.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    publicLayoutContent.includes('<PWAInstallPrompt />'),
+    'PWAInstallPrompt doit être monté dans PublicLayout.tsx'
+  );
 
   console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, GEO, HEADERS, PWA & SQL SECURITY TESTS PASSED (18/18)');
 }

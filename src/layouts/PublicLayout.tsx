@@ -40,6 +40,7 @@ import { MemberAvatar } from '../components/MemberAvatar';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { PWAInstallPrompt } from '../components/PWAInstallPrompt';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -895,6 +896,9 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
 
       {/* Pied de page dynamique à 6 zones */}
       <DynamicFooter />
+
+      {/* Déclencheur automatique d'installation PWA */}
+      <PWAInstallPrompt />
 
       {/* Indicateur discret hors connexion */}
       <OfflineBanner />
