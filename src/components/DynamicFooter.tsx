@@ -199,6 +199,45 @@ export const DynamicFooter: React.FC = () => {
             </button>
           )}
         </div>
+
+        {/* Zone discrète de signature du développeur */}
+        <div className="border-t border-[#253B2F]/60">
+          <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3 flex flex-col items-center text-center gap-1.5 text-[11px] text-[#F8F6F0]/60">
+            <p className="text-[#F8F6F0]/75">
+              Site conçu et développé par{' '}
+              <a
+                href="https://3000-imzgjec075l2qdfkr32uc.e2b.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-[#A68438] hover:text-[#C4A152] underline decoration-[#A68438]/40 underline-offset-2 hover:decoration-[#C4A152] transition-colors"
+              >
+                Ludo_Consulting
+              </a>
+            </p>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 text-[10px] text-[#F8F6F0]/60">
+              <span className="font-semibold tracking-wide text-[#A68438]/90">
+                Ludo_Consulting
+              </span>
+              <span className="hidden sm:inline text-[#2C3F33]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-serif italic text-[11px] text-[#F8F6F0]/70">
+                « Innover – Développer – Réussir »
+              </span>
+              <span className="hidden sm:inline text-[#2C3F33]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-serif italic text-[11px] text-[#F8F6F0]/65">
+                « Inspiration céleste, l’exigence professionnelle. »
+              </span>
+            </div>
+            <p className="max-w-3xl text-[10px] leading-relaxed text-[#F8F6F0]/45">
+              La conception graphique, le développement et l&apos;intégration technique de cette
+              plateforme sont réalisés par Ludo_Consulting, sous réserve des droits respectifs de
+              leurs auteurs et titulaires.
+            </p>
+          </div>
+        </div>
       </div>
     </footer>
   );
