@@ -1381,7 +1381,7 @@ export const AdminDashboardPage: React.FC = () => {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
                   Type
@@ -1452,8 +1452,8 @@ export const AdminDashboardPage: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div className="col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
                 <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
                   Miniature (optionnel)
                 </label>
@@ -1571,7 +1571,7 @@ export const AdminDashboardPage: React.FC = () => {
                 {workspace.features.map((feat) => (
                   <div
                     key={feat.key}
-                    className="py-3.5 flex items-center justify-between gap-4 text-xs"
+                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                   >
                     <div className="space-y-0.5">
                       <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">

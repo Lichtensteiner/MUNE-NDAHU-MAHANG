@@ -401,22 +401,22 @@ export const MemberSpacePage: React.FC = () => {
         transition={{ duration: 0.25, ease: TEMPLE_EASE }}
         className="bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
       >
-        <div className="flex items-start sm:items-center gap-4">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 min-w-0">
           <MemberAvatar
             src={profile.avatar_url}
             name={profile.full_name}
             email={profile.email}
             size="lg"
           />
-          <div className="space-y-1.5 min-w-0">
+          <div className="space-y-1.5 min-w-0 w-full">
             <p className="text-[11px] uppercase tracking-widest text-[#A68438]">
               Espace Membre · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
             </p>
-            <h1 className="text-2xl sm:text-3xl font-serif font-semibold truncate">
+            <h1 className="text-2xl sm:text-3xl font-serif font-semibold break-words">
               Bonjour, {profile.full_name || 'Membre MUNE NDAHU MAHANG'}
             </h1>
             <p className="text-xs text-[#F8F6F0]/75 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span>{profile.email}</span>
+              <span className="break-all">{profile.email}</span>
               <span>·</span>
               <span>Connexion via {providerLabel}</span>
               <span>·</span>
@@ -429,7 +429,7 @@ export const MemberSpacePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto lg:shrink-0">
           {roles.includes('patient') && (
             <Link
               to="/espace-patient"
@@ -508,7 +508,7 @@ export const MemberSpacePage: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <aside className="lg:col-span-3 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-2 flex lg:flex-col gap-1 overflow-x-auto">
+        <aside className="lg:col-span-3 max-w-full bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-2 flex lg:flex-col gap-1 overflow-x-auto">
           {TAB_LIST.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -516,7 +516,7 @@ export const MemberSpacePage: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => selectTab(tab.id)}
-                className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#1B4332] text-[#F8F6F0]'
                     : 'text-[#5C4033] dark:text-[#C9C2B2] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] hover:text-[#111411] dark:hover:text-[#F8F6F0]'

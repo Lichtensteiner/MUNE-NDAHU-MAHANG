@@ -161,10 +161,10 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                     hidden: { opacity: 0, scale: 0.92 },
                     visible: { opacity: 1, scale: 1, transition: { duration: 0.5, ease: TEMPLE_EASE } },
                   }}
-                  className="flex items-center gap-4"
+                  className="flex items-center gap-3 sm:gap-4 min-w-0"
                 >
-                  <CitragLogo className="w-16 h-16 sm:w-20 sm:h-20" />
-                  <div className="text-xs space-y-0.5">
+                  <CitragLogo className="w-14 h-14 sm:w-20 sm:h-20 shrink-0" />
+                  <div className="text-xs space-y-0.5 min-w-0">
                     <p className="uppercase tracking-widest text-[#A68438] font-medium">
                       Centre Initiatique Traditionnel « Bwiti »
                     </p>
@@ -179,7 +179,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                     hidden: { opacity: 0, y: 14 },
                     visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: TEMPLE_EASE } },
                   }}
-                  className="text-4xl sm:text-5xl lg:text-6xl font-serif font-semibold leading-[1.08] text-[#F8F6F0]"
+                  className="text-3xl sm:text-5xl lg:text-6xl font-serif font-semibold leading-[1.08] text-[#F8F6F0] break-words"
                 >
                   MUNE NDAHU MAHANG
                 </motion.h1>
@@ -293,7 +293,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               >
                 <div className="rounded-xl overflow-hidden border border-[#A68438]/40 bg-[#161B16] shadow-xl">
                   <PapaEliOriginalPhoto className="w-full" />
-                  <div className="p-4 border-t border-[#253B2F] flex items-center justify-between gap-3 text-xs text-[#F8F6F0]/80">
+                  <div className="p-4 border-t border-[#253B2F] flex flex-wrap items-center justify-between gap-2 text-xs text-[#F8F6F0]/80">
                     <span>Photographie officielle avec Papa Eli</span>
                     <Link to="/papa-eli" className="text-[#A68438] hover:underline whitespace-nowrap">
                       Parcours officiel →
@@ -618,7 +618,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setLightboxItem(null)}
-              className="fixed inset-0 z-50 bg-[#111411]/85 flex items-center justify-center p-4"
+              className="fixed inset-0 z-50 bg-[#111411]/85 flex items-center justify-center p-3 sm:p-4 safe-top safe-bottom safe-x"
             >
               <motion.div
                 initial={{ opacity: 0, scale: 0.96 }}
@@ -626,7 +626,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                 exit={{ opacity: 0, scale: 0.96 }}
                 transition={{ duration: 0.22, ease: TEMPLE_EASE }}
                 onClick={(e) => e.stopPropagation()}
-                className="bg-[#161B16] border border-[#2C3F33] rounded-xl max-w-3xl w-full overflow-hidden text-[#F8F6F0]"
+                className="bg-[#161B16] border border-[#2C3F33] rounded-xl max-w-3xl w-full max-h-[90dvh] overflow-y-auto text-[#F8F6F0]"
               >
                 <div className="px-5 py-3.5 border-b border-[#2C3F33] flex items-center justify-between gap-4">
                   <div>
@@ -657,7 +657,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       <div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 space-y-10">
         <ScrollReveal>
           <div className="rounded-xl overflow-hidden border border-[#DFDAD0] bg-[#111411] text-[#F8F6F0] relative">
-            <ParallaxFrame className="h-56 sm:h-64 opacity-50">
+            <ParallaxFrame className="h-52 sm:h-64 opacity-50">
               <img
                 src={SECTION_IMAGES.contact}
                 alt="Chemin naturel menant au sanctuaire dans la forêt de Ntoum, Gabon"
@@ -665,10 +665,10 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                 className="w-full h-full object-cover"
               />
             </ParallaxFrame>
-            <div className="absolute inset-0 bg-gradient-to-t from-[#111411] via-[#111411]/55 to-transparent flex items-end p-6 sm:p-8">
-              <div>
+            <div className="absolute inset-0 bg-gradient-to-t from-[#111411] via-[#111411]/55 to-transparent flex items-end p-5 sm:p-8">
+              <div className="min-w-0">
                 <p className="text-xs uppercase tracking-widest text-[#A68438]">Localisation &amp; Accueil</p>
-                <h1 className="mt-1 text-3xl sm:text-4xl font-serif font-semibold">
+                <h1 className="mt-1 text-2xl sm:text-4xl font-serif font-semibold break-words">
                   Contacter MUNE NDAHU MAHANG
                 </h1>
               </div>
@@ -834,10 +834,10 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               <button
                 type="button"
                 onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
-                className="w-full flex items-center justify-between text-left text-sm font-semibold text-[#111411] cursor-pointer"
+                className="w-full flex items-center justify-between gap-3 text-left text-sm font-semibold text-[#111411] cursor-pointer"
               >
-                <span>{item.q}</span>
-                <ChevronDown className={`w-4 h-4 transition-transform ${openFaq === idx ? 'rotate-180' : ''}`} />
+                <span className="min-w-0">{item.q}</span>
+                <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${openFaq === idx ? 'rotate-180' : ''}`} />
               </button>
               {openFaq === idx && <p className="mt-2 text-xs text-[#5C4033] leading-relaxed">{item.a}</p>}
             </div>
@@ -1017,7 +1017,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           </div>
           <div className="p-6 sm:p-10 space-y-5">
             <p className="text-xs uppercase tracking-widest text-[#A68438]">{cfg.kicker}</p>
-            <h1 className="text-3xl sm:text-5xl font-serif font-semibold text-[#111411] leading-tight">
+            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-serif font-semibold text-[#111411] leading-tight break-words">
               {cfg.title}
             </h1>
             <p className="text-sm sm:text-base text-[#5C4033] max-w-2xl leading-relaxed">

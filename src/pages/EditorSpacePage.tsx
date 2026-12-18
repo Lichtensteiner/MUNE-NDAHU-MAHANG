@@ -76,7 +76,7 @@ export const EditorSpacePage: React.FC = () => {
           <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
             {editingId ? 'Modifier le brouillon' : 'Nouvel article / communiqué'}
           </h2>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as ContentCategory)}

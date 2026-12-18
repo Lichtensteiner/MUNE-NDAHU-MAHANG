@@ -311,7 +311,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const isMonEspaceActive = isGroupActive(MON_ESPACE_ITEMS);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F6F0] text-[#111411] dark:bg-[#0E120F] dark:text-[#F2EFE7] transition-colors duration-200">
+    <div className="min-h-screen flex flex-col overflow-x-clip bg-[#F8F6F0] text-[#111411] dark:bg-[#0E120F] dark:text-[#F2EFE7] transition-colors duration-200">
       {/* Barre de navigation principale unique — Sticky avec transparence au défilement */}
       <header
         ref={navContainerRef}
@@ -321,14 +321,14 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
             : 'bg-[#111411] border-[#253B2F]'
         } text-[#F8F6F0]`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 lg:h-[70px] flex items-center justify-between gap-4 lg:gap-8">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 lg:h-[70px] flex items-center justify-between gap-2 sm:gap-4 xl:gap-8">
           {/* Zone 1 : Identité officielle MUNE NDAHU MAHANG */}
           <Link
             to="/"
-            className="flex items-center gap-3 shrink-0 group"
+            className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-initial lg:shrink-0 group"
           >
-            <CitragLogo className="w-10 h-10 transition-transform duration-200 group-hover:scale-105" />
-            <span className="font-serif text-lg font-semibold tracking-tight text-[#F8F6F0] whitespace-nowrap">
+            <CitragLogo className="w-8 h-8 sm:w-10 sm:h-10 shrink-0 transition-transform duration-200 group-hover:scale-105" />
+            <span className="font-serif text-sm sm:text-base xl:text-lg font-semibold tracking-tight text-[#F8F6F0] truncate">
               MUNE NDAHU MAHANG
             </span>
           </Link>
@@ -336,13 +336,13 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
           {/* Zone 2 : Navigation horizontale principale (Ordinateur) */}
           <nav
             aria-label="Navigation principale"
-            className="hidden lg:flex items-center gap-1 xl:gap-2"
+            className="hidden lg:flex items-center gap-0.5 xl:gap-2"
           >
             <NavLink
               to="/"
               end
               className={({ isActive }) =>
-                `px-3 py-2 text-xs font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                `px-2 xl:px-3 py-2 text-xs font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'text-[#A68438] bg-[#1B4332]/35'
                     : 'text-[#F8F6F0]/85 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/5'
@@ -367,7 +367,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                     type="button"
                     aria-expanded={isOpen}
                     onClick={() => setOpenDropdown(isOpen ? null : group.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`inline-flex items-center gap-1 xl:gap-1.5 px-2 xl:px-3 py-2 text-xs font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       active || isOpen
                         ? 'text-[#A68438] bg-[#1B4332]/35'
                         : 'text-[#F8F6F0]/85 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/5'
@@ -429,7 +429,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
             <NavLink
               to="/contact"
               className={({ isActive }) =>
-                `px-3 py-2 text-xs font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                `px-2 xl:px-3 py-2 text-xs font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'text-[#A68438] bg-[#1B4332]/35'
                     : 'text-[#F8F6F0]/85 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/5'
@@ -441,7 +441,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
           </nav>
 
           {/* Zone 3 : Installer + Thème + Mon Espace / Profil Membre connecté + Bouton Mobile */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <PWAInstallButton variant="navbar" />
             <button
               type="button"
@@ -680,7 +680,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
               transition={{ duration: 0.24, ease: TEMPLE_EASE }}
               className="lg:hidden overflow-hidden bg-[#161B16] border-t border-[#253B2F]"
             >
-              <div className="px-4 py-4 space-y-1.5 max-h-[78vh] overflow-y-auto">
+              <div className="px-4 py-4 pb-6 safe-bottom space-y-1.5 max-h-[calc(100dvh-4.5rem)] overflow-y-auto overscroll-contain">
                 <NavLink
                   to="/"
                   end

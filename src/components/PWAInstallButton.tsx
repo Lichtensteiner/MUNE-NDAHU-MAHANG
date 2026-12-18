@@ -25,7 +25,7 @@ export const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({ open
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.18 }}
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111411]/75 backdrop-blur-xs p-4 safe-bottom safe-x"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#111411]/75 backdrop-blur-xs p-3 sm:p-4 safe-top safe-bottom safe-x"
         onClick={onClose}
       >
         <motion.div
@@ -37,7 +37,7 @@ export const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({ open
           exit={{ opacity: 0, y: 12, scale: 0.98 }}
           transition={{ duration: 0.22, ease: TEMPLE_EASE }}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md rounded-2xl bg-[#F8F6F0] dark:bg-[#161B16] border border-[#A68438]/60 text-[#111411] dark:text-[#F8F6F0] shadow-2xl p-6 space-y-5"
+          className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#F8F6F0] dark:bg-[#161B16] border border-[#A68438]/60 text-[#111411] dark:text-[#F8F6F0] shadow-2xl p-5 sm:p-6 space-y-4 sm:space-y-5"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -185,7 +185,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           type="button"
           onClick={() => void handleClick()}
           disabled={installing}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] rounded-md bg-[#1B4332] hover:bg-[#143326] text-[#F8F6F0] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-md bg-[#1B4332] hover:bg-[#143326] text-[#F8F6F0] text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60"
         >
           <Download className="w-3.5 h-3.5 text-[#A68438]" />
           <span>{label}</span>

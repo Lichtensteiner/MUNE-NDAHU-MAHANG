@@ -64,23 +64,23 @@ export const TempleMapSection: React.FC = () => {
           </h2>
         </div>
 
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 w-full md:w-auto">
           <button
             type="button"
             disabled={locating}
             onClick={() => void handleLocateMe()}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] text-[#111411] dark:text-[#F8F6F0] cursor-pointer disabled:opacity-60"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 min-h-[40px] text-xs font-medium border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] text-[#111411] dark:text-[#F8F6F0] cursor-pointer disabled:opacity-60"
           >
-            <LocateFixed className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#A68438]" />
+            <LocateFixed className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#A68438] shrink-0" />
             {locating ? 'Localisation…' : 'Me localiser'}
           </button>
 
           <button
             type="button"
             onClick={() => setShowRouteSummary(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors cursor-pointer"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 min-h-[40px] text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors cursor-pointer"
           >
-            <Navigation className="w-3.5 h-3.5" />
+            <Navigation className="w-3.5 h-3.5 shrink-0" />
             Obtenir l’itinéraire
           </button>
 
@@ -88,9 +88,9 @@ export const TempleMapSection: React.FC = () => {
             href={directionsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border border-[#A68438]/60 text-[#111411] dark:text-[#F8F6F0] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] transition-colors"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:py-2 min-h-[40px] text-xs font-medium border border-[#A68438]/60 text-[#111411] dark:text-[#F8F6F0] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] transition-colors"
           >
-            <ExternalLink className="w-3.5 h-3.5 text-[#A68438]" />
+            <ExternalLink className="w-3.5 h-3.5 text-[#A68438] shrink-0" />
             Ouvrir dans Google Maps
           </a>
         </div>
@@ -98,7 +98,7 @@ export const TempleMapSection: React.FC = () => {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-7 rounded-xl border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#EFECE4] dark:bg-[#111411] p-5 flex flex-col justify-between gap-4 min-h-[240px]">
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 sm:gap-4">
             <div className="space-y-1">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4332] dark:text-[#A68438]">
                 <MapPin className="w-4 h-4" />
@@ -123,7 +123,7 @@ export const TempleMapSection: React.FC = () => {
               <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
                 Coordonnées officielles validées
               </p>
-              <p className="font-mono text-[#1B4332] dark:text-[#A68438] tabular-nums">
+              <p className="font-mono text-[#1B4332] dark:text-[#A68438] tabular-nums break-words">
                 Latitude : {templeCoords.latitude} · Longitude : {templeCoords.longitude}
               </p>
               {distanceKm !== null && (

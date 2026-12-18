@@ -185,14 +185,14 @@ export const DynamicFooter: React.FC = () => {
         </div>
       </div>
 
-      <div className="border-t border-[#253B2F] bg-[#0B0E0B]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[#F8F6F0]/65">
+      <div className="border-t border-[#253B2F] bg-[#0B0E0B] safe-bottom">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left text-[11px] text-[#F8F6F0]/65">
           <span>{copyrightText}</span>
           {showScrollTop && (
             <button
               type="button"
               onClick={scrollToTop}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#2C3F33] text-[#F8F6F0]/85 hover:border-[#A68438] hover:text-[#A68438] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-md border border-[#2C3F33] text-[#F8F6F0]/85 hover:border-[#A68438] hover:text-[#A68438] transition-colors cursor-pointer shrink-0"
             >
               <ArrowUp className="w-3.5 h-3.5" />
               Haut de page

@@ -23,6 +23,13 @@
     background-color: var(--color-ivory);
     color: var(--color-deep-black);
     scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    overflow-wrap: break-word;
+    -webkit-text-size-adjust: 100%;
   }
 
   html.dark {

@@ -134,9 +134,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
         className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 sm:p-8 space-y-6 shadow-xs"
       >
         <div className="flex items-center gap-3.5">
-          <CitragLogo className="w-12 h-12 shrink-0" />
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+          <CitragLogo className="w-11 h-11 sm:w-12 sm:h-12 shrink-0" />
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-3xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] break-words">
               {recoveryMode
                 ? 'Définir un nouveau mot de passe'
                 : forgotMode
@@ -156,7 +156,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
             <AlertCircle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
             <span>
               Veuillez vous authentifier pour accéder à l’espace protégé demandé (
-              <span className="font-mono text-[#111411] dark:text-[#F8F6F0]">{safeRedirectTo}</span>).
+              <span className="font-mono text-[#111411] dark:text-[#F8F6F0] break-all">{safeRedirectTo}</span>).
             </span>
           </div>
         )}
@@ -238,7 +238,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
 
           {!forgotMode && (
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                 <label className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2]">
                   {recoveryMode ? 'Nouveau mot de passe' : 'Mot de passe'}
                 </label>
@@ -380,7 +380,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
           </div>
         )}
 
-        <div className="pt-4 border-t border-[#EFECE4] flex items-center justify-between text-xs text-[#5C4033]">
+        <div className="pt-4 border-t border-[#EFECE4] dark:border-[#2C3F33] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[#5C4033] dark:text-[#C9C2B2]">
           <span>
             {mode === 'login' ? (
               <Link to="/inscription" className="text-[#1B4332] font-medium hover:underline">
