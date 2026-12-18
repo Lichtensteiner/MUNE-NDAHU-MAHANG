@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
-import { Lock, LogOut, ShieldAlert } from 'lucide-react';
+import { Home, Lock, LogOut, ShieldAlert, WifiOff } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import type { AccountStatus, AppRole } from '../types/domain';
 
 interface ProtectedRouteProps {
@@ -35,7 +36,39 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   requiredRoles,
 }) => {
   const { user, profile, roles, rolesLoaded, loading, memberLoading, signOut } = useAuth();
+  const isOnline = useOnlineStatus();
   const location = useLocation();
+
+  if (!isOnline) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 sm:px-8 py-16">
+        <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#A68438]/60 rounded-xl p-6 sm:p-8 space-y-5">
+          <div className="inline-flex items-center gap-2 text-xs font-medium text-[#A68438]">
+            <WifiOff className="w-4 h-4" />
+            <span>Connexion Internet requise</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+            Espace privé indisponible hors connexion
+          </h1>
+          <p className="text-sm text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed">
+            Par mesure de sécurité et de confidentialité, les espaces membres, patients,
+            responsables et administrateurs de{' '}
+            <strong className="text-[#111411] dark:text-[#F8F6F0]">MUNE NDAHU MAHANG</strong>{' '}
+            ne sont jamais mis en cache ni accessibles sans connexion active.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors"
+            >
+              <Home className="w-3.5 h-3.5" />
+              Revenir à l’accueil
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (loading || (user && (!rolesLoaded || memberLoading))) {
     return (

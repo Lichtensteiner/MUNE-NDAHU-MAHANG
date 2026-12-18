@@ -38,6 +38,8 @@ import { DynamicFooter } from '../components/DynamicFooter';
 import { GoogleAuthButton } from '../components/GoogleAuthButton';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { OfflineBanner } from '../components/OfflineBanner';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -312,7 +314,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
       {/* Barre de navigation principale unique — Sticky avec transparence au défilement */}
       <header
         ref={navContainerRef}
-        className={`sticky top-0 z-40 border-b transition-colors duration-200 ${
+        className={`sticky top-0 z-40 safe-top border-b transition-colors duration-200 ${
           isScrolled
             ? 'bg-[#111411]/90 backdrop-blur-md border-[#253B2F] shadow-sm'
             : 'bg-[#111411] border-[#253B2F]'
@@ -437,8 +439,9 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
             </NavLink>
           </nav>
 
-          {/* Zone 3 : Thème + Mon Espace / Profil Membre connecté + Bouton Mobile */}
+          {/* Zone 3 : Installer + Thème + Mon Espace / Profil Membre connecté + Bouton Mobile */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="navbar" />
             <button
               type="button"
               onClick={cycleTheme}
@@ -759,6 +762,8 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                   <span>Contact</span>
                 </NavLink>
 
+                <PWAInstallButton variant="mobile" className="mt-1" />
+
                 {/* Section Mon Espace / Profil Membre distincte sur mobile */}
                 <div className="pt-2 mt-2 border-t border-[#253B2F]">
                   <button
@@ -890,6 +895,9 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
 
       {/* Pied de page dynamique à 6 zones */}
       <DynamicFooter />
+
+      {/* Indicateur discret hors connexion */}
+      <OfflineBanner />
     </div>
   );
 };

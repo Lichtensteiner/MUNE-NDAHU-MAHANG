@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -471,6 +472,8 @@ export const MemberSpacePage: React.FC = () => {
           </button>
         </div>
       </motion.section>
+
+      <PWAInstallButton variant="card" />
 
       {migrationPending && (
         <div className="p-4 bg-[#EFECE4] dark:bg-[#161B16] border border-[#A68438]/50 rounded-xl flex items-start gap-3 text-xs text-[#5C4033] dark:text-[#C9C2B2]">

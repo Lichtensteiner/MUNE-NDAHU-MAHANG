@@ -21,6 +21,7 @@ import {
 } from '../components/CitragMedia';
 import { GoogleAuthButton } from '../components/GoogleAuthButton';
 import { ParallaxFrame, ScrollReveal, TEMPLE_EASE } from '../components/MotionPrimitives';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { TempleMapSection } from '../components/TempleMapSection';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
@@ -233,6 +234,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                       <Compass className="w-3.5 h-3.5 text-[#A68438]" />
                       Accompagnement &amp; consultations
                     </Link>
+                    <PWAInstallButton variant="hero" />
                   </div>
 
                   {!user ? (

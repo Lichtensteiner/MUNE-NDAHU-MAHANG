@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 const SAFE_APP_ENVS = new Set(['development', 'staging', 'production']);
@@ -83,6 +84,168 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        strategies: 'generateSW',
+        registerType: 'autoUpdate',
+        manifestFilename: 'manifest.webmanifest',
+        includeAssets: [
+          'favicon.ico',
+          'favicon.svg',
+          'favicon-16x16.png',
+          'favicon-32x32.png',
+          'apple-touch-icon.png',
+          'icon-192x192.png',
+          'icon-512x512.png',
+          'icon-maskable-512x512.png',
+          'logo-official.png',
+          'og-image.png',
+        ],
+        manifest: {
+          id: '/',
+          name: 'MUNE NDAHU MAHANG',
+          short_name: 'NDAHU MAHANG',
+          description:
+            'Plateforme institutionnelle numérique de MUNE NDAHU MAHANG – C.I.T.R.A.G.',
+          lang: 'fr',
+          start_url: '/',
+          scope: '/',
+          display: 'standalone',
+          orientation: 'portrait-primary',
+          background_color: '#0B1F16',
+          theme_color: '#1B4332',
+          categories: ['lifestyle', 'society'],
+          icons: [
+            {
+              src: '/icon-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/icon-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/icon-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ],
+          shortcuts: [
+            {
+              name: 'Accueil',
+              short_name: 'Accueil',
+              url: '/',
+              icons: [{src: '/icon-192x192.png', sizes: '192x192'}],
+            },
+            {
+              name: 'Le Temple',
+              short_name: 'Le Temple',
+              url: '/temple',
+              icons: [{src: '/icon-192x192.png', sizes: '192x192'}],
+            },
+            {
+              name: 'Événements',
+              short_name: 'Événements',
+              url: '/evenements',
+              icons: [{src: '/icon-192x192.png', sizes: '192x192'}],
+            },
+            {
+              name: 'Contact',
+              short_name: 'Contact',
+              url: '/contact',
+              icons: [{src: '/icon-192x192.png', sizes: '192x192'}],
+            },
+          ],
+        },
+        workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff,woff2}'],
+          globIgnores: ['**/assets/aistudio/Maquette_*'],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/espace-client/,
+            /^\/espace-membre/,
+            /^\/espace-patient/,
+            /^\/espace-responsable/,
+            /^\/espace-editeur/,
+            /^\/administration/,
+            /^\/visioconference/,
+            /^\/connexion/,
+            /^\/inscription/,
+            /[?&](code|access_token|refresh_token|error)=/,
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/accounts\.google\.com\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/.*\.daily\.co\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/meet\.jit\.si\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'citrag-google-fonts-stylesheets',
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'citrag-google-fonts-webfonts',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
+            {
+              urlPattern: ({url, sameOrigin}) =>
+                sameOrigin &&
+                (url.pathname.startsWith('/src/assets/images/') ||
+                  url.pathname.startsWith('/assets/')),
+              handler: 'StaleWhileRevalidate',
+              options: {
+                cacheName: 'citrag-public-media',
+                expiration: {
+                  maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {statuses: [200]},
+              },
+            },
+          ],
+        },
+        devOptions: {
+          enabled: true,
+          type: 'module',
+          navigateFallback: 'index.html',
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

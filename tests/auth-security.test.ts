@@ -39,6 +39,7 @@ import {
   buildSafeStorageObjectPath,
   validateUploadMetadata,
 } from '../src/utils/fileValidation';
+import { detectIOSDevice } from '../src/hooks/usePWAInstall';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -526,7 +527,33 @@ function runTests() {
     'Le contrôle anti-secrets CI doit utiliser grep -rlIE pour ne jamais afficher de valeur secrète'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, GEO, HEADERS & SQL SECURITY TESTS PASSED (17/17)');
+  // 17. Vérification de la configuration PWA sécurisée (zero cache Supabase / routes privées / iOS detection)
+  assert.equal(detectIOSDevice('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)'), true);
+  assert.equal(detectIOSDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 5), true);
+  assert.equal(detectIOSDevice('Mozilla/5.0 (Linux; Android 14; Pixel 8)', 'Linux armv8l', 5), false);
+
+  const viteConfigContent = fs.readFileSync(path.join(rootDir, 'vite.config.ts'), 'utf8');
+  for (const snippet of [
+    "manifestFilename: 'manifest.webmanifest'",
+    "name: 'MUNE NDAHU MAHANG'",
+    "short_name: 'NDAHU MAHANG'",
+    "handler: 'NetworkOnly'",
+    'supabase\\.co',
+    'accounts\\.google\\.com',
+    '/^\\/espace-patient/',
+    '/^\\/espace-client/',
+    '/^\\/espace-responsable/',
+    '/^\\/administration/',
+    '/^\\/visioconference/',
+    "purpose: 'maskable'",
+  ]) {
+    assert.ok(viteConfigContent.includes(snippet), `Configuration PWA manquante : ${snippet}`);
+  }
+  assert.ok(netlifyToml.includes("worker-src 'self'"), 'worker-src manquant dans CSP Netlify');
+  assert.ok(netlifyToml.includes("manifest-src 'self'"), 'manifest-src manquant dans CSP Netlify');
+  assert.ok(netlifyToml.includes('for = "/sw.js"'), 'Règle non-cache /sw.js manquante dans netlify.toml');
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, GEO, HEADERS, PWA & SQL SECURITY TESTS PASSED (18/18)');
 }
 
 runTests();
