@@ -1,0 +1,6 @@
+{
+  "name": "Temple Bwiti Ntoum — Conception & Maquettes v2.1",
+  "description": "Analyse technique, architecture Netlify et Supabase et six ensembles de maquettes UX/UI pour la plateforme du Temple Bwiti de Papa Eli à Ntoum, Gabon.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

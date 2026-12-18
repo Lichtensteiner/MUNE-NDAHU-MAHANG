@@ -1,0 +1,1135 @@
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Link } from 'react-router-dom';
+import {
+  ArrowRight,
+  Calendar,
+  ChevronDown,
+  Compass,
+  Expand,
+  Mail,
+  MapPin,
+  Phone,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {
+  CitragLogo,
+  NgombiHarpPhoto,
+  OFFICIAL_ASSETS,
+  PapaEliOriginalPhoto,
+} from '../components/CitragMedia';
+import { GoogleAuthButton } from '../components/GoogleAuthButton';
+import { ParallaxFrame, ScrollReveal, TEMPLE_EASE } from '../components/MotionPrimitives';
+import { TempleMapSection } from '../components/TempleMapSection';
+import { useAuth } from '../contexts/AuthContext';
+import { useSiteConfig } from '../contexts/SiteConfigContext';
+import {
+  fetchPublishedContents,
+  fetchPublishedEvents,
+  fetchPublishedMedia,
+  sanitizeMediaOrLocalUrl,
+} from '../services/cmsPublicService';
+import { submitSupportRequest } from '../services/platformService';
+import type { MediaItem, SiteContentItem, TempleEvent } from '../types/domain';
+import { formatGabonDateTime } from '../utils/formatters';
+
+export type PublicPageKey =
+  | 'accueil'
+  | 'temple'
+  | 'tradition'
+  | 'papa-eli'
+  | 'mission'
+  | 'activites'
+  | 'comment-consulter'
+  | 'visiteurs-etranger'
+  | 'services'
+  | 'galerie'
+  | 'videos'
+  | 'publications'
+  | 'actualites'
+  | 'calendrier'
+  | 'evenements'
+  | 'annonces'
+  | 'faq'
+  | 'contact';
+
+interface PublicPageShellProps {
+  page: PublicPageKey;
+}
+
+const SECTION_IMAGES = {
+  accueilHero: '/src/assets/images/gabon_river_mist_hero_1797519133130.jpg',
+  temple: '/src/assets/images/ntoum_sanctuary_pavilion_1797515991533.jpg',
+  tradition: '/src/assets/images/culture_transmission_editorial_1797519133530.jpg',
+  mission: '/src/assets/images/estuaire_courtyard_nature_1797515992935.jpg',
+  activites: '/src/assets/images/community_gathering_pavilion_1797519134167.jpg',
+  evenements: '/src/assets/images/ntoum_calendar_events_banner_1797519134086.jpg',
+  contact: '/src/assets/images/ntoum_estuaire_road_location_1797519134101.jpg',
+  forestCanopy: '/src/assets/images/gabon_forest_canopy_1797515993307.jpg',
+};
+
+export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
+  const { user, signOut } = useAuth();
+  const { isFeatureEnabled, getSetting } = useSiteConfig();
+  const [heroAuthError, setHeroAuthError] = useState<string | null>(null);
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [contactSent, setContactSent] = useState(false);
+  const [contactName, setContactName] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactMessage, setContactMessage] = useState('');
+  const [contactSubmitting, setContactSubmitting] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [dynamicContents, setDynamicContents] = useState<SiteContentItem[]>([]);
+  const [dynamicEvents, setDynamicEvents] = useState<TempleEvent[]>([]);
+  const [dynamicMedia, setDynamicMedia] = useState<MediaItem[]>([]);
+  const [lightboxItem, setLightboxItem] = useState<{
+    title: string;
+    subtitle: string;
+    type: 'papa' | 'ngombi' | 'img';
+    src?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const categoryMap: Partial<Record<PublicPageKey, SiteContentItem['category']>> = {
+      actualites: 'news',
+      annonces: 'announcement',
+      publications: 'publication',
+      services: 'service',
+      faq: 'faq',
+    };
+    const cat = categoryMap[page];
+    if (cat) {
+      fetchPublishedContents(cat).then((rows) => {
+        if (active) setDynamicContents(rows);
+      });
+    } else {
+      setDynamicContents([]);
+    }
+
+    if (page === 'evenements' || page === 'calendrier') {
+      fetchPublishedEvents().then((rows) => {
+        if (active) setDynamicEvents(rows);
+      });
+    } else {
+      setDynamicEvents([]);
+    }
+
+    if (page === 'galerie' || page === 'videos') {
+      fetchPublishedMedia(page === 'videos' ? 'video' : 'photo').then((rows) => {
+        if (active) setDynamicMedia(rows);
+      });
+    } else {
+      setDynamicMedia([]);
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [page]);
+
+  if (page === 'accueil') {
+    return (
+      <div>
+        {/* Bannière d'accueil immersive avec paysage gabonais en parallaxe et intro progressive */}
+        <section className="relative bg-[#111411] text-[#F8F6F0] overflow-hidden border-b border-[#253B2F]">
+          <ParallaxFrame className="absolute inset-0 opacity-35">
+            <img
+              src={SECTION_IMAGES.accueilHero}
+              alt="Paysage naturel gabonais à l’aube dans l’Estuaire"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+          </ParallaxFrame>
+          <div className="absolute inset-0 bg-gradient-to-r from-[#111411] via-[#111411]/85 to-[#111411]/60" />
+
+          <div className="relative max-w-7xl mx-auto px-4 sm:px-8 py-12 sm:py-16 lg:py-20">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+              <motion.div
+                initial="hidden"
+                animate="visible"
+                variants={{
+                  hidden: {},
+                  visible: { transition: { staggerChildren: 0.1 } },
+                }}
+                className="lg:col-span-7 space-y-5"
+              >
+                <motion.div
+                  variants={{
+                    hidden: { opacity: 0, scale: 0.92 },
+                    visible: { opacity: 1, scale: 1, transition: { duration: 0.5, ease: TEMPLE_EASE } },
+                  }}
+                  className="flex items-center gap-4"
+                >
+                  <CitragLogo className="w-16 h-16 sm:w-20 sm:h-20" />
+                  <div className="text-xs space-y-0.5">
+                    <p className="uppercase tracking-widest text-[#A68438] font-medium">
+                      Centre Initiatique Traditionnel « Bwiti »
+                    </p>
+                    <p className="text-[#F8F6F0]/85">
+                      Zone d’Estuaire – Ntoum, République Gabonaise
+                    </p>
+                  </div>
+                </motion.div>
+
+                <motion.h1
+                  variants={{
+                    hidden: { opacity: 0, y: 14 },
+                    visible: { opacity: 1, y: 0, transition: { duration: 0.5, ease: TEMPLE_EASE } },
+                  }}
+                  className="text-4xl sm:text-5xl lg:text-6xl font-serif font-semibold leading-[1.08] text-[#F8F6F0]"
+                >
+                  MUNE NDAHU MAHANG
+                </motion.h1>
+                <p className="text-xs uppercase tracking-widest text-[#F8F6F0]/80">
+                  Institution : C.I.T.R.A.G.
+                </p>
+
+                <motion.p
+                  variants={{
+                    hidden: { opacity: 0, y: 10 },
+                    visible: { opacity: 1, y: 0, transition: { duration: 0.45, ease: TEMPLE_EASE } },
+                  }}
+                  className="font-serif italic text-xl text-[#A68438]"
+                >
+                  {getSetting(
+                    'temple_slogan',
+                    '« Une voie spirituelle, un chemin d’harmonie au cœur du Gabon »'
+                  )}
+                </motion.p>
+
+                <motion.p
+                  variants={{
+                    hidden: { opacity: 0, y: 10 },
+                    visible: { opacity: 1, y: 0, transition: { duration: 0.45, ease: TEMPLE_EASE } },
+                  }}
+                  className="text-sm sm:text-base text-[#F8F6F0]/85 max-w-xl leading-relaxed"
+                >
+                  Sous l’autorité spirituelle de Papa Eli. Un espace institutionnel d’accueil,
+                  d’information publique validée et d’orientation vers les consultations en présentiel
+                  à Ntoum ou en visioconférence privée.
+                </motion.p>
+
+                <motion.div
+                  variants={{
+                    hidden: { opacity: 0, y: 10 },
+                    visible: { opacity: 1, y: 0, transition: { duration: 0.4, ease: TEMPLE_EASE } },
+                  }}
+                  className="space-y-3 pt-2"
+                >
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Link
+                      to="/temple"
+                      className="inline-flex items-center gap-2 px-5 py-3 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
+                    >
+                      Découvrir le temple
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                    <Link
+                      to="/comment-consulter"
+                      className="inline-flex items-center gap-2 px-5 py-3 text-xs font-medium border border-[#F8F6F0]/30 text-[#F8F6F0] rounded-md hover:bg-[#F8F6F0]/10 transition-colors"
+                    >
+                      <Compass className="w-3.5 h-3.5 text-[#A68438]" />
+                      Accompagnement &amp; consultations
+                    </Link>
+                  </div>
+
+                  {!user ? (
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <GoogleAuthButton
+                        redirectTo="/espace-client"
+                        size="sm"
+                        variant="light"
+                        label="Continuer avec Google"
+                        onError={(msg) => setHeroAuthError(msg)}
+                      />
+                      <Link
+                        to="/connexion"
+                        className="px-3.5 py-2 text-xs font-medium border border-[#A68438]/55 text-[#F8F6F0] rounded-md hover:bg-[#1B4332]/40 transition-colors"
+                      >
+                        Se connecter
+                      </Link>
+                      <Link
+                        to="/inscription"
+                        className="px-3.5 py-2 text-xs font-medium text-[#F8F6F0]/85 hover:text-[#A68438] transition-colors"
+                      >
+                        Créer un compte
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                      <Link
+                        to="/espace-client"
+                        className="px-4 py-2 text-xs font-medium bg-[#A68438] text-[#111411] rounded-md hover:bg-[#B89548] transition-colors"
+                      >
+                        Accéder à Mon espace membre
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => void signOut()}
+                        className="px-3.5 py-2 text-xs font-medium border border-[#F8F6F0]/30 text-[#F8F6F0] rounded-md hover:bg-[#F8F6F0]/10 transition-colors cursor-pointer"
+                      >
+                        Déconnexion
+                      </button>
+                    </div>
+                  )}
+
+                  {heroAuthError && (
+                    <p className="text-xs text-[#F2B8B5] max-w-lg leading-relaxed">
+                      {heroAuthError}
+                    </p>
+                  )}
+                </motion.div>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.6, delay: 0.15, ease: TEMPLE_EASE }}
+                className="lg:col-span-5"
+              >
+                <div className="rounded-xl overflow-hidden border border-[#A68438]/40 bg-[#161B16] shadow-xl">
+                  <PapaEliOriginalPhoto className="w-full" />
+                  <div className="p-4 border-t border-[#253B2F] flex items-center justify-between gap-3 text-xs text-[#F8F6F0]/80">
+                    <span>Photographie officielle avec Papa Eli</span>
+                    <Link to="/papa-eli" className="text-[#A68438] hover:underline whitespace-nowrap">
+                      Parcours officiel →
+                    </Link>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          </div>
+        </section>
+
+        {/* Corps éditorial de la page d'accueil */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-14 space-y-16">
+          {/* 4 cartes de découverte avec images dédiées et zoom doux au survol */}
+          <ScrollReveal>
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div>
+                  <p className="text-xs uppercase tracking-widest text-[#A68438]">
+                    Découvrir le C.I.T.R.A.G.
+                  </p>
+                  <h2 className="mt-1 text-3xl font-serif font-semibold text-[#111411]">
+                    Le sanctuaire, ses activités et ses événements
+                  </h2>
+                </div>
+                <p className="text-xs text-[#5C4033] max-w-sm">
+                  Tous les textes traditionnels, tarifs et calendriers sont publiés uniquement après validation de Papa Eli.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                {[
+                  {
+                    title: 'Le Temple à Ntoum',
+                    desc: 'Architecture d’accueil et cadre naturel au cœur de l’Estuaire.',
+                    to: '/temple',
+                    img: SECTION_IMAGES.temple,
+                  },
+                  {
+                    title: 'Histoire & Tradition',
+                    desc: 'Transmission culturelle et repères publics validés.',
+                    to: '/tradition',
+                    img: SECTION_IMAGES.tradition,
+                  },
+                  {
+                    title: 'Activités & Services',
+                    desc: 'Rencontres ouvertes et modalités d’accompagnement.',
+                    to: '/activites',
+                    img: SECTION_IMAGES.activites,
+                  },
+                  {
+                    title: 'Événements & Annonces',
+                    desc: 'Calendrier officiel et actualités du sanctuaire.',
+                    to: '/evenements',
+                    img: SECTION_IMAGES.evenements,
+                  },
+                ].map((card) => (
+                  <Link
+                    key={card.to}
+                    to={card.to}
+                    className="group bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden flex flex-col hover:border-[#1B4332] transition-colors"
+                  >
+                    <div className="aspect-[16/10] overflow-hidden bg-[#111411]">
+                      <img
+                        src={card.img}
+                        alt={card.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
+                      />
+                    </div>
+                    <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
+                      <div>
+                        <h3 className="text-xl font-serif font-semibold text-[#111411]">
+                          {card.title}
+                        </h3>
+                        <p className="mt-1.5 text-xs text-[#5C4033] leading-relaxed">
+                          {card.desc}
+                        </p>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B4332]">
+                        Explorer <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </ScrollReveal>
+
+          {/* Section Harpe Ngombi + Mission + Accès rapide */}
+          <ScrollReveal>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+              <div className="lg:col-span-4 bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl overflow-hidden flex flex-col justify-between">
+                <NgombiHarpPhoto className="w-full" />
+                <div className="p-5 border-t border-[#253B2F] space-y-1">
+                  <p className="text-sm font-serif font-semibold text-[#A68438]">
+                    Harpe sacrée Ngombi
+                  </p>
+                  <p className="text-xs text-[#F8F6F0]/75">
+                    Patrimoine visuel officiel C.I.T.R.A.G. conservé dans son intégrité originale.
+                  </p>
+                </div>
+              </div>
+
+              <div className="lg:col-span-8 bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden grid grid-cols-1 md:grid-cols-12">
+                <div className="md:col-span-5 h-60 md:h-auto overflow-hidden">
+                  <ParallaxFrame className="w-full h-full">
+                    <img
+                      src={SECTION_IMAGES.mission}
+                      alt="Cour ombragée et botanique naturelle du temple"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </ParallaxFrame>
+                </div>
+                <div className="md:col-span-7 p-6 sm:p-8 flex flex-col justify-between space-y-5">
+                  <div className="space-y-3">
+                    <p className="text-xs uppercase tracking-widest text-[#A68438]">
+                      Notre mission et nos valeurs
+                    </p>
+                    <h2 className="text-3xl font-serif font-semibold text-[#111411]">
+                      Unité, partage et respect strict des personnes
+                    </h2>
+                    <p className="text-sm text-[#5C4033] leading-relaxed">
+                      MUNE NDAHU MAHANG (C.I.T.R.A.G.) accueille les visiteurs du Gabon et de la diaspora dans un
+                      cadre transparent, confidentiel pour les consultants majeurs (18+) et respectueux de la
+                      législation gabonaise (Loi n°025/2023).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-3 pt-2">
+                    <Link
+                      to="/mission"
+                      className="px-4 py-2 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors"
+                    >
+                      Découvrir nos valeurs
+                    </Link>
+                    <Link
+                      to="/contact"
+                      className="px-4 py-2 text-xs font-medium border border-[#DFDAD0] text-[#111411] rounded-md hover:bg-[#EFECE4] transition-colors"
+                    >
+                      Contacter le temple
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </ScrollReveal>
+        </div>
+      </div>
+    );
+  }
+
+  if (page === 'papa-eli') {
+    return (
+      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 space-y-10">
+        <ScrollReveal>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div className="lg:col-span-7 bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 sm:p-10 space-y-5">
+              <p className="text-xs uppercase tracking-widest text-[#A68438]">
+                Responsable spirituel · C.I.T.R.A.G.
+              </p>
+              <h1 className="text-3xl sm:text-5xl font-serif font-semibold text-[#111411]">
+                Papa Eli
+              </h1>
+              <p className="text-sm sm:text-base text-[#5C4033] leading-relaxed">
+                Responsable spirituel du Centre Initiatique Traditionnel « Bwiti » — MUNE NDAHU MAHANG (C.I.T.R.A.G.),
+                situé dans la Zone d’Estuaire à Ntoum (République Gabonaise).
+              </p>
+              <div className="p-4 bg-[#EFECE4] border border-[#DFDAD0] rounded-lg text-xs text-[#5C4033] space-y-1.5">
+                <p className="font-semibold text-[#111411]">Biographie officielle en attente de validation</p>
+                <p>
+                  Conformément à la charte éditoriale du temple, le parcours détaillé et les titres traditionnels
+                  ne sont pas inventés et seront publiés ici dès remise du texte officiel validé par Papa Eli.
+                </p>
+              </div>
+              <div className="pt-2 flex flex-wrap gap-3">
+                <Link
+                  to="/comment-consulter"
+                  className="px-4 py-2.5 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md"
+                >
+                  Modalités de consultation
+                </Link>
+                <Link
+                  to="/contact"
+                  className="px-4 py-2.5 text-xs font-medium border border-[#DFDAD0] rounded-md"
+                >
+                  Écrire au temple
+                </Link>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 space-y-3">
+              <div className="rounded-xl overflow-hidden border border-[#DFDAD0] bg-[#111411]">
+                <PapaEliOriginalPhoto className="w-full" />
+              </div>
+              <p className="text-xs font-serif italic text-[#78655A]">
+                Photographie officielle fournie avec Papa Eli — intégrée dans son intégrité d’origine.
+              </p>
+            </div>
+          </div>
+        </ScrollReveal>
+      </div>
+    );
+  }
+
+  if (page === 'galerie') {
+    const baseItems = [
+      {
+        id: '1',
+        title: 'Photographie officielle avec Papa Eli',
+        subtitle: 'Visages originaux préservés sans retouche',
+        type: 'papa' as const,
+      },
+      {
+        id: '2',
+        title: 'Harpe sacrée Ngombi',
+        subtitle: 'Visuel officiel C.I.T.R.A.G.',
+        type: 'ngombi' as const,
+      },
+      {
+        id: '3',
+        title: 'Paysage naturel de l’Estuaire à l’aube',
+        subtitle: 'Environnement gabonais',
+        type: 'img' as const,
+        src: SECTION_IMAGES.accueilHero,
+      },
+      {
+        id: '4',
+        title: 'Sanctuaire architectural en bois',
+        subtitle: 'Illustration sobre de présentation',
+        type: 'img' as const,
+        src: SECTION_IMAGES.temple,
+      },
+      {
+        id: '5',
+        title: 'Espace d’accueil et de rencontre',
+        subtitle: 'Pavillon naturel',
+        type: 'img' as const,
+        src: SECTION_IMAGES.activites,
+      },
+      {
+        id: '6',
+        title: 'Planche officielle C.I.T.R.A.G.',
+        subtitle: 'Référence institutionnelle complète',
+        type: 'img' as const,
+        src: OFFICIAL_ASSETS.accueilRef,
+      },
+    ];
+
+    const adminPhotoItems = dynamicMedia
+      .map((m) => {
+        const safeUrl = sanitizeMediaOrLocalUrl(m.media_url);
+        if (!safeUrl) return null;
+        return {
+          id: m.id,
+          title: m.title,
+          subtitle: m.subtitle ?? 'Média publié par l’administration',
+          type: 'img' as const,
+          src: safeUrl,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    const items = [...adminPhotoItems, ...baseItems];
+
+    if (!isFeatureEnabled('public_gallery')) {
+      return (
+        <div className="max-w-4xl mx-auto px-4 sm:px-8 py-12">
+          <div className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-8 text-sm text-[#5C4033]">
+            La galerie photographique est momentanément désactivée par l’administration.
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-8 py-12 space-y-8">
+        <div>
+          <p className="text-xs uppercase tracking-widest text-[#A68438]">Médiathèque · Galerie photographique</p>
+          <h1 className="mt-2 text-3xl sm:text-4xl font-serif font-semibold text-[#111411]">
+            Galerie officielle du C.I.T.R.A.G.
+          </h1>
+          <p className="mt-2 text-sm text-[#5C4033]">
+            Cliquez sur une photographie pour l’ouvrir en plein format. Aucune scène rituelle n’est publiée sans autorisation.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          {items.map((item) => (
+            <motion.button
+              key={item.id}
+              type="button"
+              whileHover={{ y: -3 }}
+              whileTap={{ scale: 0.99 }}
+              onClick={() => setLightboxItem(item)}
+              className="group text-left bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden cursor-pointer flex flex-col"
+            >
+              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#111411]">
+                <div className="w-full h-full transition-transform duration-300 group-hover:scale-[1.04]">
+                  {item.type === 'papa' && <PapaEliOriginalPhoto className="w-full h-full" />}
+                  {item.type === 'ngombi' && <NgombiHarpPhoto className="w-full h-full" />}
+                  {item.type === 'img' && (
+                    <img src={item.src} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                  )}
+                </div>
+                <span className="absolute bottom-2.5 right-2.5 p-2 rounded-md bg-[#111411]/80 text-[#F8F6F0] opacity-0 group-hover:opacity-100 transition-opacity">
+                  <Expand className="w-3.5 h-3.5" />
+                </span>
+              </div>
+              <div className="p-4 space-y-1">
+                <p className="text-sm font-semibold text-[#111411]">{item.title}</p>
+                <p className="text-xs text-[#78655A]">{item.subtitle}</p>
+              </div>
+            </motion.button>
+          ))}
+        </div>
+
+        <AnimatePresence>
+          {lightboxItem && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setLightboxItem(null)}
+              className="fixed inset-0 z-50 bg-[#111411]/85 flex items-center justify-center p-4"
+            >
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.22, ease: TEMPLE_EASE }}
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[#161B16] border border-[#2C3F33] rounded-xl max-w-3xl w-full overflow-hidden text-[#F8F6F0]"
+              >
+                <div className="px-5 py-3.5 border-b border-[#2C3F33] flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-serif font-semibold">{lightboxItem.title}</p>
+                    <p className="text-xs text-[#F8F6F0]/70">{lightboxItem.subtitle}</p>
+                  </div>
+                  <button type="button" onClick={() => setLightboxItem(null)} className="p-2 rounded-md hover:bg-[#1B4332]/40 cursor-pointer">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="p-4 flex justify-center bg-[#111411]">
+                  {lightboxItem.type === 'papa' && <PapaEliOriginalPhoto className="w-full max-w-md rounded" />}
+                  {lightboxItem.type === 'ngombi' && <NgombiHarpPhoto className="w-full max-w-xs rounded" />}
+                  {lightboxItem.type === 'img' && (
+                    <img src={lightboxItem.src} alt={lightboxItem.title} referrerPolicy="no-referrer" className="max-h-[70vh] w-auto object-contain rounded" />
+                  )}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  }
+
+  if (page === 'contact') {
+    return (
+      <div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 space-y-10">
+        <ScrollReveal>
+          <div className="rounded-xl overflow-hidden border border-[#DFDAD0] bg-[#111411] text-[#F8F6F0] relative">
+            <ParallaxFrame className="h-56 sm:h-64 opacity-50">
+              <img
+                src={SECTION_IMAGES.contact}
+                alt="Chemin naturel menant au sanctuaire dans la forêt de Ntoum, Gabon"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </ParallaxFrame>
+            <div className="absolute inset-0 bg-gradient-to-t from-[#111411] via-[#111411]/55 to-transparent flex items-end p-6 sm:p-8">
+              <div>
+                <p className="text-xs uppercase tracking-widest text-[#A68438]">Localisation &amp; Accueil</p>
+                <h1 className="mt-1 text-3xl sm:text-4xl font-serif font-semibold">
+                  Contacter MUNE NDAHU MAHANG
+                </h1>
+              </div>
+            </div>
+          </div>
+        </ScrollReveal>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <div className="lg:col-span-5 bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 sm:p-8 space-y-5">
+            <h2 className="text-2xl font-serif font-semibold text-[#111411]">Coordonnées officielles</h2>
+            <div className="space-y-4 text-sm text-[#5C4033]">
+              <p className="flex items-start gap-2.5">
+                <MapPin className="w-4 h-4 text-[#1B4332] shrink-0 mt-1" />
+                <span>
+                  <strong className="text-[#111411] block">Localisation</strong>
+                  {getSetting(
+                    'temple_location',
+                    'Zone d’Estuaire – Ntoum, République Gabonaise. L’itinéraire précis est transmis après confirmation de rendez-vous.'
+                  )}
+                </span>
+              </p>
+              <p className="flex items-start gap-2.5">
+                <Phone className="w-4 h-4 text-[#1B4332] shrink-0 mt-1" />
+                <span>
+                  <strong className="text-[#111411] block">Téléphone &amp; Relais à l’étranger</strong>
+                  {getSetting(
+                    'official_phone_notice',
+                    'Numéros officiels et contacts relais en attente de validation écrite par Papa Eli.'
+                  )}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 sm:p-8 space-y-5">
+            <h2 className="text-2xl font-serif font-semibold text-[#111411]">Formulaire de contact</h2>
+            {!isFeatureEnabled('contact_form') ? (
+              <p className="text-xs text-[#5C4033]">
+                Le formulaire de contact en ligne est momentanément suspendu par l’administration.
+              </p>
+            ) : contactSent ? (
+              <div className="p-4 bg-[#EFECE4] rounded-md text-sm text-[#1B4332] space-y-2">
+                <p className="font-medium">Votre message d’information a bien été enregistré pour examen par l’accueil du temple.</p>
+                <button type="button" onClick={() => setContactSent(false)} className="text-xs underline cursor-pointer">
+                  Envoyer une autre demande
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setContactError(null);
+                  setContactSubmitting(true);
+                  try {
+                    await submitSupportRequest({
+                      userId: user?.id ?? null,
+                      senderName: contactName,
+                      senderEmail: contactEmail,
+                      subject: 'Contact public MUNE NDAHU MAHANG',
+                      message: contactMessage,
+                      category: 'contact',
+                    });
+                    setContactName('');
+                    setContactEmail('');
+                    setContactMessage('');
+                    setContactSent(true);
+                  } catch (err) {
+                    setContactError(
+                      err instanceof Error ? err.message : 'Impossible d’envoyer le message.'
+                    );
+                  } finally {
+                    setContactSubmitting(false);
+                  }
+                }}
+                className="space-y-4 text-sm"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5C4033] mb-1">Nom complet</label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={contactName}
+                      onChange={(e) => setContactName(e.target.value)}
+                      placeholder="Votre nom"
+                      className="w-full px-3 py-2 border border-[#DFDAD0] rounded-md bg-[#F8F6F0] text-[#111411]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5C4033] mb-1">Adresse e-mail</label>
+                    <input
+                      type="email"
+                      required
+                      maxLength={180}
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      placeholder="nom@exemple.ga"
+                      className="w-full px-3 py-2 border border-[#DFDAD0] rounded-md bg-[#F8F6F0] text-[#111411]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#5C4033] mb-1">Message</label>
+                  <textarea
+                    rows={4}
+                    required
+                    maxLength={3000}
+                    value={contactMessage}
+                    onChange={(e) => setContactMessage(e.target.value)}
+                    placeholder="Votre demande d’information générale..."
+                    className="w-full px-3 py-2 border border-[#DFDAD0] rounded-md bg-[#F8F6F0] text-[#111411]"
+                  />
+                </div>
+                {contactError && (
+                  <p className="text-xs text-[#8B261D]">{contactError}</p>
+                )}
+                <button
+                  type="submit"
+                  disabled={contactSubmitting}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] cursor-pointer disabled:opacity-50"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  {contactSubmitting ? 'Envoi…' : 'Envoyer le message'}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+
+        <TempleMapSection />
+      </div>
+    );
+  }
+
+  if (page === 'faq') {
+    const baseQuestions = [
+      {
+        q: 'Comment demander une consultation auprès de MUNE NDAHU MAHANG ?',
+        a: 'La demande s’effectue depuis votre Espace Patient (réservé aux personnes majeures 18+) après lecture des conditions et remplissage du questionnaire préalable.',
+      },
+      {
+        q: 'Les consultations remplacent-elles un avis médical ?',
+        a: 'Non. Le C.I.T.R.A.G. ne formule aucune promesse de guérison et ses consultations ne remplacent jamais un avis ou un suivi médical.',
+      },
+      {
+        q: 'La plateforme vend-elle ou expédie-t-elle de l’iboga ?',
+        a: 'Non. Aucune vente ni expédition d’iboga ou de dérivés n’est proposée sur le site.',
+      },
+    ];
+
+    const questions = [
+      ...dynamicContents.map((item) => ({ q: item.title, a: item.body })),
+      ...baseQuestions,
+    ];
+
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-12 space-y-6">
+        <h1 className="text-3xl sm:text-4xl font-serif font-semibold text-[#111411]">Questions fréquentes</h1>
+        <div className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl divide-y divide-[#EFECE4]">
+          {questions.map((item, idx) => (
+            <div key={`${item.q}-${idx}`} className="p-5">
+              <button
+                type="button"
+                onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
+                className="w-full flex items-center justify-between text-left text-sm font-semibold text-[#111411] cursor-pointer"
+              >
+                <span>{item.q}</span>
+                <ChevronDown className={`w-4 h-4 transition-transform ${openFaq === idx ? 'rotate-180' : ''}`} />
+              </button>
+              {openFaq === idx && <p className="mt-2 text-xs text-[#5C4033] leading-relaxed">{item.a}</p>}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // Pages éditoriales avec bannière photographique dédiée et sans jargon technique
+  const editorialConfigs: Record<
+    Exclude<PublicPageKey, 'accueil' | 'papa-eli' | 'galerie' | 'contact' | 'faq'>,
+    { kicker: string; title: string; lead: string; image: string; imageAlt: string; validationNote: string; ctaLabel?: string; ctaTo?: string }
+  > = {
+    temple: {
+      kicker: 'Le Temple · Ntoum, Gabon',
+      title: 'Présentation de MUNE NDAHU MAHANG',
+      lead: 'Sanctuaire situé dans la Zone d’Estuaire à Ntoum, dédié à l’accueil sobre et organisé des visiteurs et consultants sous l’autorité de Papa Eli.',
+      image: SECTION_IMAGES.temple,
+      imageAlt: 'Pavillon architectural en bois entouré de forêt à Ntoum',
+      validationNote: 'La présentation historique officielle et le statut juridique validés seront affichés ici après confirmation par Papa Eli.',
+      ctaLabel: 'Découvrir Papa Eli',
+      ctaTo: '/papa-eli',
+    },
+    tradition: {
+      kicker: 'Histoire et tradition',
+      title: 'Lignée et enseignements publics du temple',
+      lead: 'Transmission culturelle encadrée dans le respect intégral de la tradition Bwiti Fang, sans divulgation de secrets initiatiques.',
+      image: SECTION_IMAGES.tradition,
+      imageAlt: 'Table de travail en bois sombre et ouvrages d’archives',
+      validationNote: 'Aucun texte traditionnel n’est publié sans validation écrite préalable de Papa Eli.',
+      ctaLabel: 'Notre mission et nos valeurs',
+      ctaTo: '/mission',
+    },
+    mission: {
+      kicker: 'Notre mission et nos valeurs',
+      title: 'Unité, partage, confidentialité et respect',
+      lead: 'Offrir un accueil digne, protéger la confidentialité absolue des dossiers personnels et veiller à la transparence envers les membres et visiteurs.',
+      image: SECTION_IMAGES.mission,
+      imageAlt: 'Cour naturelle ombragée dans l’Estuaire',
+      validationNote: 'Aucune promesse de guérison ni vente d’iboga. Conformité avec la Loi n°025/2023 au Gabon.',
+      ctaLabel: 'Comment consulter ?',
+      ctaTo: '/comment-consulter',
+    },
+    activites: {
+      kicker: 'Nos Activités',
+      title: 'Activités du temple',
+      lead: 'Rencontres communautaires, journées d’accueil et programmes ouverts organisés à Ntoum selon le calendrier validé.',
+      image: SECTION_IMAGES.activites,
+      imageAlt: 'Pavillon ouvert en bois naturel pour l’accueil des rencontres',
+      validationNote: 'Seules les activités confirmées et autorisées par Papa Eli apparaissent dans le programme public.',
+      ctaLabel: 'Voir le calendrier',
+      ctaTo: '/calendrier',
+    },
+    'comment-consulter': {
+      kicker: 'Accompagnement et consultations',
+      title: 'Modalités en présentiel à Ntoum ou à distance',
+      lead: 'Un parcours en 11 étapes réservé aux personnes majeures (18+) : création du compte patient, questionnaire préalable, proposition de date, validation par Papa Eli et règlement vérifié en FCFA.',
+      image: SECTION_IMAGES.mission,
+      imageAlt: 'Cadre paisible d’entretien et d’accueil',
+      validationNote: 'Les consultations ne remplacent jamais un avis médical. Tarifs en FCFA en attente de validation par Papa Eli.',
+      ctaLabel: 'Créer un compte patient (18+)',
+      ctaTo: '/inscription',
+    },
+    'visiteurs-etranger': {
+      kicker: 'Informations pratiques',
+      title: 'Accueil des visiteurs venant de l’étranger',
+      lead: 'Préparer votre venue depuis la diaspora ou l’international vers Ntoum (Estuaire, Gabon) ou planifier un échange à distance.',
+      image: SECTION_IMAGES.forestCanopy,
+      imageAlt: 'Canopée de la forêt équatoriale dans la province de l’Estuaire',
+      validationNote: 'Les coordonnées des relais à l’étranger seront publiées après validation officielle par Papa Eli.',
+      ctaLabel: 'Contacter l’accueil',
+      ctaTo: '/contact',
+    },
+    services: {
+      kicker: 'Services autorisés et validés',
+      title: 'Prestations validées par le responsable spirituel',
+      lead: 'Consultations en présentiel ou en visioconférence privée et inscriptions aux activités ouvertes.',
+      image: SECTION_IMAGES.activites,
+      imageAlt: 'Espace de réception naturel au temple',
+      validationNote: 'Aucun service traditionnel ni tarif en FCFA n’est publié sans accord explicite de Papa Eli.',
+      ctaLabel: 'Demander une consultation',
+      ctaTo: '/comment-consulter',
+    },
+    videos: {
+      kicker: 'Médiathèque · Vidéos',
+      title: 'Séquences audiovisuelles autorisées',
+      lead: 'Vidéos officielles optimisées pour les connexions mobiles au Gabon, diffusées à la demande sans lecture automatique.',
+      image: SECTION_IMAGES.forestCanopy,
+      imageAlt: 'Paysage naturel de l’Estuaire',
+      validationNote: 'Les vidéos autorisées par Papa Eli seront publiées dans cette section dès leur remise.',
+      ctaLabel: 'Voir la galerie photo',
+      ctaTo: '/galerie',
+    },
+    publications: {
+      kicker: 'Médiathèque · Publications',
+      title: 'Publications et textes de référence',
+      lead: 'Documents institutionnels, notes d’information et textes culturels validés pour le public.',
+      image: SECTION_IMAGES.tradition,
+      imageAlt: 'Ouvrages et archives en bois naturel',
+      validationNote: 'Espace réservé aux publications approuvées par Papa Eli.',
+    },
+    actualites: {
+      kicker: 'Médiathèque · Actualités',
+      title: 'Actualités de MUNE NDAHU MAHANG',
+      lead: 'Suivez la vie institutionnelle de MUNE NDAHU MAHANG (C.I.T.R.A.G.) à Ntoum et les communications officielles.',
+      image: SECTION_IMAGES.evenements,
+      imageAlt: 'Cour en pierre et bois du temple en fin d’après-midi',
+      validationNote: 'Les articles et communiqués officiels seront publiés après validation du responsable.',
+    },
+    calendrier: {
+      kicker: 'Événements · Calendrier',
+      title: 'Calendrier officiel du temple',
+      lead: 'Vue chronologique des rencontres ouvertes et des journées d’accueil programmées à Ntoum.',
+      image: SECTION_IMAGES.evenements,
+      imageAlt: 'Cour architecturale calme au soleil couchant',
+      validationNote: 'Les dates définitives seront affichées dès confirmation écrite par Papa Eli.',
+      ctaLabel: 'Événements à venir',
+      ctaTo: '/evenements',
+    },
+    evenements: {
+      kicker: 'Événements à venir',
+      title: 'Rencontres et inscriptions',
+      lead: 'Découvrez les prochaines rencontres ouvertes et inscrivez-vous depuis votre espace membre.',
+      image: SECTION_IMAGES.evenements,
+      imageAlt: 'Cour du sanctuaire en bois et pierre',
+      validationNote: 'Aucune cérémonie ni date n’est publiée sans validation préalable de Papa Eli.',
+      ctaLabel: 'Accéder à Mon Espace',
+      ctaTo: '/connexion',
+    },
+    annonces: {
+      kicker: 'Événements · Annonces',
+      title: 'Annonces officielles',
+      lead: 'Informations pratiques, horaires d’accueil exceptionnels et communiqués adressés aux membres.',
+      image: SECTION_IMAGES.temple,
+      imageAlt: 'Sanctuaire architectural de Ntoum',
+      validationNote: 'Les annonces officielles sont publiées exclusivement après validation du responsable.',
+    },
+  };
+
+  const cfg = editorialConfigs[page];
+
+  const pageFeatureMap: Partial<Record<PublicPageKey, string>> = {
+    videos: 'public_videos',
+    publications: 'public_publications',
+    actualites: 'public_news',
+    annonces: 'public_news',
+    evenements: 'public_events',
+    calendrier: 'public_events',
+    'comment-consulter': 'consultation_requests',
+  };
+  const requiredFeatureKey = pageFeatureMap[page];
+  if (requiredFeatureKey && !isFeatureEnabled(requiredFeatureKey)) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-8 py-12">
+        <div className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-8 space-y-2 text-sm text-[#5C4033]">
+          <h1 className="text-2xl font-serif font-semibold text-[#111411]">{cfg.title}</h1>
+          <p>Cette rubrique est momentanément désactivée par l’administration du C.I.T.R.A.G.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 space-y-10">
+      <ScrollReveal>
+        <div className="rounded-xl overflow-hidden border border-[#DFDAD0] bg-[#FFFFFF]">
+          <div className="h-64 sm:h-80 overflow-hidden bg-[#111411]">
+            <ParallaxFrame className="w-full h-full">
+              <img
+                src={cfg.image}
+                alt={cfg.imageAlt}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </ParallaxFrame>
+          </div>
+          <div className="p-6 sm:p-10 space-y-5">
+            <p className="text-xs uppercase tracking-widest text-[#A68438]">{cfg.kicker}</p>
+            <h1 className="text-3xl sm:text-5xl font-serif font-semibold text-[#111411] leading-tight">
+              {cfg.title}
+            </h1>
+            <p className="text-sm sm:text-base text-[#5C4033] max-w-2xl leading-relaxed">
+              {cfg.lead}
+            </p>
+            <div className="p-4 bg-[#EFECE4] border border-[#DFDAD0] rounded-lg flex items-start gap-2.5 text-xs text-[#5C4033]">
+              <ShieldCheck className="w-4 h-4 text-[#1B4332] shrink-0 mt-0.5" />
+              <span>{cfg.validationNote}</span>
+            </div>
+            {cfg.ctaLabel && cfg.ctaTo && (
+              <div className="pt-2">
+                <Link
+                  to={cfg.ctaTo}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  {cfg.ctaLabel}
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
+      </ScrollReveal>
+
+      {dynamicContents.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {dynamicContents.map((item) => {
+            const safeImg = sanitizeMediaOrLocalUrl(item.image_url);
+            return (
+              <article
+                key={item.id}
+                className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden flex flex-col"
+              >
+                {safeImg && (
+                  <div className="aspect-[16/9] bg-[#111411] overflow-hidden">
+                    <img
+                      src={safeImg}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
+                <div className="p-6 space-y-2">
+                  {item.subtitle && (
+                    <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
+                      {item.subtitle}
+                    </p>
+                  )}
+                  <h2 className="text-xl font-serif font-semibold text-[#111411]">
+                    {item.title}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[#5C4033] leading-relaxed whitespace-pre-line">
+                    {item.body}
+                  </p>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {dynamicEvents.length > 0 && (
+        <div className="space-y-4">
+          <h2 className="text-2xl font-serif font-semibold text-[#111411]">
+            Dates publiées au calendrier
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            {dynamicEvents.map((ev) => (
+              <div
+                key={ev.id}
+                className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 space-y-2"
+              >
+                <p className="text-xs font-medium text-[#A68438] tabular-nums">
+                  {formatGabonDateTime(ev.event_date)}
+                </p>
+                <h3 className="text-xl font-serif font-semibold text-[#111411]">{ev.title}</h3>
+                <p className="text-xs text-[#5C4033]">{ev.location}</p>
+                <p className="text-xs sm:text-sm text-[#5C4033] leading-relaxed pt-1">
+                  {ev.description}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {page === 'videos' && dynamicMedia.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {dynamicMedia.map((m) => {
+            const safeVideoUrl = sanitizeMediaOrLocalUrl(m.media_url);
+            if (!safeVideoUrl) return null;
+            return (
+              <div
+                key={m.id}
+                className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-5 space-y-3"
+              >
+                <video
+                  controls
+                  preload="metadata"
+                  poster={sanitizeMediaOrLocalUrl(m.thumbnail_url) ?? undefined}
+                  className="w-full rounded-lg bg-[#111411] aspect-video"
+                >
+                  <source src={safeVideoUrl} />
+                </video>
+                <div>
+                  <h3 className="text-lg font-serif font-semibold text-[#111411]">{m.title}</h3>
+                  {m.subtitle && <p className="text-xs text-[#5C4033]">{m.subtitle}</p>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

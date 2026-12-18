@@ -1,0 +1,392 @@
+export type AppRole =
+  | 'visitor'
+  | 'member'
+  | 'patient'
+  | 'responsible'
+  | 'editor'
+  | 'administrator';
+
+export type AccountStatus =
+  | 'active'
+  | 'suspended'
+  | 'pending_verification'
+  | 'archived';
+
+export type ThemeMode = 'ivory' | 'dark' | 'auto';
+export type DisplayDensity = 'comfortable' | 'compact';
+
+export type ConsentType =
+  | 'terms_of_use'
+  | 'privacy_policy_apdpvp'
+  | 'patient_sensitive_data'
+  | 'video_consultation'
+  | 'location_share';
+
+export type AppointmentStatus =
+  | 'pending'
+  | 'accepted'
+  | 'postponed'
+  | 'refused'
+  | 'awaiting_payment'
+  | 'paid'
+  | 'confirmed'
+  | 'completed'
+  | 'cancelled';
+
+export type ConsultationMode = 'in_person' | 'remote';
+
+export type PaymentMethod = 'airtel_money' | 'moov_money' | 'card' | 'cash';
+
+export type EditorialValidationStatus =
+  | 'draft'
+  | 'pending_validation'
+  | 'validated'
+  | 'scheduled'
+  | 'published';
+
+export interface MemberProfile {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  avatar_url: string | null;
+  phone: string | null;
+  country: string | null;
+  city: string | null;
+  account_status: AccountStatus;
+  profile_completed: boolean;
+  auth_provider: string;
+  created_at: string;
+  updated_at: string;
+  last_login_at: string | null;
+}
+
+export interface UserRoleRecord {
+  id: string;
+  user_id: string;
+  role: Exclude<AppRole, 'visitor'> | 'visitor';
+  granted_by: string | null;
+  created_at: string;
+}
+
+export interface UserPreferences {
+  id?: string;
+  user_id: string;
+  language: 'fr' | 'en';
+  notification_email: boolean;
+  notification_push: boolean;
+  theme: ThemeMode;
+  display_density?: DisplayDensity;
+  reduce_animations?: boolean;
+  privacy_flags?: {
+    show_profile_to_members?: boolean;
+    allow_location_share?: boolean;
+  };
+  version?: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface UserActivityLog {
+  id: string;
+  user_id: string;
+  activity_type: string;
+  description: string;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+export interface UserConsent {
+  id?: string;
+  user_id: string;
+  consent_type: ConsentType;
+  consent_version: string;
+  accepted: boolean;
+  accepted_at: string | null;
+  withdrawn_at: string | null;
+  created_at?: string;
+}
+
+export interface MemberBundle {
+  profile: MemberProfile;
+  roles: AppRole[];
+  roleRecords: UserRoleRecord[];
+  preferences: UserPreferences;
+  activities: UserActivityLog[];
+  consents: UserConsent[];
+  migrationPending: boolean;
+}
+
+export interface ProfileUpdatePayload {
+  full_name: string;
+  phone: string | null;
+  country: string | null;
+  city: string | null;
+}
+
+export interface PreferencesUpdatePayload {
+  language: 'fr' | 'en';
+  notification_email: boolean;
+  notification_push: boolean;
+  theme: ThemeMode;
+  display_density?: DisplayDensity;
+  reduce_animations?: boolean;
+  privacy_flags?: {
+    show_profile_to_members?: boolean;
+    allow_location_share?: boolean;
+  };
+}
+
+export type ContentCategory =
+  | 'news'
+  | 'announcement'
+  | 'publication'
+  | 'service'
+  | 'faq'
+  | 'page_section';
+
+export interface SiteContentItem {
+  id: string;
+  slug: string;
+  category: ContentCategory;
+  title: string;
+  subtitle: string | null;
+  body: string;
+  image_url: string | null;
+  status: EditorialValidationStatus;
+  display_order: number;
+  created_by: string | null;
+  updated_by: string | null;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type EventStatus = 'draft' | 'pending_validation' | 'published' | 'cancelled';
+
+export interface TempleEvent {
+  id: string;
+  title: string;
+  description: string;
+  event_date: string;
+  location: string;
+  capacity: number | null;
+  registration_open: boolean;
+  status: EventStatus;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type MediaType = 'photo' | 'video';
+
+export interface MediaItem {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  media_type: MediaType;
+  media_url: string;
+  thumbnail_url: string | null;
+  status: EditorialValidationStatus;
+  display_order: number;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SiteFeatureFlag {
+  key: string;
+  label: string;
+  description: string;
+  category: string;
+  is_enabled: boolean;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface SiteSetting {
+  key: string;
+  label: string;
+  value: string;
+  category?: string;
+  value_type?: string;
+  is_sensitive?: boolean;
+  requires_confirmation?: boolean;
+  version?: number;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface SiteSettingsHistoryEntry {
+  id: string;
+  setting_key: string;
+  old_value: string | null;
+  new_value: string | null;
+  version: number;
+  changed_by: string | null;
+  outcome: 'saved' | 'restored' | 'rejected';
+  note: string | null;
+  created_at: string;
+}
+
+export interface AdminActivityLog {
+  id: string;
+  actor_id: string | null;
+  action_type: string;
+  target_table: string | null;
+  target_id: string | null;
+  summary: string;
+  created_at: string;
+}
+
+export interface SystemErrorLog {
+  id: string;
+  user_id: string | null;
+  source: string;
+  severity: 'info' | 'warning' | 'error' | 'critical';
+  message: string;
+  resolved: boolean;
+  created_at: string;
+}
+
+export interface AppNotification {
+  id: string;
+  recipient_user_id: string | null;
+  recipient_role: Exclude<AppRole, 'visitor'> | null;
+  title: string;
+  body: string;
+  priority: 'normal' | 'high' | 'urgent';
+  action_url: string | null;
+  read_at: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface LocationShare {
+  id: string;
+  user_id: string;
+  recipient_role: 'responsible';
+  latitude: number;
+  longitude: number;
+  accuracy_meters: number | null;
+  purpose: string;
+  expires_at: string;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface EventRegistration {
+  id: string;
+  event_id: string;
+  user_id: string;
+  status: 'registered' | 'cancelled' | 'attended';
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SupportRequest {
+  id: string;
+  user_id: string | null;
+  sender_name: string;
+  sender_email: string;
+  subject: string;
+  message: string;
+  category: 'contact' | 'assistance' | 'patient_access';
+  status: 'open' | 'in_progress' | 'answered' | 'closed';
+  admin_response: string | null;
+  responded_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppointmentItem {
+  id: string;
+  patient_id: string;
+  responsible_id: string | null;
+  availability_id: string | null;
+  consultation_mode: ConsultationMode;
+  preferred_date: string | null;
+  motif_summary: string;
+  status: AppointmentStatus;
+  responsible_note: string | null;
+  video_room_code: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppointmentAvailability {
+  id: string;
+  responsible_id: string;
+  start_at: string;
+  end_at: string;
+  mode: 'in_person' | 'remote' | 'both';
+  is_booked: boolean;
+  created_at: string;
+}
+
+export interface PatientRecord {
+  id: string;
+  patient_id: string;
+  is_adult_attested: boolean;
+  intake_notes: string | null;
+  spiritual_guidance: string | null;
+  follow_up_instructions: string | null;
+  validated_by_responsible: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PatientDocument {
+  id: string;
+  patient_id: string;
+  title: string;
+  document_type: 'consigne' | 'compte_rendu' | 'piece_jointe';
+  storage_path: string;
+  authorized_for_patient: boolean;
+  uploaded_by: string | null;
+  created_at: string;
+}
+
+export interface PrivateMessage {
+  id: string;
+  patient_id: string;
+  sender_id: string;
+  sender_role: 'patient' | 'responsible';
+  body: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface AdminTask {
+  id: string;
+  title: string;
+  description: string | null;
+  status: 'todo' | 'in_progress' | 'waiting' | 'done';
+  priority: 'low' | 'normal' | 'high';
+  assigned_to: string | null;
+  due_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminPlatformMetrics {
+  total_profiles: number;
+  active_profiles: number;
+  published_contents: number;
+  pending_contents: number;
+  published_events: number;
+  total_event_registrations: number;
+  open_support_requests: number;
+  appointments_pending_count: number;
+  appointments_confirmed_count: number;
+  unresolved_errors_count: number;
+  open_tasks_count: number;
+}
+
+export interface AdminMemberSummary {
+  profile: MemberProfile;
+  roles: AppRole[];
+}

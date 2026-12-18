@@ -1,0 +1,456 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  Calendar,
+  FileText,
+  Lock,
+  MessageSquare,
+  Send,
+  ShieldCheck,
+  Video,
+} from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  createPatientAppointment,
+  fetchMyPatientSpace,
+  saveOwnPatientRecord,
+  sendConfidentialMessage,
+} from '../services/platformService';
+import type {
+  AppointmentAvailability,
+  AppointmentItem,
+  ConsultationMode,
+  PatientDocument,
+  PatientRecord,
+  PrivateMessage,
+} from '../types/domain';
+import { formatGabonDateTime } from '../utils/formatters';
+
+interface PatientSpacePageProps {
+  initialView?: 'dashboard' | 'video';
+}
+
+export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
+  initialView = 'dashboard',
+}) => {
+  const { user, profile } = useAuth();
+  const [tab, setTab] = useState<'dossier' | 'rdv' | 'documents' | 'messages' | 'video'>(
+    initialView === 'video' ? 'video' : 'dossier'
+  );
+  const [loading, setLoading] = useState(true);
+  const [migrationPending, setMigrationPending] = useState(false);
+  const [record, setRecord] = useState<PatientRecord | null>(null);
+  const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
+  const [documents, setDocuments] = useState<PatientDocument[]>([]);
+  const [messages, setMessages] = useState<PrivateMessage[]>([]);
+  const [availability, setAvailability] = useState<AppointmentAvailability[]>([]);
+
+  const [isAdult, setIsAdult] = useState(false);
+  const [intakeNotes, setIntakeNotes] = useState('');
+  const [apptMode, setApptMode] = useState<ConsultationMode>('in_person');
+  const [apptDate, setApptDate] = useState('');
+  const [motif, setMotif] = useState('');
+  const [msgText, setMsgText] = useState('');
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const res = await fetchMyPatientSpace(user.id);
+      setRecord(res.record);
+      setIsAdult(Boolean(res.record?.is_adult_attested));
+      setIntakeNotes(res.record?.intake_notes ?? '');
+      setAppointments(res.appointments);
+      setDocuments(res.documents);
+      setMessages(res.messages);
+      setAvailability(res.availability);
+      setMigrationPending(res.migrationPending);
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  if (!user) return null;
+
+  const handleSaveDossier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await saveOwnPatientRecord({
+        patientId: user.id,
+        isAdultAttested: isAdult,
+        intakeNotes,
+      });
+      await loadData();
+      setFeedback('Dossier personnel confidentiel enregistré.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Enregistrement impossible.');
+    }
+  };
+
+  const handleRequestAppointment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await createPatientAppointment({
+        patientId: user.id,
+        mode: apptMode,
+        preferredDate: apptDate || undefined,
+        motifSummary: motif,
+      });
+      setMotif('');
+      setApptDate('');
+      await loadData();
+      setFeedback('Demande de rendez-vous transmise au Responsable spirituel.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Impossible d’envoyer la demande.');
+    }
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      await sendConfidentialMessage({
+        patientId: user.id,
+        senderId: user.id,
+        senderRole: 'patient',
+        body: msgText,
+      });
+      setMsgText('');
+      await loadData();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Envoi impossible.');
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 space-y-6">
+      <section className="bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <p className="text-[11px] uppercase tracking-widest text-[#A68438] flex items-center gap-1.5">
+            <Lock className="w-3.5 h-3.5" />
+            Espace Patient Confidentiel · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-serif font-semibold">
+            Accompagnement privé de {profile?.full_name || user.email}
+          </h1>
+          <p className="text-xs text-[#F8F6F0]/75">
+            Accès chiffré RLS strict : votre dossier et vos échanges ne sont visibles que par
+            vous et Papa Eli (jamais par l’administration technique).
+          </p>
+        </div>
+        <Link
+          to="/espace-client"
+          className="px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
+        >
+          Mon espace membre
+        </Link>
+      </section>
+
+      {migrationPending && (
+        <div className="p-4 bg-[#EFECE4] dark:bg-[#161B16] border border-[#A68438]/50 rounded-xl flex items-start gap-3 text-xs text-[#5C4033] dark:text-[#C9C2B2]">
+          <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+          <p>
+            Les tables confidentielles (<span className="font-mono">patient_records</span>,{' '}
+            <span className="font-mono">appointments</span>,{' '}
+            <span className="font-mono">private_messages</span>) attendent l’exécution de la
+            migration <span className="font-mono">202612180001</span> dans Supabase SQL Editor.
+          </p>
+        </div>
+      )}
+
+      {feedback && (
+        <div className="p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161B16] border border-[#1B4332]/40 text-xs text-[#1B4332] dark:text-[#A68438]">
+          {feedback}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2 border-b border-[#DFDAD0] dark:border-[#2C3F33] pb-3 text-xs">
+        {[
+          { id: 'dossier', label: 'Mon dossier & consignes', icon: <ShieldCheck className="w-4 h-4" /> },
+          { id: 'rdv', label: `Rendez-vous (${appointments.length})`, icon: <Calendar className="w-4 h-4" /> },
+          { id: 'documents', label: `Documents (${documents.length})`, icon: <FileText className="w-4 h-4" /> },
+          { id: 'messages', label: `Messagerie privée (${messages.length})`, icon: <MessageSquare className="w-4 h-4" /> },
+          { id: 'video', label: 'Visioconférence', icon: <Video className="w-4 h-4" /> },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setTab(item.id as typeof tab)}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium cursor-pointer ${
+              tab === item.id
+                ? 'bg-[#1B4332] text-[#F8F6F0]'
+                : 'bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#C9C2B2]'
+            }`}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">Chargement sécurisé…</p>
+      ) : (
+        <>
+          {tab === 'dossier' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form
+                onSubmit={handleSaveDossier}
+                className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4 text-xs"
+              >
+                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                  Mon dossier personnel (18+)
+                </h2>
+                <label className="flex items-start gap-2.5 cursor-pointer text-[#5C4033] dark:text-[#C9C2B2]">
+                  <input
+                    type="checkbox"
+                    checked={isAdult}
+                    onChange={(e) => setIsAdult(e.target.checked)}
+                    className="mt-0.5 accent-[#1B4332]"
+                  />
+                  <span>J’atteste être majeur(e) (18 ans ou plus).</span>
+                </label>
+                <div>
+                  <label className="block font-medium text-[#5C4033] dark:text-[#C9C2B2] mb-1">
+                    Éléments préalables personnels (confidentiels)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={intakeNotes}
+                    onChange={(e) => setIntakeNotes(e.target.value)}
+                    placeholder="Précisez votre démarche ou vos questions pour Papa Eli…"
+                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={migrationPending}
+                  className="px-4 py-2.5 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
+                >
+                  Enregistrer mon dossier
+                </button>
+              </form>
+
+              <div className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-3 text-xs">
+                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                  Consignes validées par Papa Eli
+                </h2>
+                <p className="text-[#5C4033] dark:text-[#C9C2B2] whitespace-pre-line leading-relaxed">
+                  {record?.follow_up_instructions ||
+                    'Aucune consigne spécifique enregistrée pour le moment.'}
+                </p>
+                {record?.spiritual_guidance && (
+                  <div className="p-3 bg-[#EFECE4] dark:bg-[#111411] rounded-md">
+                    <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                      Orientation autorisée
+                    </p>
+                    <p className="mt-1 text-[#5C4033] dark:text-[#C9C2B2]">
+                      {record.spiritual_guidance}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'rdv' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
+              <form
+                onSubmit={handleRequestAppointment}
+                className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4"
+              >
+                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                  Demander un rendez-vous
+                </h2>
+                <div>
+                  <label className="block font-medium mb-1">Mode de consultation</label>
+                  <select
+                    value={apptMode}
+                    onChange={(e) => setApptMode(e.target.value as ConsultationMode)}
+                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
+                  >
+                    <option value="in_person">En présentiel à Ntoum</option>
+                    <option value="remote">À distance (Visioconférence)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Date souhaitée (optionnel)</label>
+                  <input
+                    type="datetime-local"
+                    value={apptDate}
+                    onChange={(e) => setApptDate(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Objet de la demande</label>
+                  <textarea
+                    required
+                    rows={4}
+                    value={motif}
+                    onChange={(e) => setMotif(e.target.value)}
+                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={migrationPending}
+                  className="w-full py-2.5 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
+                >
+                  Envoyer la demande
+                </button>
+              </form>
+
+              <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
+                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                  Mes demandes et rendez-vous
+                </h2>
+                {availability.length > 0 && (
+                  <p className="text-[#1B4332] dark:text-[#A68438]">
+                    {availability.length} créneau(x) ouvert(s) par le responsable spirituel.
+                  </p>
+                )}
+                {appointments.length === 0 ? (
+                  <p className="text-[#5C4033] dark:text-[#C9C2B2]">
+                    Aucune demande de rendez-vous enregistrée.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#EFECE4] dark:divide-[#253B2F]">
+                    {appointments.map((a) => (
+                      <div key={a.id} className="py-3 space-y-1">
+                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                          {a.consultation_mode === 'remote' ? 'Visioconférence' : 'Présentiel Ntoum'} ·{' '}
+                          <span className="text-[#A68438] uppercase">{a.status}</span>
+                        </p>
+                        <p className="text-[#5C4033] dark:text-[#C9C2B2]">{a.motif_summary}</p>
+                        {a.preferred_date && (
+                          <p className="text-[11px] text-[#78655A] tabular-nums">
+                            Date souhaitée : {formatGabonDateTime(a.preferred_date)}
+                          </p>
+                        )}
+                        {a.responsible_note && (
+                          <p className="text-[11px] text-[#1B4332] dark:text-[#A68438]">
+                            Note du responsable : {a.responsible_note}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {tab === 'documents' && (
+            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-3 text-xs">
+              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                Mes documents &amp; comptes rendus autorisés
+              </h2>
+              {documents.length === 0 ? (
+                <p className="text-[#5C4033] dark:text-[#C9C2B2]">
+                  Aucun document confidentiel autorisé n’est encore disponible.
+                </p>
+              ) : (
+                documents.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="py-3 border-b border-[#EFECE4] dark:border-[#253B2F] flex justify-between"
+                  >
+                    <span className="font-medium text-[#111411] dark:text-[#F8F6F0]">
+                      {doc.title} ({doc.document_type})
+                    </span>
+                    <span className="text-[#78655A] tabular-nums">
+                      {formatGabonDateTime(doc.created_at)}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {tab === 'messages' && (
+            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4 text-xs">
+              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                Messagerie privée avec le responsable spirituel
+              </h2>
+              <div className="space-y-2.5 max-h-80 overflow-y-auto p-3 bg-[#F8F6F0] dark:bg-[#111411] rounded-lg">
+                {messages.length === 0 ? (
+                  <p className="text-[#78655A]">Aucun échange privé pour le moment.</p>
+                ) : (
+                  messages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={`p-3 rounded-lg border ${
+                        m.sender_role === 'patient'
+                          ? 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#DFDAD0] dark:border-[#2C3F33]'
+                          : 'bg-[#1B4332]/10 border-[#1B4332]/30'
+                      }`}
+                    >
+                      <p className="font-semibold text-[11px] text-[#A68438]">
+                        {m.sender_role === 'patient' ? 'Vous' : 'Papa Eli (Responsable)'} ·{' '}
+                        {formatGabonDateTime(m.created_at)}
+                      </p>
+                      <p className="mt-1 text-[#111411] dark:text-[#F8F6F0]">{m.body}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+              <form onSubmit={handleSendMessage} className="flex gap-2">
+                <input
+                  type="text"
+                  required
+                  value={msgText}
+                  onChange={(e) => setMsgText(e.target.value)}
+                  placeholder="Écrire un message confidentiel…"
+                  className="flex-1 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
+                />
+                <button
+                  type="submit"
+                  disabled={migrationPending}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Envoyer
+                </button>
+              </form>
+            </div>
+          )}
+
+          {tab === 'video' && (
+            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-3 text-xs">
+              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                Salle de visioconférence privée
+              </h2>
+              <p className="text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed">
+                L’accès vidéo privé s’ouvre uniquement pour les rendez-vous confirmés en mode
+                « À distance » avec code de salle validé par Papa Eli.
+              </p>
+              {appointments.filter((a) => a.consultation_mode === 'remote' && a.video_room_code)
+                .length === 0 ? (
+                <p className="text-[#78655A]">
+                  Aucune séance de visioconférence confirmée n’est active actuellement.
+                </p>
+              ) : (
+                appointments
+                  .filter((a) => a.consultation_mode === 'remote' && a.video_room_code)
+                  .map((a) => (
+                    <div key={a.id} className="p-3 border border-[#1B4332]/40 rounded-md">
+                      Salle autorisée : <span className="font-mono">{a.video_room_code}</span>
+                    </div>
+                  ))
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};

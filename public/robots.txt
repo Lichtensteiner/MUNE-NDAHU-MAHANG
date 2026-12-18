@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /espace-client
+Disallow: /espace-membre
+Disallow: /espace-patient
+Disallow: /espace-responsable
+Disallow: /espace-editeur
+Disallow: /administration
+Disallow: /visioconference

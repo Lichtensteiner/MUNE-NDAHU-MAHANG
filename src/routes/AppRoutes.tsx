@@ -1,0 +1,156 @@
+import React, { Suspense, lazy } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Route, Routes, useLocation } from 'react-router-dom';
+import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { PublicLayout } from '../layouts/PublicLayout';
+import { AuthPage } from '../pages/AuthPage';
+import { LegalPage } from '../pages/LegalPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import { PublicPageShell } from '../pages/PublicPageShell';
+import { ProtectedRoute } from './ProtectedRoute';
+
+const MemberSpacePage = lazy(() =>
+  import('../pages/MemberSpacePage').then((m) => ({ default: m.MemberSpacePage }))
+);
+const PatientSpacePage = lazy(() =>
+  import('../pages/PatientSpacePage').then((m) => ({ default: m.PatientSpacePage }))
+);
+const ResponsibleSpacePage = lazy(() =>
+  import('../pages/ResponsibleSpacePage').then((m) => ({ default: m.ResponsibleSpacePage }))
+);
+const EditorSpacePage = lazy(() =>
+  import('../pages/EditorSpacePage').then((m) => ({ default: m.EditorSpacePage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('../pages/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+);
+
+const LazyFallback: React.FC = () => (
+  <div className="min-h-[50vh] flex items-center justify-center text-xs text-[#5C4033] dark:text-[#C9C2B2]">
+    MUNE NDAHU MAHANG · Chargement de l’espace…
+  </div>
+);
+
+export const AppRoutes: React.FC = () => {
+  const location = useLocation();
+
+  return (
+    <PublicLayout>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={location.pathname}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.22, ease: TEMPLE_EASE }}
+        >
+          <Suspense fallback={<LazyFallback />}>
+            <Routes location={location}>
+              {/* Accueil */}
+              <Route path="/" element={<PublicPageShell page="accueil" />} />
+
+              {/* Le Temple */}
+              <Route path="/temple" element={<PublicPageShell page="temple" />} />
+              <Route path="/tradition" element={<PublicPageShell page="tradition" />} />
+              <Route path="/lignee" element={<PublicPageShell page="tradition" />} />
+              <Route path="/papa-eli" element={<PublicPageShell page="papa-eli" />} />
+              <Route path="/mission" element={<PublicPageShell page="mission" />} />
+
+              {/* Nos Activités */}
+              <Route path="/activites" element={<PublicPageShell page="activites" />} />
+              <Route path="/comment-consulter" element={<PublicPageShell page="comment-consulter" />} />
+              <Route path="/visiteurs-etranger" element={<PublicPageShell page="visiteurs-etranger" />} />
+              <Route path="/services" element={<PublicPageShell page="services" />} />
+
+              {/* Médiathèque */}
+              <Route path="/galerie" element={<PublicPageShell page="galerie" />} />
+              <Route path="/videos" element={<PublicPageShell page="videos" />} />
+              <Route path="/publications" element={<PublicPageShell page="publications" />} />
+              <Route path="/actualites" element={<PublicPageShell page="actualites" />} />
+
+              {/* Événements */}
+              <Route path="/calendrier" element={<PublicPageShell page="calendrier" />} />
+              <Route path="/evenements" element={<PublicPageShell page="evenements" />} />
+              <Route path="/annonces" element={<PublicPageShell page="annonces" />} />
+
+              {/* Contact, FAQ & Pages légales */}
+              <Route path="/contact" element={<PublicPageShell page="contact" />} />
+              <Route path="/faq" element={<PublicPageShell page="faq" />} />
+              <Route path="/politique-confidentialite" element={<LegalPage page="privacy" />} />
+              <Route path="/conditions-utilisation" element={<LegalPage page="terms" />} />
+              <Route path="/mentions-legales" element={<LegalPage page="legal" />} />
+
+              {/* Authentification (Mon Espace) */}
+              <Route path="/connexion" element={<AuthPage mode="login" />} />
+              <Route path="/inscription" element={<AuthPage mode="register" />} />
+
+              {/* Espaces privés strictement séparés et protégés */}
+              <Route
+                path="/espace-client"
+                element={
+                  <ProtectedRoute
+                    requiredRoles={['member', 'patient', 'responsible', 'editor', 'administrator']}
+                  >
+                    <MemberSpacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/espace-membre"
+                element={
+                  <ProtectedRoute
+                    requiredRoles={['member', 'patient', 'responsible', 'editor', 'administrator']}
+                  >
+                    <MemberSpacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/espace-patient"
+                element={
+                  <ProtectedRoute requiredRoles={['patient']}>
+                    <PatientSpacePage initialView="dashboard" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/visioconference"
+                element={
+                  <ProtectedRoute requiredRoles={['patient', 'responsible']}>
+                    <PatientSpacePage initialView="video" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/espace-responsable"
+                element={
+                  <ProtectedRoute requiredRoles={['responsible']}>
+                    <ResponsibleSpacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/espace-editeur"
+                element={
+                  <ProtectedRoute requiredRoles={['editor']}>
+                    <EditorSpacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/administration"
+                element={
+                  <ProtectedRoute requiredRoles={['responsible', 'administrator']}>
+                    <AdminDashboardPage />
+                  </ProtectedRoute>
+                }
+              />
+
+              <Route path="*" element={<NotFoundPage />} />
+            </Routes>
+          </Suspense>
+        </motion.div>
+      </AnimatePresence>
+    </PublicLayout>
+  );
+};
