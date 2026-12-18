@@ -50,9 +50,33 @@ export default defineConfig(() => {
     process.env.VITE_SUPABASE_ANON_KEY = safeLocalKey;
   }
 
-  const rawUrl = process.env.VITE_SUPABASE_URL ?? '';
-  if ((!rawUrl || rawUrl.includes('/rest/v1')) && localEnv.VITE_SUPABASE_URL) {
-    process.env.VITE_SUPABASE_URL = localEnv.VITE_SUPABASE_URL;
+  const stripQuotes = (v: string) => v.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  const rawUrl = stripQuotes(process.env.VITE_SUPABASE_URL ?? '');
+  const localUrl = stripQuotes(localEnv.VITE_SUPABASE_URL ?? '');
+  const chosenUrl = rawUrl || localUrl;
+
+  if (chosenUrl && !chosenUrl.includes('votre-projet')) {
+    const candidate =
+      !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(chosenUrl) && /^[a-z0-9-]+\.supabase\.co(\/.*)?$/i.test(chosenUrl)
+        ? `https://${chosenUrl}`
+        : chosenUrl;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:') {
+        process.env.VITE_SUPABASE_URL = parsed.origin;
+      }
+    } catch {
+      console.warn('[config] VITE_SUPABASE_URL présente une syntaxe invalide (attendu : https://<ref>.supabase.co).');
+    }
+  } else {
+    console.warn('[config] VITE_SUPABASE_URL est absente dans l’environnement de build.');
+  }
+
+  if (rawKey) {
+    const cleanedKey = stripQuotes(rawKey);
+    if (!isUnsafePublicKey(cleanedKey)) {
+      process.env.VITE_SUPABASE_ANON_KEY = cleanedKey;
+    }
   }
 
   return {

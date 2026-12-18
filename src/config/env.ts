@@ -10,14 +10,24 @@ export interface PublicEnvConfig {
 }
 
 const metaEnv = (import.meta as { env?: Record<string, unknown> }).env;
-const rawUrl = (metaEnv?.VITE_SUPABASE_URL as string | undefined)?.trim() ?? '';
-const rawAnonKey = (metaEnv?.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ?? '';
-const rawEnv = (metaEnv?.VITE_APP_ENV as string | undefined)?.trim() ?? 'development';
+
+function stripWrappingQuotes(value: string): string {
+  return value.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+}
+
+const rawUrl = stripWrappingQuotes((metaEnv?.VITE_SUPABASE_URL as string | undefined) ?? '');
+const rawAnonKey = stripWrappingQuotes((metaEnv?.VITE_SUPABASE_ANON_KEY as string | undefined) ?? '');
+const rawEnv = stripWrappingQuotes((metaEnv?.VITE_APP_ENV as string | undefined) ?? 'development');
 
 export function normalizeSupabaseUrl(url: string): string {
-  if (!url || url.includes('votre-projet')) return '';
+  const cleaned = stripWrappingQuotes(url);
+  if (!cleaned || cleaned.includes('votre-projet')) return '';
+  const candidate =
+    !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(cleaned) && /^[a-z0-9-]+\.supabase\.co(\/.*)?$/i.test(cleaned)
+      ? `https://${cleaned}`
+      : cleaned;
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(candidate);
     if (parsed.protocol !== 'https:') return '';
     return parsed.origin;
   } catch {
@@ -26,11 +36,12 @@ export function normalizeSupabaseUrl(url: string): string {
 }
 
 export function isValidPublicSupabaseKey(key: string): boolean {
-  if (!key || key.length < 20) return false;
-  if (key.includes('votre-cle-publique')) return false;
-  if (key.startsWith('postgresql://') || key.startsWith('postgres://')) return false;
-  if (key.startsWith('sb_secret_')) return false;
-  return key.startsWith('sb_publishable_') || key.startsWith('eyJ');
+  const cleaned = stripWrappingQuotes(key);
+  if (!cleaned || cleaned.length < 20) return false;
+  if (cleaned.includes('votre-cle-publique')) return false;
+  if (cleaned.startsWith('postgresql://') || cleaned.startsWith('postgres://')) return false;
+  if (cleaned.startsWith('sb_secret_')) return false;
+  return cleaned.startsWith('sb_publishable_') || cleaned.startsWith('eyJ');
 }
 
 const normalizedUrl = normalizeSupabaseUrl(rawUrl);
@@ -38,8 +49,9 @@ const validKey = isValidPublicSupabaseKey(rawAnonKey);
 
 let configDiagnostic: string | null = null;
 if (!normalizedUrl) {
-  configDiagnostic =
-    'VITE_SUPABASE_URL doit être l’URL racine du projet (ex. https://ocasrgnvtimqytiqegkc.supabase.co, sans /rest/v1/).';
+  configDiagnostic = !rawUrl
+    ? 'VITE_SUPABASE_URL est absente dans ce build. Sur Netlify, ajoutez-la (portée Builds + contexte Production/Deploy Previews) puis relancez un déploiement avec « Clear cache and deploy site ».'
+    : 'VITE_SUPABASE_URL est invalide. Elle doit être l’URL racine HTTPS du projet (ex. https://ocasrgnvtimqytiqegkc.supabase.co, sans guillemets ni /rest/v1/).';
 } else if (!validKey) {
   if (rawAnonKey.startsWith('postgresql://') || rawAnonKey.startsWith('postgres://')) {
     configDiagnostic =

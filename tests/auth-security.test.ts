@@ -51,6 +51,16 @@ function runTests() {
     'https://ocasrgnvtimqytiqegkc.supabase.co'
   );
   assert.equal(
+    normalizeSupabaseUrl('"https://ocasrgnvtimqytiqegkc.supabase.co/rest/v1/"'),
+    'https://ocasrgnvtimqytiqegkc.supabase.co'
+  );
+  assert.equal(
+    normalizeSupabaseUrl('ocasrgnvtimqytiqegkc.supabase.co'),
+    'https://ocasrgnvtimqytiqegkc.supabase.co'
+  );
+  assert.equal(normalizeSupabaseUrl('http://ocasrgnvtimqytiqegkc.supabase.co'), '');
+  assert.equal(normalizeSupabaseUrl(''), '');
+  assert.equal(
     isValidPublicSupabaseKey('postgresql://postgres:pwd@db.example.supabase.co:5432/postgres'),
     false
   );
