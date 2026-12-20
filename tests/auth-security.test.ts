@@ -55,6 +55,7 @@ import {
   isPromptDismissedRecently,
   shouldShowAutoInstallPromptOnPath,
 } from '../src/hooks/usePWAInstall';
+import { computeUnreferencedPaths } from '../src/services/mediaStorageService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -876,7 +877,110 @@ function runTests() {
   assert.ok(!/DELETE\s+FROM|DROP\s+TABLE/i.test(regularizeSql), 'Ne doit rien supprimer');
   assert.ok(!/UPDATE\s+public\.user_roles/i.test(regularizeSql), 'Ne doit modifier aucun rôle');
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY & SIGNUP FLOW TESTS PASSED (23/23)');
+  // 24. Gestion sécurisée de la galerie / médiathèque (partage Storage, modales, RBAC, Realtime)
+  const uniqueOnly = computeUnreferencedPaths(
+    [
+      'media/2026/12/galerie_photo/unique.jpg',
+      'media/2026/12/galerie_photo/shared.jpg',
+      'media/2026/12/galerie_photo/unique.jpg', // doublon
+      'media/../secret.pdf', // path traversal refusé
+      '   ', // vide refusé
+    ],
+    ['media/2026/12/galerie_photo/shared.jpg', 'media/2026/12/galerie_photo/other.jpg']
+  );
+  assert.deepEqual(uniqueOnly, ['media/2026/12/galerie_photo/unique.jpg']);
+
+  const allShared = computeUnreferencedPaths(
+    ['media/2026/12/galerie_photo/cover.png'],
+    ['media/2026/12/galerie_photo/cover.png']
+  );
+  assert.deepEqual(allShared, []);
+
+  const mediaStorageContent = fs.readFileSync(
+    path.join(rootDir, 'src/services/mediaStorageService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    mediaStorageContent.includes("export const PUBLIC_MEDIA_BUCKET = 'public-media'"),
+    'mediaStorageService doit cibler uniquement le bucket public-media'
+  );
+  assert.ok(
+    !mediaStorageContent.includes('member-docs') && !mediaStorageContent.includes('patient-docs'),
+    'mediaStorageService ne doit jamais référencer member-docs ou patient-docs'
+  );
+  assert.ok(
+    mediaStorageContent.includes('filterUnreferencedStoragePaths('),
+    'mediaStorageService doit vérifier les références partagées avant toute suppression Storage'
+  );
+  assert.ok(
+    mediaStorageContent.includes('skippedSharedFiles'),
+    'deleteMediaItemsWithStorage doit signaler les fichiers partagés préservés'
+  );
+  assert.ok(
+    mediaStorageContent.includes(".select('id')") &&
+      mediaStorageContent.includes('deletedIds.length === 0'),
+    'deleteMediaItemsWithStorage doit détecter un blocage RLS silencieux (0 ligne supprimée)'
+  );
+
+  const mediaManagerContent = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/MediaManagerSection.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    mediaManagerContent.includes('role="dialog"') &&
+      mediaManagerContent.includes('aria-labelledby="media-form-modal-title"'),
+    'Le formulaire de modification média doit s’ouvrir dans une modale accessible'
+  );
+  assert.ok(
+    mediaManagerContent.includes('role="alertdialog"') &&
+      mediaManagerContent.includes('confirmDeleteItems.slice(0, 5).map') &&
+      mediaManagerContent.includes('{item.title}'),
+    'La modale de confirmation de suppression doit afficher le titre exact des publications'
+  );
+  assert.ok(
+    mediaManagerContent.includes('<span>Modifier</span>') &&
+      mediaManagerContent.includes('<span>Supprimer</span>'),
+    'Les actions Modifier et Supprimer doivent être explicitement libellées'
+  );
+  assert.ok(
+    mediaManagerContent.includes('canDelete = true') &&
+      mediaManagerContent.includes('{canDelete && ('),
+    'MediaManagerSection doit conditionner les actions de suppression à canDelete'
+  );
+
+  const adminDashContent = fs.readFileSync(
+    path.join(rootDir, 'src/pages/AdminDashboardPage.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    adminDashContent.includes('canDelete={isAdministrator || isResponsible}'),
+    'AdminDashboardPage doit réserver la suppression galerie à administrator et responsible'
+  );
+
+  const cmsPublicContent = fs.readFileSync(
+    path.join(rootDir, 'src/services/cmsPublicService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    cmsPublicContent.includes('alt_text') && cmsPublicContent.includes('fallbackRes'),
+    'fetchPublishedMedia doit lire les colonnes étendues avec repli rétrocompatible'
+  );
+
+  const publicShellContent = fs.readFileSync(
+    path.join(rootDir, 'src/pages/PublicPageShell.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    publicShellContent.includes("table: 'media_items'") &&
+      publicShellContent.includes('removeChannel'),
+    'PublicPageShell doit s’abonner en Realtime à media_items et nettoyer le canal'
+  );
+  assert.ok(
+    publicShellContent.includes('m.alt_text') && publicShellContent.includes('m.description'),
+    'PublicPageShell doit utiliser alt_text et description pour la galerie publique'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP & GALLERY TESTS PASSED (24/24)');
 }
 
 runTests();

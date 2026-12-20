@@ -200,14 +200,78 @@ export async function uploadMediaFileToStorage(params: {
   };
 }
 
+/**
+ * Fonction pure : ne retourne que les chemins Storage candidats qui ne sont
+ * référencés par aucune autre publication encore présente dans media_items.
+ */
+export function computeUnreferencedPaths(
+  candidatePaths: string[],
+  stillReferencedPaths: Iterable<string>
+): string[] {
+  const referenced = new Set<string>();
+  for (const raw of stillReferencedPaths) {
+    const clean = raw.trim();
+    if (clean) referenced.add(clean);
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const raw of candidatePaths) {
+    const clean = raw.trim();
+    if (!clean || clean.includes('..') || seen.has(clean) || referenced.has(clean)) {
+      continue;
+    }
+    seen.add(clean);
+    result.push(clean);
+  }
+  return result;
+}
+
+async function filterUnreferencedStoragePaths(
+  candidatePaths: string[],
+  excludeIds: string[]
+): Promise<{ safeToRemove: string[]; skippedCount: number; checkFailed: boolean }> {
+  const uniqueCandidates = computeUnreferencedPaths(candidatePaths, []);
+  if (uniqueCandidates.length === 0) {
+    return { safeToRemove: [], skippedCount: 0, checkFailed: false };
+  }
+  if (!supabase) {
+    return { safeToRemove: [], skippedCount: uniqueCandidates.length, checkFailed: true };
+  }
+
+  const { data, error } = await supabase
+    .from('media_items')
+    .select('id, storage_path, thumbnail_storage_path');
+
+  if (error) {
+    return { safeToRemove: [], skippedCount: uniqueCandidates.length, checkFailed: true };
+  }
+
+  const excludeSet = new Set(excludeIds);
+  const stillReferenced = new Set<string>();
+  for (const row of (data ?? []) as Array<{
+    id: string;
+    storage_path?: string | null;
+    thumbnail_storage_path?: string | null;
+  }>) {
+    if (excludeSet.has(row.id)) continue;
+    if (row.storage_path) stillReferenced.add(row.storage_path);
+    if (row.thumbnail_storage_path) stillReferenced.add(row.thumbnail_storage_path);
+  }
+
+  const safeToRemove = computeUnreferencedPaths(uniqueCandidates, stillReferenced);
+  return {
+    safeToRemove,
+    skippedCount: uniqueCandidates.length - safeToRemove.length,
+    checkFailed: false,
+  };
+}
+
 export async function removeStorageFiles(storagePaths: string[]): Promise<{
   removedCount: number;
   errorMessage: string | null;
 }> {
   if (!supabase) return { removedCount: 0, errorMessage: 'Client Supabase non initialisé.' };
-  const cleanPaths = storagePaths
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0 && !p.includes('..'));
+  const cleanPaths = computeUnreferencedPaths(storagePaths, []);
   if (cleanPaths.length === 0) return { removedCount: 0, errorMessage: null };
 
   const { data, error } = await supabase.storage.from(PUBLIC_MEDIA_BUCKET).remove(cleanPaths);
@@ -417,6 +481,7 @@ export async function saveUploadedMediaRecord(
   }
 
   // En cas de remplacement de fichier sur un média existant, supprimer l'ancien fichier Storage
+  // uniquement s'il n'est plus référencé par aucune autre publication.
   if (existing) {
     const stalePaths: string[] = [];
     if (
@@ -434,7 +499,10 @@ export async function saveUploadedMediaRecord(
       stalePaths.push(existing.thumbnail_storage_path);
     }
     if (stalePaths.length > 0) {
-      await removeStorageFiles(stalePaths);
+      const check = await filterUnreferencedStoragePaths(stalePaths, [existing.id]);
+      if (!check.checkFailed && check.safeToRemove.length > 0) {
+        await removeStorageFiles(check.safeToRemove);
+      }
     }
   }
 
@@ -470,45 +538,68 @@ export async function toggleMediaPublishStatus(
 }
 
 /**
- * Supprime les médias sélectionnés en base PostgreSQL et dans Supabase Storage
- * afin d'éviter tout enregistrement ou fichier orphelin.
+ * Supprime les médias sélectionnés en base PostgreSQL et retire du bucket
+ * public-media uniquement les fichiers qui ne sont plus référencés par
+ * aucune autre publication.
  */
 export async function deleteMediaItemsWithStorage(
   adminId: string,
   items: MediaItem[]
-): Promise<{ deletedIds: string[]; storageWarning: string | null }> {
+): Promise<{ deletedIds: string[]; storageWarning: string | null; skippedSharedFiles: number }> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
-  if (items.length === 0) return { deletedIds: [], storageWarning: null };
+  if (items.length === 0) return { deletedIds: [], storageWarning: null, skippedSharedFiles: 0 };
 
   const ids = items.map((i) => i.id);
-  const pathsToRemove: string[] = [];
-  for (const item of items) {
-    if (item.storage_path) pathsToRemove.push(item.storage_path);
-    if (item.thumbnail_storage_path) pathsToRemove.push(item.thumbnail_storage_path);
-  }
 
-  // Supprimer d'abord en base (garantit que les RLS admin sont vérifiées avant d'effacer Storage)
-  const { error: dbError } = await supabase.from('media_items').delete().in('id', ids);
+  // Supprimer d'abord en base (garantit que les RLS admin/responsable sont vérifiées avant Storage)
+  const { data: deletedRows, error: dbError } = await supabase
+    .from('media_items')
+    .delete()
+    .in('id', ids)
+    .select('id');
   if (dbError) {
     throw new Error(dbError.message);
   }
+  const deletedIds = (deletedRows ?? []).map((row) => String((row as { id: string }).id));
+  if (deletedIds.length === 0) {
+    throw new Error(
+      'Aucune publication supprimée : vérifiez vos autorisations (action réservée aux administrateurs et responsables).'
+    );
+  }
+
+  const deletedIdSet = new Set(deletedIds);
+  const verifiedCandidatePaths: string[] = [];
+  for (const item of items) {
+    if (!deletedIdSet.has(item.id)) continue;
+    if (item.storage_path) verifiedCandidatePaths.push(item.storage_path);
+    if (item.thumbnail_storage_path) verifiedCandidatePaths.push(item.thumbnail_storage_path);
+  }
 
   let storageWarning: string | null = null;
-  if (pathsToRemove.length > 0) {
-    const rm = await removeStorageFiles(pathsToRemove);
-    if (rm.errorMessage) {
-      storageWarning = `Métadonnées supprimées, mais un ou plusieurs fichiers Storage n’ont pas pu être retirés : ${rm.errorMessage}`;
+  let skippedSharedFiles = 0;
+  if (verifiedCandidatePaths.length > 0) {
+    const check = await filterUnreferencedStoragePaths(verifiedCandidatePaths, deletedIds);
+    skippedSharedFiles = check.skippedCount;
+    if (check.checkFailed) {
+      storageWarning =
+        'Publication(s) supprimée(s) en base, mais les fichiers Storage ont été conservés par sécurité car la vérification de partage a échoué.';
+    } else if (check.safeToRemove.length > 0) {
+      const rm = await removeStorageFiles(check.safeToRemove);
+      if (rm.errorMessage) {
+        storageWarning = `Métadonnées supprimées, mais un ou plusieurs fichiers Storage n’ont pas pu être retirés : ${rm.errorMessage}`;
+      }
     }
   }
 
   await logSafeActivity(
     adminId,
     'admin_media_deleted',
-    `${items.length} média(s) supprimé(s) (${items
+    `${deletedIds.length} média(s) supprimé(s) (${items
+      .filter((i) => deletedIdSet.has(i.id))
       .slice(0, 3)
       .map((i) => i.title)
-      .join(', ')}${items.length > 3 ? '…' : ''}).`
+      .join(', ')}${deletedIds.length > 3 ? '…' : ''}).`
   );
 
-  return { deletedIds: ids, storageWarning };
+  return { deletedIds, storageWarning, skippedSharedFiles };
 }

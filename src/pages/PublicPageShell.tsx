@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import {
@@ -31,8 +31,10 @@ import {
   fetchPublishedMedia,
   sanitizeMediaOrLocalUrl,
 } from '../services/cmsPublicService';
+import { MEDIA_CATEGORY_LABELS } from '../services/mediaStorageService';
 import { submitSupportRequest } from '../services/platformService';
-import type { MediaItem, SiteContentItem, TempleEvent } from '../types/domain';
+import { supabase } from '../services/supabaseClient';
+import type { MediaCategory, MediaItem, SiteContentItem, TempleEvent } from '../types/domain';
 import { formatGabonDateTime } from '../utils/formatters';
 
 export type PublicPageKey =
@@ -89,7 +91,15 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     subtitle: string;
     type: 'papa' | 'ngombi' | 'img';
     src?: string;
+    altText?: string;
+    categoryLabel?: string;
+    publishedAt?: string;
   } | null>(null);
+
+  const loadPublishedMediaForPage = useCallback(async () => {
+    if (page !== 'galerie' && page !== 'videos') return [];
+    return fetchPublishedMedia(page === 'videos' ? 'video' : 'photo');
+  }, [page]);
 
   useEffect(() => {
     let active = true;
@@ -117,18 +127,37 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       setDynamicEvents([]);
     }
 
+    let mediaChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
     if (page === 'galerie' || page === 'videos') {
-      fetchPublishedMedia(page === 'videos' ? 'video' : 'photo').then((rows) => {
+      void loadPublishedMediaForPage().then((rows) => {
         if (active) setDynamicMedia(rows);
       });
+
+      if (supabase) {
+        mediaChannel = supabase
+          .channel(`public-media-sync-${page}`)
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'media_items' },
+            () => {
+              void loadPublishedMediaForPage().then((rows) => {
+                if (active) setDynamicMedia(rows);
+              });
+            }
+          )
+          .subscribe();
+      }
     } else {
       setDynamicMedia([]);
     }
 
     return () => {
       active = false;
+      if (mediaChannel && supabase) {
+        void supabase.removeChannel(mediaChannel);
+      }
     };
-  }, [page]);
+  }, [loadPublishedMediaForPage, page]);
 
   if (page === 'accueil') {
     return (
@@ -500,64 +529,79 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
   }
 
   if (page === 'galerie') {
-    const baseItems = [
+    type GalleryCardItem = {
+      id: string;
+      title: string;
+      subtitle: string;
+      type: 'papa' | 'ngombi' | 'img';
+      src?: string;
+      altText?: string;
+      categoryLabel?: string;
+      publishedAt?: string;
+    };
+
+    const baseItems: GalleryCardItem[] = [
       {
         id: '1',
         title: 'Photographie officielle avec Papa Eli',
         subtitle: 'Visages originaux préservés sans retouche',
-        type: 'papa' as const,
+        type: 'papa',
       },
       {
         id: '2',
         title: 'Harpe sacrée Ngombi',
         subtitle: 'Visuel officiel C.I.T.R.A.G.',
-        type: 'ngombi' as const,
+        type: 'ngombi',
       },
       {
         id: '3',
         title: 'Paysage naturel de l’Estuaire à l’aube',
         subtitle: 'Environnement gabonais',
-        type: 'img' as const,
+        type: 'img',
         src: SECTION_IMAGES.accueilHero,
       },
       {
         id: '4',
         title: 'Sanctuaire architectural en bois',
         subtitle: 'Illustration sobre de présentation',
-        type: 'img' as const,
+        type: 'img',
         src: SECTION_IMAGES.temple,
       },
       {
         id: '5',
         title: 'Espace d’accueil et de rencontre',
         subtitle: 'Pavillon naturel',
-        type: 'img' as const,
+        type: 'img',
         src: SECTION_IMAGES.activites,
       },
       {
         id: '6',
         title: 'Planche officielle C.I.T.R.A.G.',
         subtitle: 'Référence institutionnelle complète',
-        type: 'img' as const,
+        type: 'img',
         src: OFFICIAL_ASSETS.accueilRef,
       },
     ];
 
-    const adminPhotoItems = dynamicMedia
-      .map((m) => {
+    const adminPhotoItems: GalleryCardItem[] = dynamicMedia
+      .map((m): GalleryCardItem | null => {
         const safeUrl = sanitizeMediaOrLocalUrl(m.media_url);
         if (!safeUrl) return null;
+        const catKey = m.category as MediaCategory | null | undefined;
         return {
           id: m.id,
           title: m.title,
-          subtitle: m.subtitle ?? 'Média publié par l’administration',
-          type: 'img' as const,
+          subtitle: m.description ?? m.subtitle ?? 'Média publié par l’administration',
+          altText: m.alt_text?.trim() || m.title,
+          categoryLabel: catKey ? MEDIA_CATEGORY_LABELS[catKey] : undefined,
+          publishedAt: m.published_at ?? m.created_at,
+          type: 'img',
           src: safeUrl,
         };
       })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
+      .filter((x): x is GalleryCardItem => x !== null);
 
-    const items = [...adminPhotoItems, ...baseItems];
+    const items: GalleryCardItem[] = [...adminPhotoItems, ...baseItems];
 
     if (!isFeatureEnabled('public_gallery')) {
       return (
@@ -582,33 +626,48 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {items.map((item) => (
-            <motion.button
-              key={item.id}
-              type="button"
-              whileHover={{ y: -3 }}
-              whileTap={{ scale: 0.99 }}
-              onClick={() => setLightboxItem(item)}
-              className="group text-left bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden cursor-pointer flex flex-col"
-            >
-              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#111411]">
-                <div className="w-full h-full transition-transform duration-300 group-hover:scale-[1.04]">
-                  {item.type === 'papa' && <PapaEliOriginalPhoto className="w-full h-full" />}
-                  {item.type === 'ngombi' && <NgombiHarpPhoto className="w-full h-full" />}
-                  {item.type === 'img' && (
-                    <img src={item.src} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+          {items.map((item) => {
+            const altLabel = item.altText || item.title;
+            const categoryLabel = item.categoryLabel;
+            const publishedAt = item.publishedAt;
+            return (
+              <motion.button
+                key={item.id}
+                type="button"
+                whileHover={{ y: -3 }}
+                whileTap={{ scale: 0.99 }}
+                onClick={() => setLightboxItem(item)}
+                className="group text-left bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden cursor-pointer flex flex-col"
+              >
+                <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#111411]">
+                  <div className="w-full h-full transition-transform duration-300 group-hover:scale-[1.04]">
+                    {item.type === 'papa' && <PapaEliOriginalPhoto className="w-full h-full" />}
+                    {item.type === 'ngombi' && <NgombiHarpPhoto className="w-full h-full" />}
+                    {item.type === 'img' && (
+                      <img src={item.src} alt={altLabel} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    )}
+                  </div>
+                  <span className="absolute bottom-2.5 right-2.5 p-2 rounded-md bg-[#111411]/80 text-[#F8F6F0] opacity-0 group-hover:opacity-100 transition-opacity">
+                    <Expand className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <div className="p-4 space-y-1 flex-1 flex flex-col">
+                  {categoryLabel && (
+                    <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
+                      {categoryLabel}
+                    </p>
+                  )}
+                  <p className="text-sm font-semibold text-[#111411]">{item.title}</p>
+                  <p className="text-xs text-[#78655A] line-clamp-2">{item.subtitle}</p>
+                  {publishedAt && (
+                    <p className="pt-1 mt-auto text-[11px] text-[#78655A] tabular-nums">
+                      {formatGabonDateTime(publishedAt)}
+                    </p>
                   )}
                 </div>
-                <span className="absolute bottom-2.5 right-2.5 p-2 rounded-md bg-[#111411]/80 text-[#F8F6F0] opacity-0 group-hover:opacity-100 transition-opacity">
-                  <Expand className="w-3.5 h-3.5" />
-                </span>
-              </div>
-              <div className="p-4 space-y-1">
-                <p className="text-sm font-semibold text-[#111411]">{item.title}</p>
-                <p className="text-xs text-[#78655A]">{item.subtitle}</p>
-              </div>
-            </motion.button>
-          ))}
+              </motion.button>
+            );
+          })}
         </div>
 
         <AnimatePresence>
@@ -629,11 +688,24 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                 className="bg-[#161B16] border border-[#2C3F33] rounded-xl max-w-3xl w-full max-h-[90dvh] overflow-y-auto text-[#F8F6F0]"
               >
                 <div className="px-5 py-3.5 border-b border-[#2C3F33] flex items-center justify-between gap-4">
-                  <div>
+                  <div className="space-y-0.5 min-w-0">
+                    {lightboxItem.categoryLabel && (
+                      <p className="text-[10px] uppercase tracking-wider text-[#A68438]">
+                        {lightboxItem.categoryLabel}
+                        {lightboxItem.publishedAt
+                          ? ` · ${formatGabonDateTime(lightboxItem.publishedAt)}`
+                          : ''}
+                      </p>
+                    )}
                     <p className="text-sm font-serif font-semibold">{lightboxItem.title}</p>
                     <p className="text-xs text-[#F8F6F0]/70">{lightboxItem.subtitle}</p>
                   </div>
-                  <button type="button" onClick={() => setLightboxItem(null)} className="p-2 rounded-md hover:bg-[#1B4332]/40 cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxItem(null)}
+                    aria-label="Fermer l’aperçu"
+                    className="p-2 rounded-md hover:bg-[#1B4332]/40 cursor-pointer shrink-0"
+                  >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
@@ -641,7 +713,12 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   {lightboxItem.type === 'papa' && <PapaEliOriginalPhoto className="w-full max-w-md rounded" />}
                   {lightboxItem.type === 'ngombi' && <NgombiHarpPhoto className="w-full max-w-xs rounded" />}
                   {lightboxItem.type === 'img' && (
-                    <img src={lightboxItem.src} alt={lightboxItem.title} referrerPolicy="no-referrer" className="max-h-[70vh] w-auto object-contain rounded" />
+                    <img
+                      src={lightboxItem.src}
+                      alt={lightboxItem.altText ?? lightboxItem.title}
+                      referrerPolicy="no-referrer"
+                      className="max-h-[70vh] w-auto object-contain rounded"
+                    />
                   )}
                 </div>
               </motion.div>
@@ -1110,6 +1187,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           {dynamicMedia.map((m) => {
             const safeVideoUrl = sanitizeMediaOrLocalUrl(m.media_url);
             if (!safeVideoUrl) return null;
+            const desc = m.description ?? m.subtitle;
             return (
               <div
                 key={m.id}
@@ -1118,14 +1196,15 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                 <video
                   controls
                   preload="metadata"
+                  aria-label={m.alt_text?.trim() || m.title}
                   poster={sanitizeMediaOrLocalUrl(m.thumbnail_url) ?? undefined}
                   className="w-full rounded-lg bg-[#111411] aspect-video"
                 >
                   <source src={safeVideoUrl} />
                 </video>
-                <div>
+                <div className="space-y-1">
                   <h3 className="text-lg font-serif font-semibold text-[#111411]">{m.title}</h3>
-                  {m.subtitle && <p className="text-xs text-[#5C4033]">{m.subtitle}</p>}
+                  {desc && <p className="text-xs text-[#5C4033]">{desc}</p>}
                 </div>
               </div>
             );

@@ -49,6 +49,7 @@ import { formatGabonDateTime } from '../../utils/formatters';
 interface MediaManagerSectionProps {
   adminId: string;
   media: MediaItem[];
+  canDelete?: boolean;
   onRefresh: () => Promise<void>;
   onFeedback: (msg: { type: 'ok' | 'err'; text: string } | null) => void;
 }
@@ -62,6 +63,7 @@ const PAGE_SIZE = 12;
 export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
   adminId,
   media,
+  canDelete = true,
   onRefresh,
   onFeedback,
 }) => {
@@ -150,6 +152,21 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (coverInputRef.current) coverInputRef.current.value = '';
   }, [coverPreviewUrl, previewUrl]);
+
+  useEffect(() => {
+    if (!formOpen && !editingItem && !confirmDeleteItems) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (confirmDeleteItems && !busyDelete) {
+        setConfirmDeleteItems(null);
+      } else if ((formOpen || editingItem) && !uploading) {
+        setFormOpen(false);
+        resetForm();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [busyDelete, confirmDeleteItems, editingItem, formOpen, resetForm, uploading]);
 
   const openCreateForm = () => {
     resetForm();
@@ -309,8 +326,8 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
         type: 'ok',
         text: result.usedExtendedSchema
           ? editingItem
-            ? 'Média mis à jour et synchronisé avec Supabase Storage.'
-            : 'Média réellement téléversé dans Supabase Storage et enregistré.'
+            ? 'Publication mise à jour. La galerie publique est actualisée automatiquement.'
+            : 'Média téléversé dans Supabase Storage et enregistré. La galerie publique est actualisée automatiquement.'
           : 'Fichier téléversé et enregistré (colonnes étendues en attente de la migration SQL 202612200001).',
       });
     } catch (err) {
@@ -365,10 +382,15 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
       await loadStorageUsage();
       if (res.storageWarning) {
         onFeedback({ type: 'err', text: res.storageWarning });
+      } else if (res.skippedSharedFiles > 0) {
+        onFeedback({
+          type: 'ok',
+          text: `${res.deletedIds.length} publication(s) supprimée(s). ${res.skippedSharedFiles} fichier(s) Storage partagé(s) conservé(s) car encore utilisé(s) par d’autres publications.`,
+        });
       } else {
         onFeedback({
           type: 'ok',
-          text: `${res.deletedIds.length} média(s) supprimé(s) de la base et du stockage.`,
+          text: `${res.deletedIds.length} publication(s) supprimée(s) de la base et du stockage. La galerie publique est actualisée automatiquement.`,
         });
       }
     } catch (err) {
@@ -451,6 +473,20 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
     [media, selectedIds]
   );
 
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    categoryFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    dateFilter.length > 0;
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setCategoryFilter('all');
+    setStatusFilter('all');
+    setDateFilter('');
+    setSortBy('newest');
+  };
+
   return (
     <div className="space-y-6">
       {/* En-tête de section + espace Storage réel */}
@@ -494,31 +530,52 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
         </div>
       </div>
 
-      {/* Zone de glisser-déposer + Formulaire complet */}
+      {/* Fenêtre modale d'ajout / modification de publication */}
       {(formOpen || editingItem) && (
-        <form
-          onSubmit={handleSubmit}
-          className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#A68438]/55 rounded-xl p-5 sm:p-6 space-y-5 text-xs"
+        <div
+          className="fixed inset-0 z-50 bg-[#111411]/75 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 overflow-y-auto safe-top safe-bottom safe-x"
+          onClick={() => {
+            if (!uploading) {
+              setFormOpen(false);
+              resetForm();
+            }
+          }}
         >
-          <div className="flex items-center justify-between gap-3 border-b border-[#EFECE4] dark:border-[#2C3F33] pb-3">
-            <h3 className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-              {editingItem
-                ? `Modifier : ${editingItem.title}`
-                : 'Téléverser un nouveau média depuis votre appareil'}
-            </h3>
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => {
-                setFormOpen(false);
-                resetForm();
-              }}
-              className="p-1.5 rounded-md text-[#5C4033] dark:text-[#C9C2B2] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] cursor-pointer disabled:opacity-50"
-              aria-label="Fermer le formulaire média"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="media-form-modal-title"
+            onSubmit={handleSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl max-h-[92dvh] overflow-y-auto bg-[#FFFFFF] dark:bg-[#161B16] border border-[#A68438]/55 rounded-2xl p-5 sm:p-6 space-y-5 text-xs shadow-2xl my-auto"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#EFECE4] dark:border-[#2C3F33] pb-3">
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[10px] uppercase tracking-widest text-[#A68438]">
+                  {editingItem ? 'Modification de publication' : 'Nouvelle publication'}
+                </p>
+                <h3
+                  id="media-form-modal-title"
+                  className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] break-words"
+                >
+                  {editingItem
+                    ? `Modifier : ${editingItem.title}`
+                    : 'Téléverser un nouveau média depuis votre appareil'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => {
+                  setFormOpen(false);
+                  resetForm();
+                }}
+                className="p-1.5 rounded-md text-[#5C4033] dark:text-[#C9C2B2] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] cursor-pointer disabled:opacity-50 shrink-0"
+                aria-label="Fermer la fenêtre média"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
           {/* Zone Drag & Drop */}
           <div
@@ -555,12 +612,13 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
               <div className="space-y-1">
                 <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
                   {editingItem && !selectedFile
-                    ? 'Glissez un nouveau fichier ici pour remplacer le média existant'
+                    ? 'Remplacer le fichier (optionnel)'
                     : 'Glissez-déposez un fichier ici'}
                 </p>
                 <p className="text-[11px] text-[#78655A] dark:text-[#A8A093]">
-                  Images (JPG, PNG, WEBP, GIF ≤ 10 Mo) · Vidéos (MP4, WEBM ≤ 50 Mo) · Documents (PDF
-                  ≤ 20 Mo)
+                  {editingItem && !selectedFile
+                    ? 'Si aucun nouveau fichier n’est sélectionné, le fichier original est conservé automatiquement.'
+                    : 'Images (JPG, PNG, WEBP, GIF ≤ 10 Mo) · Vidéos (MP4, WEBM ≤ 50 Mo) · Documents (PDF ≤ 20 Mo)'}
                 </p>
               </div>
               <button
@@ -682,7 +740,7 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                 onChange={(e) => setStatus(e.target.value as EditorialValidationStatus)}
                 className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
               >
-                <option value="draft">Brouillon</option>
+                <option value="draft">Brouillon (non publié)</option>
                 <option value="pending_validation">En attente de validation</option>
                 <option value="published">Publié</option>
               </select>
@@ -838,7 +896,8 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
               </button>
             </div>
           </div>
-        </form>
+          </form>
+        </div>
       )}
 
       {/* Barre de recherche, filtres et bascule vue grille / liste */}
@@ -890,27 +949,42 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#EFECE4] dark:border-[#2C3F33]">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleSelectPage}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#D5CFC2] hover:border-[#A68438] cursor-pointer"
-            >
-              {paginatedMedia.length > 0 && paginatedMedia.every((m) => selectedIds.has(m.id)) ? (
-                <CheckSquare className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#A68438]" />
-              ) : (
-                <Square className="w-3.5 h-3.5" />
-              )}
-              <span>Tout sélectionner ({paginatedMedia.length})</span>
-            </button>
+            {canDelete && (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleSelectPage}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#D5CFC2] hover:border-[#A68438] cursor-pointer"
+                >
+                  {paginatedMedia.length > 0 && paginatedMedia.every((m) => selectedIds.has(m.id)) ? (
+                    <CheckSquare className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#A68438]" />
+                  ) : (
+                    <Square className="w-3.5 h-3.5" />
+                  )}
+                  <span>Tout sélectionner ({paginatedMedia.length})</span>
+                </button>
 
-            {selectedItems.length > 0 && (
+                {selectedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteItems(selectedItems)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#8B261D] text-[#FFFFFF] font-medium cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Supprimer la sélection ({selectedItems.length})</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {hasActiveFilters && (
               <button
                 type="button"
-                onClick={() => setConfirmDeleteItems(selectedItems)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#8B261D] text-[#FFFFFF] font-medium cursor-pointer"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#D5CFC2] hover:border-[#A68438] cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Supprimer la sélection ({selectedItems.length})</span>
+                <X className="w-3 h-3" />
+                <span>Réinitialiser les filtres</span>
               </button>
             )}
 
@@ -1018,18 +1092,20 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => toggleSelectId(item.id)}
-                    aria-label={`Sélectionner ${item.title}`}
-                    className="absolute top-2 left-2 p-1 rounded bg-[#111411]/80 text-[#F8F6F0] cursor-pointer"
-                  >
-                    {isSelected ? (
-                      <CheckSquare className="w-4 h-4 text-[#A68438]" />
-                    ) : (
-                      <Square className="w-4 h-4" />
-                    )}
-                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelectId(item.id)}
+                      aria-label={`Sélectionner ${item.title}`}
+                      className="absolute top-2 left-2 p-1 rounded bg-[#111411]/80 text-[#F8F6F0] cursor-pointer"
+                    >
+                      {isSelected ? (
+                        <CheckSquare className="w-4 h-4 text-[#A68438]" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
 
                   <span
                     className={`absolute top-2 right-2 px-2 py-0.5 rounded text-[10px] font-medium ${
@@ -1058,12 +1134,34 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between gap-1 pt-2 border-t border-[#EFECE4] dark:border-[#2C3F33]">
+                  <div className="space-y-2 pt-2 border-t border-[#EFECE4] dark:border-[#2C3F33]">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(item)}
+                        aria-label={`Modifier ${item.title}`}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-md border border-[#1B4332]/40 dark:border-[#A68438]/45 bg-[#1B4332]/8 dark:bg-[#1B4332]/25 hover:bg-[#1B4332] hover:text-[#F8F6F0] text-[11px] font-medium text-[#1B4332] dark:text-[#E5D3A1] transition-colors cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Modifier</span>
+                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteItems([item])}
+                          aria-label={`Supprimer ${item.title}`}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-md border border-[#8B261D]/40 hover:bg-[#8B261D] hover:text-[#FFFFFF] text-[11px] font-medium text-[#8B261D] dark:text-[#FCA5A5] transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Supprimer</span>
+                        </button>
+                      )}
+                    </div>
                     <button
                       type="button"
                       disabled={busyToggleId === item.id}
                       onClick={() => void handleTogglePublish(item)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#DFDAD0] dark:border-[#2C3F33] text-[11px] text-[#111411] dark:text-[#F8F6F0] hover:border-[#1B4332] cursor-pointer disabled:opacity-50"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] text-[11px] text-[#5C4033] dark:text-[#D5CFC2] hover:border-[#1B4332] cursor-pointer disabled:opacity-50"
                     >
                       {item.status === 'published' ? (
                         <>
@@ -1075,24 +1173,6 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                         </>
                       )}
                     </button>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditForm(item)}
-                        aria-label={`Modifier ${item.title}`}
-                        className="p-1.5 rounded hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] text-[#1B4332] dark:text-[#A68438] cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteItems([item])}
-                        aria-label={`Supprimer ${item.title}`}
-                        className="p-1.5 rounded hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] text-[#8B261D] dark:text-[#FCA5A5] cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
                   </div>
                 </div>
               </article>
@@ -1104,7 +1184,7 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
           <table className="w-full text-xs text-left">
             <thead className="bg-[#F8F6F0] dark:bg-[#101410] border-b border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#D5CFC2]">
               <tr>
-                <th className="p-3 w-10"></th>
+                {canDelete && <th className="p-3 w-10"></th>}
                 <th className="p-3">Média</th>
                 <th className="p-3">Catégorie</th>
                 <th className="p-3">Type</th>
@@ -1119,19 +1199,22 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                 const isSelected = selectedIds.has(item.id);
                 return (
                   <tr key={item.id} className="hover:bg-[#F8F6F0]/60 dark:hover:bg-[#1E261E]/50">
-                    <td className="p-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleSelectId(item.id)}
-                        className="cursor-pointer text-[#5C4033] dark:text-[#D5CFC2]"
-                      >
-                        {isSelected ? (
-                          <CheckSquare className="w-4 h-4 text-[#1B4332] dark:text-[#A68438]" />
-                        ) : (
-                          <Square className="w-4 h-4" />
-                        )}
-                      </button>
-                    </td>
+                    {canDelete && (
+                      <td className="p-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectId(item.id)}
+                          aria-label={`Sélectionner ${item.title}`}
+                          className="cursor-pointer text-[#5C4033] dark:text-[#D5CFC2]"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-4 h-4 text-[#1B4332] dark:text-[#A68438]" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                      </td>
+                    )}
                     <td className="p-3 font-medium text-[#111411] dark:text-[#F8F6F0]">
                       <div className="flex items-center gap-2.5 min-w-[180px]">
                         <div className="w-10 h-10 rounded overflow-hidden bg-[#111411] shrink-0 flex items-center justify-center">
@@ -1202,19 +1285,25 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                         <button
                           type="button"
                           onClick={() => openEditForm(item)}
-                          className="p-1.5 rounded hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] text-[#1B4332] dark:text-[#A68438] cursor-pointer"
+                          aria-label={`Modifier ${item.title}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#1B4332]/35 hover:bg-[#1B4332] hover:text-[#F8F6F0] text-[#1B4332] dark:text-[#E5D3A1] cursor-pointer"
                           title="Modifier"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
+                          <span>Modifier</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteItems([item])}
-                          className="p-1.5 rounded hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] text-[#8B261D] dark:text-[#FCA5A5] cursor-pointer"
-                          title="Supprimer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteItems([item])}
+                            aria-label={`Supprimer ${item.title}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#8B261D]/35 hover:bg-[#8B261D] hover:text-[#FFFFFF] text-[#8B261D] dark:text-[#FCA5A5] cursor-pointer"
+                            title="Supprimer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Supprimer</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1254,31 +1343,85 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
 
       {/* Fenêtre modale de confirmation de suppression */}
       {confirmDeleteItems && (
-        <div className="fixed inset-0 z-50 bg-[#111411]/75 backdrop-blur-xs flex items-center justify-center p-4 safe-bottom safe-x">
+        <div
+          className="fixed inset-0 z-50 bg-[#111411]/75 backdrop-blur-xs flex items-center justify-center p-4 safe-bottom safe-x"
+          onClick={() => {
+            if (!busyDelete) setConfirmDeleteItems(null);
+          }}
+        >
           <div
             role="alertdialog"
             aria-modal="true"
-            className="w-full max-w-md rounded-2xl bg-[#FFFFFF] dark:bg-[#161B16] border border-[#8B261D]/50 p-6 space-y-4 shadow-2xl text-xs"
+            aria-labelledby="media-delete-dialog-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#FFFFFF] dark:bg-[#161B16] border border-[#8B261D]/50 p-6 space-y-4 shadow-2xl text-xs"
           >
             <div className="flex items-start gap-3">
               <AlertTriangle className="w-5 h-5 text-[#8B261D] dark:text-[#FCA5A5] shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <h3 className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                  Confirmer la suppression
+                <h3
+                  id="media-delete-dialog-title"
+                  className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]"
+                >
+                  Confirmer la suppression définitive
                 </h3>
                 <p className="text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed">
-                  Vous êtes sur le point de supprimer définitivement{' '}
-                  <strong>{confirmDeleteItems.length} média(s)</strong> de PostgreSQL et leurs
-                  fichiers associés dans Supabase Storage.
+                  {confirmDeleteItems.length === 1
+                    ? 'Voulez-vous vraiment supprimer définitivement la publication suivante ?'
+                    : `Voulez-vous vraiment supprimer définitivement ces ${confirmDeleteItems.length} publications ?`}
                 </p>
               </div>
             </div>
+
+            <ul className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              {confirmDeleteItems.slice(0, 5).map((item) => (
+                <li
+                  key={item.id}
+                  className="flex items-center gap-3 p-2.5 rounded-lg border border-[#EFECE4] dark:border-[#2C3F33] bg-[#F8F6F0] dark:bg-[#101410]"
+                >
+                  <div className="w-12 h-10 rounded overflow-hidden bg-[#111411] shrink-0 flex items-center justify-center">
+                    {item.media_type === 'photo' ? (
+                      <img
+                        src={item.thumbnail_url ?? item.media_url}
+                        alt={item.alt_text ?? item.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : item.media_type === 'video' ? (
+                      <Film className="w-4 h-4 text-[#A68438]" />
+                    ) : (
+                      <FileText className="w-4 h-4 text-[#A68438]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-[#111411] dark:text-[#F8F6F0] break-words">
+                      {item.title}
+                    </p>
+                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A093]">
+                      {MEDIA_CATEGORY_LABELS[(item.category ?? 'galerie_photo') as MediaCategory] ??
+                        'Galerie'}
+                    </p>
+                  </div>
+                </li>
+              ))}
+              {confirmDeleteItems.length > 5 && (
+                <li className="text-[11px] text-[#78655A] dark:text-[#A8A093] px-1">
+                  … et {confirmDeleteItems.length - 5} autre(s) publication(s) sélectionnée(s).
+                </li>
+              )}
+            </ul>
+
+            <p className="text-[11px] text-[#5C4033] dark:text-[#C9C2B2] bg-[#EFECE4] dark:bg-[#101410] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-lg p-3 leading-relaxed">
+              Les fichiers du bucket <span className="font-mono">public-media</span> seront retirés
+              uniquement s’ils ne sont plus utilisés par aucune autre publication. Cette action est
+              irréversible.
+            </p>
+
             <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 disabled={busyDelete}
                 onClick={() => setConfirmDeleteItems(null)}
-                className="px-4 py-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] cursor-pointer"
+                className="px-4 py-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] text-[#111411] dark:text-[#F8F6F0] cursor-pointer disabled:opacity-50"
               >
                 Annuler
               </button>
@@ -1286,7 +1429,7 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                 type="button"
                 disabled={busyDelete}
                 onClick={() => void handleConfirmDelete()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#8B261D] text-[#FFFFFF] font-semibold cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#8B261D] hover:bg-[#721E17] text-[#FFFFFF] font-semibold cursor-pointer disabled:opacity-50"
               >
                 {busyDelete && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                 <span>Supprimer définitivement</span>

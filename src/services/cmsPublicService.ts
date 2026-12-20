@@ -149,22 +149,50 @@ export async function fetchPublishedEvents(): Promise<TempleEvent[]> {
   return data as TempleEvent[];
 }
 
+function isMissingColumnError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code) : '';
+  const message =
+    'message' in error ? String((error as { message?: unknown }).message).toLowerCase() : '';
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    message.includes('column') ||
+    message.includes('does not exist')
+  );
+}
+
 export async function fetchPublishedMedia(mediaType?: MediaType): Promise<MediaItem[]> {
   if (!supabase) return [];
-  let query = supabase
-    .from('media_items')
-    .select(
-      'id, title, subtitle, media_type, media_url, thumbnail_url, status, display_order, created_by, updated_by, created_at, updated_at'
-    )
-    .eq('status', 'published')
-    .order('display_order', { ascending: true })
-    .order('created_at', { ascending: false });
 
-  if (mediaType) {
-    query = query.eq('media_type', mediaType);
+  const extendedSelect =
+    'id, title, subtitle, description, category, media_type, media_url, thumbnail_url, alt_text, status, display_order, published_at, created_by, updated_by, created_at, updated_at';
+  const legacySelect =
+    'id, title, subtitle, media_type, media_url, thumbnail_url, status, display_order, created_by, updated_by, created_at, updated_at';
+
+  const runQuery = (selectFields: string) => {
+    let query = supabase!
+      .from('media_items')
+      .select(selectFields)
+      .eq('status', 'published')
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: false });
+
+    if (mediaType) {
+      query = query.eq('media_type', mediaType);
+    }
+    return query;
+  };
+
+  const extendedRes = await runQuery(extendedSelect);
+  if (!extendedRes.error) {
+    return (extendedRes.data ?? []) as unknown as MediaItem[];
+  }
+  if (!isMissingColumnError(extendedRes.error)) {
+    return [];
   }
 
-  const { data, error } = await query;
-  if (error || !data) return [];
-  return data as MediaItem[];
+  const fallbackRes = await runQuery(legacySelect);
+  if (fallbackRes.error || !fallbackRes.data) return [];
+  return fallbackRes.data as unknown as MediaItem[];
 }

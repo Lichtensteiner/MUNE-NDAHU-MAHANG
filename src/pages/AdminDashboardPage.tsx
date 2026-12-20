@@ -2360,6 +2360,7 @@ export const AdminDashboardPage: React.FC = () => {
               <MediaManagerSection
                 adminId={user.id}
                 media={workspace.media}
+                canDelete={isAdministrator || isResponsible}
                 onRefresh={() => loadWorkspace(true)}
                 onFeedback={setFeedback}
               />
