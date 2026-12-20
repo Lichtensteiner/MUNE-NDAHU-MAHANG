@@ -792,8 +792,8 @@ function runTests() {
     'Votre compte n’existe pas. Veuillez créer un compte.'
   );
   assert.match(
-    translateAuthError(new Error('Email not confirmed')),
-    /Confirm email/
+    translateAuthError({ code: 'email_not_confirmed', message: 'Email not confirmed' }),
+    /compte ancien|régularisation/
   );
   assert.equal(
     translateAuthError(new Error('unexpected failure')),
@@ -808,6 +808,10 @@ function runTests() {
     'L’ancien message de confirmation e-mail ne doit plus figurer dans authService.ts'
   );
   assert.ok(
+    !authServiceContent.includes('Confirm email'),
+    'authService.ts ne doit plus demander de désactiver Confirm email aux utilisateurs'
+  );
+  assert.ok(
     authServiceContent.includes('sessionCreated: Boolean(data.session)'),
     'signUpWithEmail doit retourner sessionCreated pour l’accès immédiat'
   );
@@ -820,9 +824,33 @@ function runTests() {
     'AuthPage ne doit plus imposer la confirmation e-mail avant connexion'
   );
   assert.ok(
+    !authPageContent.includes('Confirm email'),
+    'AuthPage ne doit plus afficher d’instruction admin Confirm email'
+  );
+  assert.ok(
     authPageContent.includes("'Créer mon compte'"),
     'Le bouton d’inscription doit afficher « Créer mon compte »'
   );
+
+  // Vérification qu'aucun fichier src/ ne bloque sur email_confirmed_at
+  for (const file of checkedFiles) {
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(
+      !/email_confirmed_at/i.test(text),
+      `Aucun blocage artificiel sur email_confirmed_at ne doit exister dans ${path.relative(rootDir, file)}`
+    );
+  }
+
+  // Vérification de sécurité du script SQL de régularisation des anciens comptes
+  const regularizeSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/scripts/regularize_unconfirmed_users.sql'),
+    'utf8'
+  );
+  assert.ok(regularizeSql.includes('email_confirmed_at = COALESCE(email_confirmed_at, now())'));
+  assert.ok(!/SET\s+confirmed_at\s*=/i.test(regularizeSql), 'Ne doit jamais modifier la colonne générée confirmed_at');
+  assert.ok(!/SET\s+encrypted_password\s*=/i.test(regularizeSql), 'Ne doit jamais modifier encrypted_password');
+  assert.ok(!/DELETE\s+FROM|DROP\s+TABLE/i.test(regularizeSql), 'Ne doit rien supprimer');
+  assert.ok(!/UPDATE\s+public\.user_roles/i.test(regularizeSql), 'Ne doit modifier aucun rôle');
 
   console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY & SIGNUP FLOW TESTS PASSED (23/23)');
 }

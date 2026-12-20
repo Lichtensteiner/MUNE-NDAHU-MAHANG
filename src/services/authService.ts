@@ -37,7 +37,12 @@ export function translateAuthError(error: unknown): string {
       ? String((error as { message: unknown }).message)
       : String(error ?? '');
 
-  const normalized = rawMessage.toLowerCase();
+  const rawCode =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code ?? '')
+      : '';
+
+  const normalized = `${rawCode} ${rawMessage}`.toLowerCase().trim();
 
   if (normalized.includes('invalid api key')) {
     return (
@@ -80,7 +85,7 @@ export function translateAuthError(error: unknown): string {
     normalized.includes('email not confirmed') ||
     normalized.includes('email_not_confirmed')
   ) {
-    return 'Ce compte nécessite une activation préalable. Désactivez « Confirm email » dans Supabase Auth (Authentication → Providers → Email) ou confirmez ce compte existant depuis Supabase.';
+    return 'Ce compte ancien n’est pas encore activé dans le système d’authentification. Demandez sa régularisation à l’administration ou utilisez « Mot de passe oublié ? » pour réactiver votre accès sans perdre vos données.';
   }
 
   if (normalized.includes('user already registered')) {

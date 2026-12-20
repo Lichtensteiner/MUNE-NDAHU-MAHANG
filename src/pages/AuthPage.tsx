@@ -178,7 +178,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
         setStatusMessage(
           result.sessionCreated
             ? 'Compte créé avec succès. Connexion immédiate à votre espace personnel…'
-            : 'Compte enregistré, mais aucune session immédiate n’a été ouverte. Vérifiez que « Confirm email » est désactivé dans Supabase Auth (Authentication → Providers → Email) ou connectez-vous si ce compte existe déjà.'
+            : 'Votre compte a été enregistré, mais aucune session automatique n’a pu être ouverte. Si vous êtes déjà inscrit(e), utilisez Connexion ou la réinitialisation de mot de passe.'
         );
       }
     } catch (err) {
