@@ -828,8 +828,32 @@ function runTests() {
     'AuthPage ne doit plus afficher d’instruction admin Confirm email'
   );
   assert.ok(
-    authPageContent.includes("'Créer mon compte'"),
-    'Le bouton d’inscription doit afficher « Créer mon compte »'
+    !authPageContent.includes('espace protégé demandé'),
+    'AuthPage ne doit plus afficher le message technique de redirection protégée'
+  );
+  assert.ok(
+    !/[^=]\s*\{safeRedirectTo\}/.test(authPageContent) &&
+      !/>[^<]*\/espace-client[^<]*</.test(authPageContent),
+    'AuthPage ne doit jamais afficher de route interne à l’écran'
+  );
+  assert.ok(
+    authPageContent.includes('<span>Créer un compte</span>'),
+    'Le bouton d’inscription doit afficher « Créer un compte »'
+  );
+  assert.ok(
+    authPageContent.includes('<span>Se connecter</span>'),
+    'Le bouton de connexion doit afficher « Se connecter »'
+  );
+  assert.ok(
+    authPageContent.includes('Connexion réussie. Bienvenue dans votre espace.'),
+    'AuthPage doit afficher le nouveau message de succès de connexion'
+  );
+  for (const icon of ['User', 'Lock', 'ShieldCheck', 'LogIn', 'UserPlus', 'KeyRound', 'ArrowLeft']) {
+    assert.ok(authPageContent.includes(icon), `Icône Lucide manquante dans AuthPage : ${icon}`);
+  }
+  assert.ok(
+    authPageContent.includes('<Navigate to={safeRedirectTo} replace />'),
+    'La redirection interne sécurisée doit être conservée après authentification'
   );
 
   // Vérification qu'aucun fichier src/ ne bloque sur email_confirmed_at

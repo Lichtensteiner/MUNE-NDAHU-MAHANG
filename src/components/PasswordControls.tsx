@@ -16,6 +16,9 @@ export interface PasswordFieldProps {
   name?: string;
   headerRight?: React.ReactNode;
   helperText?: string;
+  leftIcon?: React.ReactNode;
+  invalid?: boolean;
+  errorText?: string;
 }
 
 export const PasswordField: React.FC<PasswordFieldProps> = ({
@@ -32,14 +35,18 @@ export const PasswordField: React.FC<PasswordFieldProps> = ({
   name,
   headerRight,
   helperText,
+  leftIcon,
+  invalid = false,
+  errorText,
 }) => {
   const generatedId = useId();
   const inputId = id ?? generatedId;
+  const errorId = `${inputId}-error`;
   const [visible, setVisible] = useState(false);
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
         <label
           htmlFor={inputId}
           className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2]"
@@ -49,6 +56,16 @@ export const PasswordField: React.FC<PasswordFieldProps> = ({
         {headerRight}
       </div>
       <div className="relative">
+        {leftIcon && (
+          <span
+            aria-hidden="true"
+            className={`absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${
+              invalid ? 'text-[#8B261D] dark:text-[#F2B8B5]' : 'text-[#78655A] dark:text-[#A8A093]'
+            }`}
+          >
+            {leftIcon}
+          </span>
+        )}
         <input
           id={inputId}
           name={name}
@@ -59,9 +76,15 @@ export const PasswordField: React.FC<PasswordFieldProps> = ({
           autoComplete={autoComplete}
           placeholder={placeholder}
           disabled={disabled}
+          aria-invalid={invalid || undefined}
+          aria-describedby={errorText ? errorId : undefined}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full pl-3 pr-10 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0] disabled:opacity-60"
+          className={`w-full ${leftIcon ? 'pl-10' : 'pl-3.5'} pr-11 py-2.5 text-sm border rounded-lg bg-[#F8F6F0] dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0] placeholder:text-[#78655A]/70 transition-all focus:outline-none focus:ring-2 disabled:opacity-60 disabled:cursor-not-allowed ${
+            invalid
+              ? 'border-[#8B261D] focus:border-[#8B261D] focus:ring-[#8B261D]/20'
+              : 'border-[#DFDAD0] dark:border-[#2C3F33] focus:border-[#1B4332] dark:focus:border-[#A68438] focus:ring-[#1B4332]/20 dark:focus:ring-[#A68438]/25'
+          }`}
         />
         <button
           type="button"
@@ -70,12 +93,17 @@ export const PasswordField: React.FC<PasswordFieldProps> = ({
           aria-label={visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
           aria-pressed={visible}
           title={visible ? 'Masquer' : 'Afficher'}
-          className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-[#78655A] hover:text-[#111411] dark:hover:text-[#F8F6F0] cursor-pointer disabled:opacity-50"
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-[#78655A] hover:text-[#111411] hover:bg-[#EFECE4] dark:text-[#A8A093] dark:hover:text-[#F8F6F0] dark:hover:bg-[#1E261E] transition-colors cursor-pointer disabled:opacity-50"
         >
           {visible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
         </button>
       </div>
-      {helperText && (
+      {errorText && (
+        <p id={errorId} className="mt-1 text-[11px] text-[#8B261D] dark:text-[#F2B8B5]">
+          {errorText}
+        </p>
+      )}
+      {helperText && !errorText && (
         <p className="mt-1 text-[11px] text-[#78655A] dark:text-[#B9B0A0]">{helperText}</p>
       )}
     </div>

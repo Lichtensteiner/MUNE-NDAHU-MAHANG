@@ -62,7 +62,7 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
       ? 'bg-[#161B16] text-[#F8F6F0] border border-[#2C3F33] hover:bg-[#1E261E]'
       : variant === 'outline'
       ? 'bg-transparent text-[#F8F6F0] border border-[#F8F6F0]/35 hover:bg-[#F8F6F0]/10'
-      : 'bg-[#FFFFFF] text-[#111411] border border-[#DFDAD0] hover:bg-[#F8F6F0] shadow-xs';
+      : 'bg-[#FFFFFF] dark:bg-[#1B221D] text-[#111411] dark:text-[#F8F6F0] border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#F8F6F0] dark:hover:bg-[#222B24] shadow-xs';
 
   return (
     <div className={fullWidth ? 'w-full space-y-2' : 'inline-flex flex-col gap-2'}>
@@ -72,7 +72,7 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
         onClick={handleClick}
         whileHover={{ y: -1 }}
         whileTap={{ scale: 0.99 }}
-        className={`inline-flex items-center justify-center gap-2.5 font-medium rounded-md transition-colors cursor-pointer disabled:opacity-60 ${sizeClass} ${variantClass} ${
+        className={`inline-flex items-center justify-center gap-2.5 font-medium rounded-lg transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#1B4332]/20 dark:focus:ring-[#A68438]/25 ${sizeClass} ${variantClass} ${
           fullWidth ? 'w-full' : ''
         }`}
       >
