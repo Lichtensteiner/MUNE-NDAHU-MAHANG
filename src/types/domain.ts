@@ -178,17 +178,36 @@ export interface TempleEvent {
   updated_at: string;
 }
 
-export type MediaType = 'photo' | 'video';
+export type MediaType = 'photo' | 'video' | 'document';
+
+export type MediaCategory =
+  | 'vie_temple'
+  | 'ceremonies_evenements'
+  | 'activites_communautaires'
+  | 'culture_traditions'
+  | 'actualites'
+  | 'galerie_photo'
+  | 'archives';
 
 export interface MediaItem {
   id: string;
   title: string;
   subtitle: string | null;
+  description?: string | null;
+  category?: MediaCategory | null;
   media_type: MediaType;
   media_url: string;
   thumbnail_url: string | null;
+  storage_bucket?: string | null;
+  storage_path?: string | null;
+  thumbnail_storage_path?: string | null;
+  original_filename?: string | null;
+  mime_type?: string | null;
+  file_size_bytes?: number | null;
+  alt_text?: string | null;
   status: EditorialValidationStatus;
   display_order: number;
+  published_at?: string | null;
   created_by: string | null;
   updated_by: string | null;
   created_at: string;
@@ -375,13 +394,21 @@ export interface AdminTask {
 export interface AdminPlatformMetrics {
   total_profiles: number;
   active_profiles: number;
+  new_members_30d?: number;
+  patients_count?: number;
   published_contents: number;
   pending_contents: number;
   published_events: number;
+  events_completed?: number;
+  media_count?: number;
   total_event_registrations: number;
   open_support_requests: number;
+  contact_pending_count?: number;
+  assistance_requests_count?: number;
+  appointments_total_count?: number;
   appointments_pending_count: number;
   appointments_confirmed_count: number;
+  unread_notifications_count?: number;
   unresolved_errors_count: number;
   open_tasks_count: number;
 }

@@ -36,9 +36,16 @@ import {
   supportRequestSchema,
 } from '../src/utils/validation';
 import {
+  buildOrganizedMediaPath,
   buildSafeStorageObjectPath,
+  formatFileSize,
   validateUploadMetadata,
 } from '../src/utils/fileValidation';
+import {
+  buildMediaCategoryBreakdown,
+  buildTimeSeriesFromDates,
+  resolveDateRange,
+} from '../src/services/adminAnalyticsService';
 import {
   PWA_DISMISS_COOLDOWN_MS,
   detectIOSDevice,
@@ -583,7 +590,105 @@ function runTests() {
     'PWAInstallPrompt doit être monté dans PublicLayout.tsx'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, GEO, HEADERS, PWA & SQL SECURITY TESTS PASSED (18/18)');
+  // 18. Validation médiathèque étendue (GIF magic bytes, PDF, limites par type, chemins organisés, formatFileSize)
+  const gif89Magic = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00]); // GIF89a
+  assert.equal(
+    validateUploadMetadata({
+      bucket: 'public-media',
+      fileName: 'animation.gif',
+      mimeType: 'image/gif',
+      sizeBytes: 2048,
+      headerBytes: gif89Magic,
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateUploadMetadata({
+      bucket: 'public-media',
+      fileName: 'rapport.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 15 * 1024 * 1024, // 15 Mo (< 20 Mo document)
+      headerBytes: pdfMagic,
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateUploadMetadata({
+      bucket: 'public-media',
+      fileName: 'trop-lourd.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 12 * 1024 * 1024, // > 10 Mo image
+      headerBytes: jpgMagic,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateUploadMetadata({
+      bucket: 'public-media',
+      fileName: 'rapport-trop-lourd.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 22 * 1024 * 1024, // > 20 Mo PDF
+      headerBytes: pdfMagic,
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateUploadMetadata({
+      bucket: 'public-media',
+      fileName: 'video-trop-lourde.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 55 * 1024 * 1024, // > 50 Mo vidéo
+    }).ok,
+    false
+  );
+  const fixedDate = new Date('2026-12-20T10:00:00Z');
+  const orgPath = buildOrganizedMediaPath('ceremonies_evenements', 'Cérémonie Ntoum!!.jpg', '.jpg', fixedDate);
+  assert.match(orgPath, /^media\/2026\/12\/ceremonies_evenements\/ceremonie-ntoum-[a-f0-9-]+\.jpg$/);
+  assert.equal(formatFileSize(512), '512 o');
+  assert.equal(formatFileSize(2048), '2.0 Ko');
+  assert.equal(formatFileSize(5 * 1024 * 1024), '5.00 Mo');
+  assert.equal(formatFileSize(null), '—');
+
+  // 19. Tests purs des agrégations analytiques du tableau de bord administrateur
+  const bounds7d = resolveDateRange('7d', undefined, undefined, fixedDate);
+  assert.equal(bounds7d.label, '7 derniers jours');
+  const ts = buildTimeSeriesFromDates(
+    ['2026-12-19T12:00:00Z', '2026-12-19T18:00:00Z', '2026-12-20T09:00:00Z'],
+    bounds7d
+  );
+  assert.ok(ts.length >= 6);
+  const totalCount = ts.reduce((acc, p) => acc + p.value, 0);
+  assert.equal(totalCount, 3);
+
+  const breakdown = buildMediaCategoryBreakdown([
+    { id: '1', category: 'vie_temple' } as never,
+    { id: '2', category: 'vie_temple' } as never,
+    { id: '3', category: 'archives' } as never,
+  ]);
+  assert.equal(breakdown.length, 2);
+  assert.equal(breakdown[0].key, 'vie_temple');
+  assert.equal(breakdown[0].value, 2);
+
+  // 20. Vérification structurelle & sécurité de la migration 202612200001 (additive, RLS Storage, Realtime sûr)
+  const mediaSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612200001_admin_media_storage_and_analytics.sql'),
+    'utf8'
+  );
+  assert.ok(!mediaSql.includes('DROP TABLE'), '202612200001 ne doit jamais supprimer de tables');
+  assert.ok(mediaSql.includes('public_media_update_staff'), 'Politique Storage UPDATE manquante');
+  assert.ok(mediaSql.includes('public_media_delete_staff'), 'Politique Storage DELETE manquante');
+  assert.ok(mediaSql.includes('get_public_media_storage_usage'), 'RPC usage Storage manquante');
+  assert.ok(mediaSql.includes("'image/gif'"), 'MIME image/gif manquant dans 202612200001');
+  assert.ok(mediaSql.includes("'application/pdf'"), 'MIME application/pdf manquant dans 202612200001');
+  const realtimeSection = mediaSql.slice(mediaSql.indexOf('supabase_realtime'));
+  assert.ok(
+    !realtimeSection.includes('patient_records') &&
+      !realtimeSection.includes('patient_documents') &&
+      !realtimeSection.includes('private_messages'),
+    'Aucune table clinique confidentielle ne doit être publiée sur supabase_realtime'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA & SQL SECURITY TESTS PASSED (21/21)');
 }
 
 runTests();

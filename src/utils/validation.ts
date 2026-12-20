@@ -144,9 +144,22 @@ export const eventInputSchema = z.object({
 export const mediaInputSchema = z.object({
   title: z.string().trim().min(2, 'Titre obligatoire.').max(160, 'Titre trop long.'),
   subtitle: z.string().trim().max(280).optional().nullable(),
-  media_type: z.enum(['photo', 'video']),
+  description: z.string().trim().max(4000).optional().nullable(),
+  category: z
+    .enum([
+      'vie_temple',
+      'ceremonies_evenements',
+      'activites_communautaires',
+      'culture_traditions',
+      'actualites',
+      'galerie_photo',
+      'archives',
+    ])
+    .optional(),
+  media_type: z.enum(['photo', 'video', 'document']),
   media_url: safeMediaOrLocalUrlSchema,
   thumbnail_url: z.union([z.literal(''), safeMediaOrLocalUrlSchema]).optional().nullable(),
+  alt_text: z.string().trim().max(400).optional().nullable(),
   status: z.enum(['draft', 'pending_validation', 'validated', 'scheduled', 'published']),
   display_order: z.number().int().min(-1000).max(10000).optional(),
 });

@@ -1,43 +1,70 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   Bell,
   Calendar,
+  CalendarCheck,
   CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Download,
   Edit3,
+  ExternalLink,
+  FileSpreadsheet,
   FileText,
   History,
   Image as ImageIcon,
+  Inbox,
+  LayoutDashboard,
+  LayoutTemplate,
+  Lock,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PenTool,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Send,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
-  Sliders,
   Trash2,
+  UserCheck,
+  UserCog,
   Users,
+  X,
 } from 'lucide-react';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { AdminOverviewSection } from '../components/admin/AdminOverviewSection';
+import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
+import { useAdminRealtime, type RealtimeStatus } from '../hooks/useAdminRealtime';
 import { useAutoSaveSetting } from '../hooks/useAutoSaveSetting';
 import {
-  deleteMediaItem,
+  fetchAdminAnalyticsBundle,
+  type AdminAnalyticsBundle,
+} from '../services/adminAnalyticsService';
+import {
   deleteSiteContent,
   deleteTempleEvent,
   fetchAdminWorkspace,
   grantUserRole,
   inferSettingCategory,
   revokeUserRole,
-  saveMediaItem,
   saveSiteContent,
   saveTempleEvent,
   toggleSiteFeature,
@@ -45,9 +72,14 @@ import {
   type AdminWorkspaceData,
 } from '../services/adminService';
 import {
+  MEDIA_CATEGORY_LABELS,
+  fetchPublicMediaStorageUsage,
+} from '../services/mediaStorageService';
+import {
   buildSafeCsvContent,
   createAdminTask,
   fetchSupervisionSnapshot,
+  markNotificationRead,
   replySupportRequest,
   resolveSystemError,
   sendTargetedNotification,
@@ -58,7 +90,6 @@ import {
   fetchSiteSettingsHistory,
   restoreSiteSettingVersion,
 } from '../services/settingsService';
-import { supabase } from '../services/supabaseClient';
 import type {
   AccountStatus,
   AdminTask,
@@ -66,17 +97,34 @@ import type {
   ContentCategory,
   EditorialValidationStatus,
   EventStatus,
-  MediaItem,
-  MediaType,
+  MediaCategory,
   SiteContentItem,
   SiteSetting,
   SiteSettingsHistoryEntry,
   SupportRequest,
   TempleEvent,
 } from '../types/domain';
+import { formatFileSize } from '../utils/fileValidation';
 import { formatGabonDateTime } from '../utils/formatters';
 
-type AdminTab = 'contents' | 'events' | 'media' | 'features' | 'members' | 'supervision';
+type AdminSection =
+  | 'overview'
+  | 'members'
+  | 'patients'
+  | 'responsibles'
+  | 'editors'
+  | 'events'
+  | 'media'
+  | 'contents'
+  | 'appointments'
+  | 'support'
+  | 'notifications'
+  | 'tasks'
+  | 'site_sections'
+  | 'reports'
+  | 'audit'
+  | 'settings'
+  | 'security';
 
 const CATEGORY_LABELS: Record<ContentCategory, string> = {
   news: 'Actualité',
@@ -93,6 +141,13 @@ const STATUS_LABELS: Record<EditorialValidationStatus | EventStatus, string> = {
   validated: 'Validé',
   scheduled: 'Programmé',
   published: 'Publié',
+  cancelled: 'Annulé',
+};
+
+const APPOINTMENT_STATUS_LABELS: Record<string, string> = {
+  pending: 'En attente',
+  confirmed: 'Confirmé',
+  completed: 'Terminé',
   cancelled: 'Annulé',
 };
 
@@ -124,6 +179,101 @@ const SETTING_CATEGORIES: { id: string; label: string }[] = [
   { id: 'backups', label: '16. Sauvegardes' },
 ];
 
+const REALTIME_STATUS_META: Record<
+  RealtimeStatus,
+  { label: string; dotClass: string; textClass: string }
+> = {
+  connected: {
+    label: 'Synchronisation active',
+    dotClass: 'bg-[#2D6A4F]',
+    textClass: 'text-[#1B4332] dark:text-[#6EE7B7]',
+  },
+  connecting: {
+    label: 'Connexion…',
+    dotClass: 'bg-[#A68438] animate-pulse',
+    textClass: 'text-[#A68438]',
+  },
+  error: {
+    label: 'Mode secours (45 s)',
+    dotClass: 'bg-[#8B261D]',
+    textClass: 'text-[#8B261D] dark:text-[#FCA5A5]',
+  },
+  offline: {
+    label: 'Hors ligne',
+    dotClass: 'bg-[#78655A]',
+    textClass: 'text-[#78655A] dark:text-[#A8A093]',
+  },
+};
+
+const EMPTY_ANALYTICS: AdminAnalyticsBundle = {
+  appointments: [],
+  eventRegistrations: [],
+  notifications: [],
+  auditLogs: [],
+  supportRequests: [],
+  tasks: [],
+  appointmentsAccessible: false,
+  extendedReady: false,
+};
+
+const RBAC_MATRIX: {
+  area: string;
+  member: string;
+  patient: string;
+  editor: string;
+  responsible: string;
+  administrator: string;
+}[] = [
+  {
+    area: 'Contenus & médias publics',
+    member: 'Lecture',
+    patient: 'Lecture',
+    editor: 'Création / édition',
+    responsible: 'Validation finale',
+    administrator: 'Gestion complète',
+  },
+  {
+    area: 'Dossiers cliniques patients',
+    member: 'Aucun',
+    patient: 'Son dossier seul',
+    editor: 'Aucun',
+    responsible: 'Accès autorisé',
+    administrator: 'Isolé (comptage seul)',
+  },
+  {
+    area: 'Messagerie confidentielle',
+    member: 'Aucun',
+    patient: 'Ses échanges',
+    editor: 'Aucun',
+    responsible: 'Ses échanges',
+    administrator: 'Aucun',
+  },
+  {
+    area: 'Paramètres & feature flags',
+    member: 'Aucun',
+    patient: 'Aucun',
+    editor: 'Aucun',
+    responsible: 'Lecture',
+    administrator: 'Écriture + historique',
+  },
+  {
+    area: 'Rôles & statuts de compte',
+    member: 'Aucun',
+    patient: 'Aucun',
+    editor: 'Aucun',
+    responsible: 'Lecture',
+    administrator: 'Gestion complète',
+  },
+  {
+    area: 'Journal d’audit & sécurité',
+    member: 'Ses logs',
+    patient: 'Ses logs',
+    editor: 'Ses logs',
+    responsible: 'Lecture',
+    administrator: 'Lecture complète',
+  },
+];
+
 function triggerCsvDownload(filename: string, csvContent: string) {
   const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -136,12 +286,38 @@ function triggerCsvDownload(filename: string, csvContent: string) {
   URL.revokeObjectURL(url);
 }
 
+interface SidebarNavItem {
+  id: AdminSection;
+  label: string;
+  icon: React.ReactNode;
+  group: string;
+  count?: number;
+  adminOnly?: boolean;
+}
+
 export const AdminDashboardPage: React.FC = () => {
-  const { user, profile, roles, refreshMemberData } = useAuth();
+  const navigate = useNavigate();
+  const { user, profile, roles, refreshMemberData, signOut } = useAuth();
   const { refreshSiteConfig } = useSiteConfig();
 
   const isAdministrator = roles.includes('administrator');
-  const [activeTab, setActiveTab] = useState<AdminTab>('contents');
+  const isResponsible = roles.includes('responsible');
+  const isEditor = roles.includes('editor');
+
+  const [activeSection, setActiveSection] = useState<AdminSection>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
+  const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+
+  const notifRef = useRef<HTMLDivElement | null>(null);
+  const profileRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLDivElement | null>(null);
+  const realtimeWorkspaceTimerRef = useRef<number | null>(null);
+  const realtimeAnalyticsTimerRef = useRef<number | null>(null);
+
   const [workspace, setWorkspace] = useState<AdminWorkspaceData>({
     contents: [],
     events: [],
@@ -152,11 +328,16 @@ export const AdminDashboardPage: React.FC = () => {
     cmsMigrationPending: false,
     extendedSettingsReady: false,
   });
+  const [analytics, setAnalytics] = useState<AdminAnalyticsBundle>(EMPTY_ANALYTICS);
+  const [supervision, setSupervision] = useState<SupervisionSnapshot | null>(null);
+  const [mediaMigrationPending, setMediaMigrationPending] = useState(false);
+
   const [loading, setLoading] = useState(true);
+  const [loadingSupervision, setLoadingSupervision] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Formulaire Contenu
+  // Formulaire Contenu (partagé entre Publications et Contenus du site)
   const [editingContentId, setEditingContentId] = useState<string | null>(null);
   const [contentCategory, setContentCategory] = useState<ContentCategory>('news');
   const [contentTitle, setContentTitle] = useState('');
@@ -166,28 +347,20 @@ export const AdminDashboardPage: React.FC = () => {
   const [contentStatus, setContentStatus] = useState<EditorialValidationStatus>('published');
   const [contentOrder, setContentOrder] = useState('0');
   const [savingContent, setSavingContent] = useState(false);
+  const [contentFilter, setContentFilter] = useState<'all' | ContentCategory>('all');
 
   // Formulaire Événement
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [eventTitle, setEventTitle] = useState('');
   const [eventDescription, setEventDescription] = useState('');
   const [eventDate, setEventDate] = useState('');
-  const [eventLocation, setEventLocation] = useState('MUNE NDAHU MAHANG (C.I.T.R.A.G.) — Ntoum, Estuaire');
+  const [eventLocation, setEventLocation] = useState(
+    'MUNE NDAHU MAHANG (C.I.T.R.A.G.) — Ntoum, Estuaire'
+  );
   const [eventCapacity, setEventCapacity] = useState('');
   const [eventRegOpen, setEventRegOpen] = useState(false);
   const [eventStatus, setEventStatus] = useState<EventStatus>('published');
   const [savingEvent, setSavingEvent] = useState(false);
-
-  // Formulaire Média
-  const [editingMediaId, setEditingMediaId] = useState<string | null>(null);
-  const [mediaTitle, setMediaTitle] = useState('');
-  const [mediaSubtitle, setMediaSubtitle] = useState('');
-  const [mediaType, setMediaType] = useState<MediaType>('photo');
-  const [mediaUrl, setMediaUrl] = useState('');
-  const [mediaThumb, setMediaThumb] = useState('');
-  const [mediaStatus, setMediaStatus] = useState<EditorialValidationStatus>('published');
-  const [mediaOrder, setMediaOrder] = useState('0');
-  const [savingMedia, setSavingMedia] = useState(false);
 
   // Paramètres, Historique & Conflits
   const [settingDrafts, setSettingDrafts] = useState<Record<string, string>>({});
@@ -201,9 +374,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [memberSearch, setMemberSearch] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  // Supervision réelle & Tâches
-  const [supervision, setSupervision] = useState<SupervisionSnapshot | null>(null);
-  const [loadingSupervision, setLoadingSupervision] = useState(false);
+  // Tâches, Notifications & Support
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDesc, setNewTaskDesc] = useState('');
   const [newTaskPriority, setNewTaskPriority] = useState<AdminTask['priority']>('normal');
@@ -212,23 +383,49 @@ export const AdminDashboardPage: React.FC = () => {
   const [notifBody, setNotifBody] = useState('');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
-  const loadWorkspace = useCallback(async () => {
-    setLoading(true);
+  // Fermeture des menus déroulants au clic extérieur
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (notifRef.current && !notifRef.current.contains(target)) setNotifDropdownOpen(false);
+      if (profileRef.current && !profileRef.current.contains(target)) setProfileDropdownOpen(false);
+      if (searchRef.current && !searchRef.current.contains(target)) setSearchFocused(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const loadWorkspace = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const data = await fetchAdminWorkspace();
       setWorkspace(data);
-      const nextDrafts: Record<string, string> = {};
-      for (const s of data.settings) {
-        nextDrafts[s.key] = s.value;
-      }
-      setSettingDrafts(nextDrafts);
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Erreur de chargement de l’administration.',
+      setSettingDrafts((prev) => {
+        const next: Record<string, string> = {};
+        for (const s of data.settings) {
+          // Préserver les brouillons en cours lors d'une actualisation silencieuse
+          next[s.key] = silent && s.key in prev ? prev[s.key] : s.value;
+        }
+        return next;
       });
+    } catch (err) {
+      if (!silent) {
+        setFeedback({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'Erreur de chargement de l’administration.',
+        });
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  const loadAnalytics = useCallback(async () => {
+    try {
+      const bundle = await fetchAdminAnalyticsBundle();
+      setAnalytics(bundle);
+    } catch {
+      // Conserver le dernier état affiché en cas d'erreur transitoire
     }
   }, []);
 
@@ -239,6 +436,15 @@ export const AdminDashboardPage: React.FC = () => {
       setSupervision(snap);
     } finally {
       setLoadingSupervision(false);
+    }
+  }, []);
+
+  const checkMediaMigration = useCallback(async () => {
+    try {
+      const usage = await fetchPublicMediaStorageUsage();
+      setMediaMigrationPending(!usage.available);
+    } catch {
+      setMediaMigrationPending(false);
     }
   }, []);
 
@@ -253,14 +459,19 @@ export const AdminDashboardPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void loadWorkspace();
-  }, [loadWorkspace]);
+    void Promise.all([loadWorkspace(), loadAnalytics(), loadSupervision(), checkMediaMigration()]);
+  }, [loadWorkspace, loadAnalytics, loadSupervision, checkMediaMigration]);
 
   useEffect(() => {
-    if (activeTab === 'supervision') {
+    if (
+      activeSection === 'reports' ||
+      activeSection === 'audit' ||
+      activeSection === 'support' ||
+      activeSection === 'tasks'
+    ) {
       void loadSupervision();
     }
-  }, [activeTab, loadSupervision]);
+  }, [activeSection, loadSupervision]);
 
   useEffect(() => {
     if (showSettingsHistory) {
@@ -268,34 +479,68 @@ export const AdminDashboardPage: React.FC = () => {
     }
   }, [showSettingsHistory, loadHistory]);
 
-  // Synchronisation Realtime multi-onglets sur site_settings
-  useEffect(() => {
-    if (!supabase) return;
-    const channel = supabase
-      .channel('admin-site-settings-sync')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'site_settings' },
-        (payload) => {
-          const row = payload.new as SiteSetting | undefined;
-          if (!row?.key) return;
-          setWorkspace((prev) => ({
-            ...prev,
-            settings: prev.settings.map((s) =>
-              s.key === row.key
-                ? { ...s, ...row, category: row.category ?? s.category ?? inferSettingCategory(row.key) }
-                : s
-            ),
-          }));
-          void refreshSiteConfig();
-        }
-      )
-      .subscribe();
+  // Debounce pour éviter les rafales d'appels lors d'événements Realtime groupés
+  const scheduleWorkspaceRefresh = useCallback(() => {
+    if (realtimeWorkspaceTimerRef.current !== null) {
+      window.clearTimeout(realtimeWorkspaceTimerRef.current);
+    }
+    realtimeWorkspaceTimerRef.current = window.setTimeout(() => {
+      void loadWorkspace(true);
+    }, 350);
+  }, [loadWorkspace]);
 
+  const scheduleAnalyticsRefresh = useCallback(() => {
+    if (realtimeAnalyticsTimerRef.current !== null) {
+      window.clearTimeout(realtimeAnalyticsTimerRef.current);
+    }
+    realtimeAnalyticsTimerRef.current = window.setTimeout(() => {
+      void loadAnalytics();
+      void loadSupervision();
+    }, 350);
+  }, [loadAnalytics, loadSupervision]);
+
+  useEffect(() => {
     return () => {
-      void supabase?.removeChannel(channel);
+      if (realtimeWorkspaceTimerRef.current !== null) {
+        window.clearTimeout(realtimeWorkspaceTimerRef.current);
+      }
+      if (realtimeAnalyticsTimerRef.current !== null) {
+        window.clearTimeout(realtimeAnalyticsTimerRef.current);
+      }
     };
-  }, [refreshSiteConfig]);
+  }, []);
+
+  const { status: realtimeStatus, lastSyncAt } = useAdminRealtime({
+    onSettingsChange: (payload) => {
+      const row = payload.new as Partial<SiteSetting> | undefined;
+      if (!row?.key) return;
+      setWorkspace((prev) => ({
+        ...prev,
+        settings: prev.settings.map((s) =>
+          s.key === row.key
+            ? {
+                ...s,
+                ...row,
+                category: row.category ?? s.category ?? inferSettingCategory(row.key),
+              }
+            : s
+        ),
+      }));
+      void refreshSiteConfig();
+    },
+    onMediaChange: scheduleWorkspaceRefresh,
+    onContentsChange: scheduleWorkspaceRefresh,
+    onEventsChange: scheduleWorkspaceRefresh,
+    onProfilesChange: scheduleWorkspaceRefresh,
+    onSupportChange: scheduleAnalyticsRefresh,
+    onNotificationsChange: scheduleAnalyticsRefresh,
+    onTasksChange: scheduleAnalyticsRefresh,
+    onAppointmentsChange: scheduleAnalyticsRefresh,
+    onFallbackPoll: () => {
+      void loadWorkspace(true);
+      void loadAnalytics();
+    },
+  });
 
   const handleSettingServerConfirmed = useCallback(
     (updated: SiteSetting) => {
@@ -333,11 +578,140 @@ export const AdminDashboardPage: React.FC = () => {
     );
   }, [activeSettingCategory, workspace.settings]);
 
+  const unreadNotifications = useMemo(
+    () => analytics.notifications.filter((n) => !n.read_at),
+    [analytics.notifications]
+  );
+
+  const openTasksCount = useMemo(
+    () => analytics.tasks.filter((t) => t.status !== 'done').length,
+    [analytics.tasks]
+  );
+
+  const openSupportCount = useMemo(
+    () =>
+      analytics.supportRequests.filter((r) => r.status === 'open' || r.status === 'in_progress')
+        .length,
+    [analytics.supportRequests]
+  );
+
+  const patientMembers = useMemo(
+    () => workspace.members.filter((m) => m.roles.includes('patient')),
+    [workspace.members]
+  );
+  const responsibleMembers = useMemo(
+    () => workspace.members.filter((m) => m.roles.includes('responsible')),
+    [workspace.members]
+  );
+  const editorMembers = useMemo(
+    () => workspace.members.filter((m) => m.roles.includes('editor')),
+    [workspace.members]
+  );
+
+  const publicationContents = useMemo(
+    () =>
+      workspace.contents.filter(
+        (c) => c.category !== 'page_section' && c.category !== 'service'
+      ),
+    [workspace.contents]
+  );
+
+  const siteSectionContents = useMemo(
+    () =>
+      workspace.contents.filter(
+        (c) => c.category === 'page_section' || c.category === 'service'
+      ),
+    [workspace.contents]
+  );
+
+  const appointmentStats = useMemo(() => {
+    const byStatus: Record<string, number> = {};
+    const byMode: Record<string, number> = {};
+    for (const a of analytics.appointments) {
+      byStatus[a.status] = (byStatus[a.status] ?? 0) + 1;
+      byMode[a.consultation_mode] = (byMode[a.consultation_mode] ?? 0) + 1;
+    }
+    return { byStatus, byMode };
+  }, [analytics.appointments]);
+
+  // Recherche globale rapide
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return [];
+    const hits: { key: string; label: string; meta: string; section: AdminSection }[] = [];
+
+    for (const m of workspace.members) {
+      if (
+        (m.profile.full_name ?? '').toLowerCase().includes(q) ||
+        (m.profile.email ?? '').toLowerCase().includes(q)
+      ) {
+        hits.push({
+          key: `mem-${m.profile.id}`,
+          label: m.profile.full_name || m.profile.email || 'Membre',
+          meta: `Membre · ${m.roles.join(', ')}`,
+          section: 'members',
+        });
+      }
+      if (hits.length >= 10) return hits;
+    }
+    for (const c of workspace.contents) {
+      if (c.title.toLowerCase().includes(q)) {
+        hits.push({
+          key: `cnt-${c.id}`,
+          label: c.title,
+          meta: CATEGORY_LABELS[c.category],
+          section:
+            c.category === 'page_section' || c.category === 'service'
+              ? 'site_sections'
+              : 'contents',
+        });
+      }
+      if (hits.length >= 12) return hits;
+    }
+    for (const ev of workspace.events) {
+      if (ev.title.toLowerCase().includes(q)) {
+        hits.push({
+          key: `ev-${ev.id}`,
+          label: ev.title,
+          meta: 'Événement',
+          section: 'events',
+        });
+      }
+      if (hits.length >= 14) return hits;
+    }
+    for (const med of workspace.media) {
+      if (med.title.toLowerCase().includes(q)) {
+        hits.push({
+          key: `med-${med.id}`,
+          label: med.title,
+          meta: `Média · ${med.media_type}`,
+          section: 'media',
+        });
+      }
+      if (hits.length >= 16) return hits;
+    }
+    return hits.slice(0, 10);
+  }, [globalSearch, workspace]);
+
   if (!user) return null;
 
-  const resetContentForm = () => {
+  const navigateToSection = (section: string) => {
+    setActiveSection(section as AdminSection);
+    setConfirmDeleteId(null);
+    setFeedback(null);
+    setMobileMenuOpen(false);
+    setSearchFocused(false);
+    if (section === 'site_sections') {
+      setContentCategory('page_section');
+    } else if (section === 'contents' && (contentCategory === 'page_section' || contentCategory === 'service')) {
+      setContentCategory('news');
+    }
+  };
+
+  // --- Handlers Contenus ---
+  const resetContentForm = (defaultCategory: ContentCategory = 'news') => {
     setEditingContentId(null);
-    setContentCategory('news');
+    setContentCategory(defaultCategory);
     setContentTitle('');
     setContentSubtitle('');
     setContentBody('');
@@ -376,11 +750,13 @@ export const AdminDashboardPage: React.FC = () => {
         },
         editingContentId ?? undefined
       );
-      resetContentForm();
-      await loadWorkspace();
+      resetContentForm(activeSection === 'site_sections' ? 'page_section' : 'news');
+      await loadWorkspace(true);
       setFeedback({
         type: 'ok',
-        text: editingContentId ? 'Contenu mis à jour avec succès.' : 'Nouveau contenu créé avec succès.',
+        text: editingContentId
+          ? 'Contenu mis à jour avec succès.'
+          : 'Nouveau contenu créé avec succès.',
       });
     } catch (err) {
       setFeedback({
@@ -398,8 +774,10 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       await deleteSiteContent(user.id, id);
       setConfirmDeleteId(null);
-      if (editingContentId === id) resetContentForm();
-      await loadWorkspace();
+      if (editingContentId === id) {
+        resetContentForm(activeSection === 'site_sections' ? 'page_section' : 'news');
+      }
+      await loadWorkspace(true);
       setFeedback({ type: 'ok', text: 'Contenu supprimé définitivement.' });
     } catch (err) {
       setFeedback({
@@ -411,6 +789,7 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  // --- Handlers Événements ---
   const resetEventForm = () => {
     setEditingEventId(null);
     setEventTitle('');
@@ -454,7 +833,7 @@ export const AdminDashboardPage: React.FC = () => {
         editingEventId ?? undefined
       );
       resetEventForm();
-      await loadWorkspace();
+      await loadWorkspace(true);
       setFeedback({
         type: 'ok',
         text: editingEventId ? 'Événement modifié avec succès.' : 'Événement ajouté au calendrier.',
@@ -476,7 +855,7 @@ export const AdminDashboardPage: React.FC = () => {
       await deleteTempleEvent(user.id, id);
       setConfirmDeleteId(null);
       if (editingEventId === id) resetEventForm();
-      await loadWorkspace();
+      await loadWorkspace(true);
       setFeedback({ type: 'ok', text: 'Événement supprimé.' });
     } catch (err) {
       setFeedback({
@@ -488,88 +867,13 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const resetMediaForm = () => {
-    setEditingMediaId(null);
-    setMediaTitle('');
-    setMediaSubtitle('');
-    setMediaType('photo');
-    setMediaUrl('');
-    setMediaThumb('');
-    setMediaStatus('published');
-    setMediaOrder('0');
-  };
-
-  const startEditMedia = (m: MediaItem) => {
-    setEditingMediaId(m.id);
-    setMediaTitle(m.title);
-    setMediaSubtitle(m.subtitle ?? '');
-    setMediaType(m.media_type);
-    setMediaUrl(m.media_url);
-    setMediaThumb(m.thumbnail_url ?? '');
-    setMediaStatus(m.status);
-    setMediaOrder(String(m.display_order));
-    setFeedback(null);
-  };
-
-  const handleSaveMedia = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
-    setSavingMedia(true);
-    try {
-      await saveMediaItem(
-        user.id,
-        {
-          title: mediaTitle,
-          subtitle: mediaSubtitle,
-          media_type: mediaType,
-          media_url: mediaUrl,
-          thumbnail_url: mediaThumb,
-          status: mediaStatus,
-          display_order: Number(mediaOrder) || 0,
-        },
-        editingMediaId ?? undefined
-      );
-      resetMediaForm();
-      await loadWorkspace();
-      setFeedback({
-        type: 'ok',
-        text: editingMediaId ? 'Média mis à jour.' : 'Média ajouté à la médiathèque.',
-      });
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Impossible d’enregistrer ce média.',
-      });
-    } finally {
-      setSavingMedia(false);
-    }
-  };
-
-  const handleDeleteMedia = async (id: string) => {
-    setFeedback(null);
-    setBusyKey(id);
-    try {
-      await deleteMediaItem(user.id, id);
-      setConfirmDeleteId(null);
-      if (editingMediaId === id) resetMediaForm();
-      await loadWorkspace();
-      setFeedback({ type: 'ok', text: 'Média supprimé.' });
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Suppression impossible.',
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
+  // --- Handlers Feature Flags & Paramètres ---
   const handleToggleFeature = async (key: string, currentEnabled: boolean) => {
     setFeedback(null);
     setBusyKey(key);
     try {
       await toggleSiteFeature(user.id, key, !currentEnabled);
-      await Promise.all([loadWorkspace(), refreshSiteConfig()]);
+      await Promise.all([loadWorkspace(true), refreshSiteConfig()]);
       setFeedback({
         type: 'ok',
         text: `Fonctionnalité ${!currentEnabled ? 'activée' : 'désactivée'} sur le site.`,
@@ -612,7 +916,7 @@ export const AdminDashboardPage: React.FC = () => {
     try {
       const restored = await restoreSiteSettingVersion(historyId);
       setSettingDrafts((prev) => ({ ...prev, [restored.key]: restored.value }));
-      await Promise.all([loadWorkspace(), refreshSiteConfig(), loadHistory()]);
+      await Promise.all([loadWorkspace(true), refreshSiteConfig(), loadHistory()]);
       setFeedback({
         type: 'ok',
         text: `Paramètre ${restored.key} restauré à une version antérieure.`,
@@ -630,6 +934,7 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  // --- Handlers Membres & Rôles ---
   const handleToggleRole = async (targetUserId: string, role: AppRole, hasRole: boolean) => {
     setFeedback(null);
     setBusyKey(`${targetUserId}:${role}`);
@@ -639,7 +944,7 @@ export const AdminDashboardPage: React.FC = () => {
       } else {
         await grantUserRole(user.id, targetUserId, role);
       }
-      await Promise.all([loadWorkspace(), refreshMemberData()]);
+      await Promise.all([loadWorkspace(true), refreshMemberData()]);
       setFeedback({
         type: 'ok',
         text: hasRole ? `Rôle ${role} retiré.` : `Rôle ${role} attribué.`,
@@ -659,7 +964,7 @@ export const AdminDashboardPage: React.FC = () => {
     setBusyKey(`status:${targetUserId}`);
     try {
       await updateMemberAccountStatus(user.id, targetUserId, status);
-      await loadWorkspace();
+      await loadWorkspace(true);
       setFeedback({ type: 'ok', text: 'Statut du compte mis à jour.' });
     } catch (err) {
       setFeedback({
@@ -671,6 +976,7 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  // --- Handlers Tâches, Erreurs, Support, Notifications ---
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -684,7 +990,7 @@ export const AdminDashboardPage: React.FC = () => {
       });
       setNewTaskTitle('');
       setNewTaskDesc('');
-      await loadSupervision();
+      await Promise.all([loadSupervision(), loadAnalytics()]);
       setFeedback({ type: 'ok', text: 'Tâche ajoutée au suivi administratif.' });
     } catch (err) {
       setFeedback({
@@ -700,7 +1006,7 @@ export const AdminDashboardPage: React.FC = () => {
     setBusyKey(`task:${taskId}`);
     try {
       await updateAdminTaskStatus(taskId, status);
-      await loadSupervision();
+      await Promise.all([loadSupervision(), loadAnalytics()]);
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -735,7 +1041,7 @@ export const AdminDashboardPage: React.FC = () => {
         status: 'answered',
         response: reply,
       });
-      await loadSupervision();
+      await Promise.all([loadSupervision(), loadAnalytics()]);
       setFeedback({ type: 'ok', text: 'Réponse enregistrée.' });
     } catch (err) {
       setFeedback({
@@ -761,6 +1067,7 @@ export const AdminDashboardPage: React.FC = () => {
       });
       setNotifTitle('');
       setNotifBody('');
+      await loadAnalytics();
       setFeedback({ type: 'ok', text: `Notification envoyée au groupe ${notifRole}.` });
     } catch (err) {
       setFeedback({
@@ -772,6 +1079,17 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
+  const handleMarkNotificationRead = async (id: string) => {
+    await markNotificationRead(id);
+    setAnalytics((prev) => ({
+      ...prev,
+      notifications: prev.notifications.map((n) =>
+        n.id === id ? { ...n, read_at: new Date().toISOString() } : n
+      ),
+    }));
+  };
+
+  // --- Exports CSV sécurisés ---
   const handleExportMembersCsv = () => {
     const csv = buildSafeCsvContent(
       ['ID', 'Nom complet', 'Email', 'Statut', 'Rôles', 'Inscription'],
@@ -802,6 +1120,23 @@ export const AdminDashboardPage: React.FC = () => {
     triggerCsvDownload(`citrag-contenus-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
 
+  const handleExportMediaCsv = () => {
+    const csv = buildSafeCsvContent(
+      ['ID', 'Titre', 'Type', 'Catégorie', 'Statut', 'Taille', 'URL publique', 'Créé le'],
+      workspace.media.map((m) => [
+        m.id,
+        m.title,
+        m.media_type,
+        m.category ? MEDIA_CATEGORY_LABELS[m.category as MediaCategory] ?? m.category : 'Galerie',
+        STATUS_LABELS[m.status],
+        m.file_size_bytes ? formatFileSize(m.file_size_bytes) : '—',
+        m.media_url,
+        m.created_at,
+      ])
+    );
+    triggerCsvDownload(`citrag-medias-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+  };
+
   const handleExportSettingsCsv = () => {
     const csv = buildSafeCsvContent(
       ['Clé', 'Catégorie', 'Libellé', 'Valeur', 'Version', 'Sensible'],
@@ -817,1078 +1152,190 @@ export const AdminDashboardPage: React.FC = () => {
     triggerCsvDownload(`citrag-parametres-${new Date().toISOString().slice(0, 10)}.csv`, csv);
   };
 
-  const filteredMembers = workspace.members.filter((m) => {
-    const q = memberSearch.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      (m.profile.full_name ?? '').toLowerCase().includes(q) ||
-      (m.profile.email ?? '').toLowerCase().includes(q)
-    );
-  });
+  const handleSignOut = async () => {
+    await signOut();
+    navigate('/');
+  };
 
-  const tabs: { id: AdminTab; label: string; icon: React.ReactNode; count?: number }[] = [
+  // --- Navigation 17 sections ---
+  const navItems: SidebarNavItem[] = [
     {
-      id: 'contents',
-      label: 'Contenus & Pages',
-      icon: <FileText className="w-4 h-4" />,
-      count: workspace.contents.length,
+      id: 'overview',
+      label: 'Vue générale',
+      icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
+      group: 'Pilotage',
+    },
+    {
+      id: 'members',
+      label: 'Membres',
+      icon: <Users className="w-4 h-4 shrink-0" />,
+      group: 'Communauté & rôles',
+      count: workspace.members.length,
+    },
+    {
+      id: 'patients',
+      label: 'Patients',
+      icon: <UserCheck className="w-4 h-4 shrink-0" />,
+      group: 'Communauté & rôles',
+      count: patientMembers.length,
+    },
+    {
+      id: 'responsibles',
+      label: 'Responsables',
+      icon: <UserCog className="w-4 h-4 shrink-0" />,
+      group: 'Communauté & rôles',
+      count: responsibleMembers.length,
+    },
+    {
+      id: 'editors',
+      label: 'Éditeurs',
+      icon: <PenTool className="w-4 h-4 shrink-0" />,
+      group: 'Communauté & rôles',
+      count: editorMembers.length,
     },
     {
       id: 'events',
       label: 'Événements',
-      icon: <Calendar className="w-4 h-4" />,
+      icon: <Calendar className="w-4 h-4 shrink-0" />,
+      group: 'Éditorial & médias',
       count: workspace.events.length,
     },
     {
       id: 'media',
       label: 'Médiathèque',
-      icon: <ImageIcon className="w-4 h-4" />,
+      icon: <ImageIcon className="w-4 h-4 shrink-0" />,
+      group: 'Éditorial & médias',
       count: workspace.media.length,
     },
     {
-      id: 'features',
-      label: 'Fonctionnalités & Paramètres',
-      icon: <Sliders className="w-4 h-4" />,
+      id: 'contents',
+      label: 'Publications',
+      icon: <FileText className="w-4 h-4 shrink-0" />,
+      group: 'Éditorial & médias',
+      count: publicationContents.length,
+    },
+    {
+      id: 'site_sections',
+      label: 'Contenus du site',
+      icon: <LayoutTemplate className="w-4 h-4 shrink-0" />,
+      group: 'Éditorial & médias',
+      count: siteSectionContents.length,
+    },
+    {
+      id: 'appointments',
+      label: 'Rendez-vous',
+      icon: <CalendarCheck className="w-4 h-4 shrink-0" />,
+      group: 'Opérations',
+      count: analytics.appointmentsAccessible ? analytics.appointments.length : undefined,
+    },
+    {
+      id: 'support',
+      label: 'Demandes & aide',
+      icon: <Inbox className="w-4 h-4 shrink-0" />,
+      group: 'Opérations',
+      count: openSupportCount || undefined,
+    },
+    {
+      id: 'notifications',
+      label: 'Notifications',
+      icon: <Bell className="w-4 h-4 shrink-0" />,
+      group: 'Opérations',
+      count: unreadNotifications.length || undefined,
+    },
+    {
+      id: 'tasks',
+      label: 'Tâches',
+      icon: <CheckSquare className="w-4 h-4 shrink-0" />,
+      group: 'Opérations',
+      count: openTasksCount || undefined,
+    },
+    {
+      id: 'reports',
+      label: 'Rapports & stats',
+      icon: <BarChart3 className="w-4 h-4 shrink-0" />,
+      group: 'Gouvernance',
+    },
+    {
+      id: 'audit',
+      label: 'Journal d’audit',
+      icon: <Activity className="w-4 h-4 shrink-0" />,
+      group: 'Gouvernance',
+    },
+    {
+      id: 'settings',
+      label: 'Paramètres du site',
+      icon: <Settings className="w-4 h-4 shrink-0" />,
+      group: 'Gouvernance',
       count: workspace.settings.length,
     },
     {
-      id: 'members',
-      label: 'Membres & Rôles',
-      icon: <Users className="w-4 h-4" />,
-      count: workspace.members.length,
-    },
-    {
-      id: 'supervision',
-      label: 'Supervision & Tâches',
-      icon: <Activity className="w-4 h-4" />,
+      id: 'security',
+      label: 'Sécurité & droits',
+      icon: <Lock className="w-4 h-4 shrink-0" />,
+      group: 'Gouvernance',
     },
   ];
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 space-y-6">
-      <motion.section
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: TEMPLE_EASE }}
-        className="bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
-      >
-        <div className="space-y-2">
-          <p className="text-[11px] uppercase tracking-widest text-[#A68438] flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Console d’Administration · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-serif font-semibold">
-            Gestion des contenus, paramètres temps réel et supervision
-          </h1>
-          <p className="text-xs text-[#F8F6F0]/75 tabular-nums">
-            Connecté : {profile?.email ?? user.email} · Rôle : {roles.join(', ')} · Les dossiers
-            patients confidentiels restent strictement isolés.
-          </p>
-        </div>
+  const navGroups = ['Pilotage', 'Communauté & rôles', 'Éditorial & médias', 'Opérations', 'Gouvernance'];
+  const currentNavItem = navItems.find((i) => i.id === activeSection) ?? navItems[0];
+  const rtMeta = REALTIME_STATUS_META[realtimeStatus];
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              void loadWorkspace();
-              if (activeTab === 'supervision') void loadSupervision();
-            }}
-            disabled={loading}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 transition-colors cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Actualiser
-          </button>
-          <Link
-            to="/espace-client"
-            className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
-          >
-            Mon espace membre
-          </Link>
-        </div>
-      </motion.section>
+  // Rendu réutilisable du répertoire de membres filtrable par rôle
+  const renderMemberDirectory = (
+    title: string,
+    subtitle: string,
+    list: AdminWorkspaceData['members'],
+    extraBanner?: React.ReactNode
+  ) => {
+    const q = memberSearch.trim().toLowerCase();
+    const filtered = list.filter((m) => {
+      if (!q) return true;
+      return (
+        (m.profile.full_name ?? '').toLowerCase().includes(q) ||
+        (m.profile.email ?? '').toLowerCase().includes(q)
+      );
+    });
 
-      {workspace.cmsMigrationPending && (
-        <div className="p-4 bg-[#EFECE4] dark:bg-[#1C231D] border border-[#A68438]/55 rounded-xl flex items-start gap-3 text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-          <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+    return (
+      <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-              Migration SQL d’administration requise dans Supabase
-            </p>
-            <p className="leading-relaxed">
-              Exécutez les scripts SQL validés dans votre <strong>SQL Editor</strong> Supabase puis
-              cliquez sur <strong>Actualiser</strong>.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {feedback && (
-        <div
-          className={`p-3.5 rounded-lg border text-xs flex items-start gap-2 ${
-            feedback.type === 'ok'
-              ? 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#1B4332]/40 text-[#1B4332] dark:text-[#6EE7B7]'
-              : 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5]'
-          }`}
-        >
-          {feedback.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
-
-      {/* Onglets d'administration */}
-      <div className="flex flex-wrap gap-2 border-b border-[#DFDAD0] dark:border-[#2C3F33] pb-3">
-        {tabs.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setActiveTab(tab.id);
-                setConfirmDeleteId(null);
-                setFeedback(null);
-              }}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[#1B4332] text-[#F8F6F0]'
-                  : 'bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#D5CFC2] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F]'
-              }`}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-              {typeof tab.count === 'number' && (
-                <span className="tabular-nums opacity-75">({tab.count})</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* ONGLET 1 : CONTENUS & PAGES */}
-      {activeTab === 'contents' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <form
-            onSubmit={handleSaveContent}
-            className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                {editingContentId ? 'Modifier le contenu' : 'Ajouter un contenu'}
-              </h2>
-              {editingContentId && (
-                <button
-                  type="button"
-                  onClick={resetContentForm}
-                  className="text-xs text-[#5C4033] dark:text-[#D5CFC2] underline cursor-pointer"
-                >
-                  Nouveau
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Rubrique
-                </label>
-                <select
-                  value={contentCategory}
-                  onChange={(e) => setContentCategory(e.target.value as ContentCategory)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                >
-                  {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
-                    <option key={k} value={k}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Statut
-                </label>
-                <select
-                  value={contentStatus}
-                  onChange={(e) => setContentStatus(e.target.value as EditorialValidationStatus)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                >
-                  <option value="published">Publié sur le site</option>
-                  <option value="pending_validation">En attente validation Papa Eli</option>
-                  <option value="draft">Brouillon interne</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="text-xs">
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Titre
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={180}
-                value={contentTitle}
-                onChange={(e) => setContentTitle(e.target.value)}
-                placeholder="Titre officiel…"
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <div className="text-xs">
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Sous-titre (optionnel)
-              </label>
-              <input
-                type="text"
-                maxLength={300}
-                value={contentSubtitle}
-                onChange={(e) => setContentSubtitle(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <div className="text-xs">
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Texte complet
-              </label>
-              <textarea
-                rows={5}
-                required
-                maxLength={8000}
-                value={contentBody}
-                onChange={(e) => setContentBody(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="sm:col-span-2">
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Image (https:// ou /assets/…, optionnel)
-                </label>
-                <input
-                  type="text"
-                  value={contentImageUrl}
-                  onChange={(e) => setContentImageUrl(e.target.value)}
-                  placeholder="https://…"
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Ordre
-                </label>
-                <input
-                  type="number"
-                  value={contentOrder}
-                  onChange={(e) => setContentOrder(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingContent || workspace.cmsMigrationPending}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {editingContentId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {savingContent
-                ? 'Enregistrement…'
-                : editingContentId
-                ? 'Enregistrer les modifications'
-                : 'Ajouter au site'}
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
             <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-              Contenus enregistrés ({workspace.contents.length})
+              {title} ({list.length})
             </h2>
-            {workspace.contents.length === 0 ? (
-              <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                Aucun contenu personnalisé enregistré pour le moment. Utilisez le formulaire à gauche
-                pour publier des actualités, annonces, publications, services autorisés ou FAQ.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-                {workspace.contents.map((item) => (
-                  <div
-                    key={item.id}
-                    className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
-                        {CATEGORY_LABELS[item.category]} · {STATUS_LABELS[item.status]} · Ordre{' '}
-                        {item.display_order}
-                      </p>
-                      <p className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                        {item.title}
-                      </p>
-                      <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] line-clamp-2">
-                        {item.body}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => startEditContent(item)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Modifier
-                      </button>
-                      {confirmDeleteId === item.id ? (
-                        <button
-                          type="button"
-                          disabled={busyKey === item.id}
-                          onClick={() => void handleDeleteContent(item.id)}
-                          className="px-2.5 py-1.5 text-xs bg-[#8B261D] text-[#FFFFFF] rounded-md cursor-pointer"
-                        >
-                          Confirmer
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(item.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Supprimer
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">{subtitle}</p>
           </div>
-        </div>
-      )}
-
-      {/* ONGLET 2 : ÉVÉNEMENTS */}
-      {activeTab === 'events' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <form
-            onSubmit={handleSaveEvent}
-            className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4 text-xs"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                {editingEventId ? 'Modifier l’événement' : 'Ajouter un événement'}
-              </h2>
-              {editingEventId && (
-                <button type="button" onClick={resetEventForm} className="underline cursor-pointer">
-                  Nouveau
-                </button>
-              )}
-            </div>
-
-            <div>
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Titre de l’événement
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={180}
-                value={eventTitle}
-                onChange={(e) => setEventTitle(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Date &amp; heure
-                </label>
-                <input
-                  type="datetime-local"
-                  required
-                  value={eventDate}
-                  onChange={(e) => setEventDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Statut
-                </label>
-                <select
-                  value={eventStatus}
-                  onChange={(e) => setEventStatus(e.target.value as EventStatus)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                >
-                  <option value="published">Publié</option>
-                  <option value="pending_validation">En attente Papa Eli</option>
-                  <option value="draft">Brouillon</option>
-                  <option value="cancelled">Annulé</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Lieu
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={200}
-                  value={eventLocation}
-                  onChange={(e) => setEventLocation(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Capacité
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={eventCapacity}
-                  onChange={(e) => setEventCapacity(e.target.value)}
-                  placeholder="Optionnel"
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Description
-              </label>
-              <textarea
-                rows={4}
-                required
-                maxLength={4000}
-                value={eventDescription}
-                onChange={(e) => setEventDescription(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <label className="flex items-center gap-2 cursor-pointer text-[#5C4033] dark:text-[#D5CFC2]">
-              <input
-                type="checkbox"
-                checked={eventRegOpen}
-                onChange={(e) => setEventRegOpen(e.target.checked)}
-                className="accent-[#1B4332]"
-              />
-              <span>Inscriptions membres ouvertes</span>
-            </label>
-
-            <button
-              type="submit"
-              disabled={savingEvent || workspace.cmsMigrationPending}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] cursor-pointer disabled:opacity-50"
-            >
-              {editingEventId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {savingEvent
-                ? 'Enregistrement…'
-                : editingEventId
-                ? 'Mettre à jour l’événement'
-                : 'Publier dans le calendrier'}
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-            <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-              Événements du temple ({workspace.events.length})
-            </h2>
-            {workspace.events.length === 0 ? (
-              <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                Aucun événement enregistré. Ajoutez une rencontre ou journée d’accueil via le
-                formulaire.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-                {workspace.events.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
-                        {formatGabonDateTime(ev.event_date)} · {STATUS_LABELS[ev.status]}
-                        {ev.capacity ? ` · ${ev.capacity} places` : ''}
-                      </p>
-                      <p className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                        {ev.title}
-                      </p>
-                      <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">{ev.location}</p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => startEditEvent(ev)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Modifier
-                      </button>
-                      {confirmDeleteId === ev.id ? (
-                        <button
-                          type="button"
-                          disabled={busyKey === ev.id}
-                          onClick={() => void handleDeleteEvent(ev.id)}
-                          className="px-2.5 py-1.5 text-xs bg-[#8B261D] text-[#FFFFFF] rounded-md cursor-pointer"
-                        >
-                          Confirmer
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(ev.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Supprimer
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ONGLET 3 : MÉDIATHÈQUE */}
-      {activeTab === 'media' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <form
-            onSubmit={handleSaveMedia}
-            className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4 text-xs"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                {editingMediaId ? 'Modifier le média' : 'Ajouter photo ou vidéo'}
-              </h2>
-              {editingMediaId && (
-                <button type="button" onClick={resetMediaForm} className="underline cursor-pointer">
-                  Nouveau
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Type
-                </label>
-                <select
-                  value={mediaType}
-                  onChange={(e) => setMediaType(e.target.value as MediaType)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                >
-                  <option value="photo">Photographie</option>
-                  <option value="video">Vidéo</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Statut
-                </label>
-                <select
-                  value={mediaStatus}
-                  onChange={(e) => setMediaStatus(e.target.value as EditorialValidationStatus)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                >
-                  <option value="published">Publié</option>
-                  <option value="pending_validation">En attente Papa Eli</option>
-                  <option value="draft">Brouillon</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Titre
-              </label>
-              <input
-                type="text"
-                required
-                maxLength={160}
-                value={mediaTitle}
-                onChange={(e) => setMediaTitle(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <div>
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Légende (optionnel)
-              </label>
-              <input
-                type="text"
-                maxLength={280}
-                value={mediaSubtitle}
-                onChange={(e) => setMediaSubtitle(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <div>
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                URL du média (https:// ou /assets/…)
-              </label>
-              <input
-                type="text"
-                required
-                value={mediaUrl}
-                onChange={(e) => setMediaUrl(e.target.value)}
-                placeholder="https://…"
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Miniature (optionnel)
-                </label>
-                <input
-                  type="text"
-                  value={mediaThumb}
-                  onChange={(e) => setMediaThumb(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Ordre
-                </label>
-                <input
-                  type="number"
-                  value={mediaOrder}
-                  onChange={(e) => setMediaOrder(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingMedia || workspace.cmsMigrationPending}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] cursor-pointer disabled:opacity-50"
-            >
-              {editingMediaId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {savingMedia ? 'Enregistrement…' : editingMediaId ? 'Modifier le média' : 'Ajouter'}
-            </button>
-          </form>
-
-          <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-            <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-              Médias enregistrés ({workspace.media.length})
-            </h2>
-            {workspace.media.length === 0 ? (
-              <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                Aucun média additionnel enregistré. Les visuels officiels de base restent affichés
-                dans la galerie.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-                {workspace.media.map((m) => (
-                  <div
-                    key={m.id}
-                    className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
-                        {m.media_type === 'video' ? 'Vidéo' : 'Photo'} · {STATUS_LABELS[m.status]} ·
-                        Ordre {m.display_order}
-                      </p>
-                      <p className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                        {m.title}
-                      </p>
-                      <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] truncate">
-                        {m.media_url}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => startEditMedia(m)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Modifier
-                      </button>
-                      {confirmDeleteId === m.id ? (
-                        <button
-                          type="button"
-                          disabled={busyKey === m.id}
-                          onClick={() => void handleDeleteMedia(m.id)}
-                          className="px-2.5 py-1.5 text-xs bg-[#8B261D] text-[#FFFFFF] rounded-md cursor-pointer"
-                        >
-                          Confirmer
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(m.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Supprimer
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ONGLET 4 : FONCTIONNALITÉS & CENTRE DE PARAMÈTRES (16 CATÉGORIES + TEMPS RÉEL + HISTORIQUE) */}
-      {activeTab === 'features' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Modules & Fonctionnalités */}
-            <div className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-              <div className="space-y-1">
-                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                  Modules &amp; fonctionnalités ({workspace.features.length})
-                </h2>
-                <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                  Activation immédiate sur la plateforme (réservé au rôle{' '}
-                  <span className="font-mono">administrator</span>).
-                </p>
-              </div>
-              <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-                {workspace.features.map((feat) => (
-                  <div
-                    key={feat.key}
-                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-                  >
-                    <div className="space-y-0.5">
-                      <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                        {feat.label}
-                      </p>
-                      <p className="text-[#5C4033] dark:text-[#D5CFC2]">{feat.description}</p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!isAdministrator || busyKey === feat.key}
-                      onClick={() => void handleToggleFeature(feat.key, feat.is_enabled)}
-                      className={`px-3.5 py-2 rounded-md font-medium shrink-0 cursor-pointer disabled:opacity-50 ${
-                        feat.is_enabled
-                          ? 'bg-[#1B4332] text-[#F8F6F0]'
-                          : 'bg-[#EFECE4] dark:bg-[#1E251F] text-[#5C4033] dark:text-[#D5CFC2] border border-[#DFDAD0] dark:border-[#2C3F33]'
-                      }`}
-                    >
-                      {busyKey === feat.key ? '…' : feat.is_enabled ? 'Activé' : 'Désactivé'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Centre de paramètres à 16 catégories avec sauvegarde auto + gestion de conflits */}
-            <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                    Centre de paramètres (16 catégories)
-                  </h2>
-                  <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                    Sauvegarde automatique avec contrôle de version. Les paramètres critiques ou GPS
-                    requièrent une confirmation explicite.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowSettingsHistory((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                >
-                  <History className="w-3.5 h-3.5" />
-                  {showSettingsHistory ? 'Masquer l’historique' : 'Historique & restauration'}
-                </button>
-              </div>
-
-              {/* Filtres des 16 catégories */}
-              <div className="flex flex-wrap gap-1.5 text-[11px]">
-                {SETTING_CATEGORIES.map((cat) => {
-                  const selected = activeSettingCategory === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setActiveSettingCategory(cat.id)}
-                      className={`px-2.5 py-1 rounded-md border transition-colors cursor-pointer ${
-                        selected
-                          ? 'bg-[#1B4332] text-[#F8F6F0] border-[#1B4332]'
-                          : 'bg-[#F8F6F0] dark:bg-[#101410] text-[#5C4033] dark:text-[#D5CFC2] border-[#DFDAD0] dark:border-[#2C3F33]'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {filteredSettings.length === 0 ? (
-                <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] py-4">
-                  Aucun paramètre dans cette catégorie pour le moment (les nouveaux paramètres sont
-                  ajoutés lors de l’exécution de la migration 202612180001).
-                </p>
-              ) : (
-                <div className="space-y-4 text-xs">
-                  {filteredSettings.map((setting) => {
-                    const entryState = autoSaveStatuses[setting.key];
-                    const requiresConfirm = Boolean(
-                      setting.requires_confirmation || setting.is_sensitive
-                    );
-                    const draftValue = settingDrafts[setting.key] ?? setting.value;
-
-                    return (
-                      <div
-                        key={setting.key}
-                        className="p-3.5 rounded-lg border border-[#EFECE4] dark:border-[#2C3F33] bg-[#F8F6F0]/50 dark:bg-[#101410]/60 space-y-2"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                            {setting.label}
-                            {requiresConfirm && (
-                              <span className="ml-2 text-[10px] font-normal text-[#A68438]">
-                                (Confirmation requise)
-                              </span>
-                            )}
-                          </label>
-                          <div className="flex items-center gap-2 text-[11px] tabular-nums">
-                            <span className="text-[#78655A] dark:text-[#A8A095]">
-                              v{setting.version ?? 1}
-                            </span>
-                            {entryState?.status === 'dirty' && (
-                              <span className="text-[#A68438]">Modification en cours…</span>
-                            )}
-                            {entryState?.status === 'saving' && (
-                              <span className="text-[#1B4332] dark:text-[#6EE7B7]">
-                                Enregistrement…
-                              </span>
-                            )}
-                            {entryState?.status === 'saved' && (
-                              <span className="text-[#1B4332] dark:text-[#6EE7B7] inline-flex items-center gap-1">
-                                <CheckCircle2 className="w-3 h-3" /> Enregistré
-                              </span>
-                            )}
-                            {entryState?.status === 'conflict' && (
-                              <span className="text-[#8B261D] dark:text-[#FCA5A5] font-medium">
-                                Conflit détecté
-                              </span>
-                            )}
-                            {entryState?.status === 'error' && (
-                              <span className="text-[#8B261D] dark:text-[#FCA5A5]">
-                                Erreur d’enregistrement
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <textarea
-                          rows={setting.value_type === 'textarea' ? 3 : 2}
-                          value={draftValue}
-                          onChange={(e) => handleSettingInputChange(setting, e.target.value)}
-                          className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#FFFFFF] dark:bg-[#161B16] dark:text-[#F8F6F0]"
-                        />
-
-                        {entryState?.status === 'conflict' && (
-                          <div className="p-2.5 rounded-md bg-[#FFFFFF] dark:bg-[#161B16] border border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5] space-y-2">
-                            <p>{entryState.errorMessage}</p>
-                            <p className="text-[11px] text-[#5C4033] dark:text-[#D5CFC2]">
-                              Valeur distante actuelle (v{entryState.conflictVersion}) :{' '}
-                              <span className="font-mono">{entryState.conflictValue || '(vide)'}</span>
-                            </p>
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const remoteVal = entryState.conflictValue ?? '';
-                                  const remoteVer = entryState.conflictVersion ?? (setting.version ?? 1) + 1;
-                                  setSettingDrafts((prev) => ({
-                                    ...prev,
-                                    [setting.key]: remoteVal,
-                                  }));
-                                  setWorkspace((prev) => ({
-                                    ...prev,
-                                    settings: prev.settings.map((s) =>
-                                      s.key === setting.key
-                                        ? { ...s, value: remoteVal, version: remoteVer }
-                                        : s
-                                    ),
-                                  }));
-                                  clearStatus(setting.key);
-                                }}
-                                className="px-2.5 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded text-[#111411] dark:text-[#F8F6F0] cursor-pointer"
-                              >
-                                Charger la valeur distante
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const remoteVer =
-                                    entryState.conflictVersion ?? (setting.version ?? 1) + 1;
-                                  scheduleAutoSave(setting.key, draftValue, remoteVer, true);
-                                }}
-                                className="px-2.5 py-1 bg-[#8B261D] text-[#FFFFFF] rounded cursor-pointer"
-                              >
-                                Écraser avec ma valeur
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {entryState?.status === 'error' && entryState.errorMessage && (
-                          <p className="text-[11px] text-[#8B261D] dark:text-[#FCA5A5]">
-                            {entryState.errorMessage}
-                          </p>
-                        )}
-
-                        {pendingConfirmKey === setting.key ? (
-                          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md bg-[#EFECE4] dark:bg-[#1E251F] border border-[#A68438]/50">
-                            <span className="text-[11px] text-[#5C4033] dark:text-[#D5CFC2]">
-                              Confirmer la mise à jour de ce paramètre sensible ?
-                            </span>
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleSaveSettingClick(setting)}
-                                className="px-3 py-1 bg-[#1B4332] text-[#F8F6F0] rounded cursor-pointer"
-                              >
-                                Confirmer
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setPendingConfirmKey(null)}
-                                className="px-3 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded cursor-pointer"
-                              >
-                                Annuler
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] font-mono text-[#78655A] dark:text-[#A8A095]">
-                              {setting.key}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={entryState?.status === 'saving'}
-                              onClick={() => handleSaveSettingClick(setting)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] cursor-pointer disabled:opacity-50"
-                            >
-                              <Save className="w-3 h-3" />
-                              {requiresConfirm ? 'Valider et enregistrer' : 'Enregistrer'}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Panneau Historique des paramètres & Restauration sécurisée */}
-          {showSettingsHistory && (
-            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] flex items-center gap-2">
-                  <History className="w-4 h-4 text-[#A68438]" />
-                  Historique fiable des modifications &amp; restauration
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => void loadHistory()}
-                  disabled={loadingHistory}
-                  className="text-xs underline cursor-pointer"
-                >
-                  {loadingHistory ? 'Chargement…' : 'Actualiser'}
-                </button>
-              </div>
-              {settingsHistory.length === 0 ? (
-                <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                  Aucun historique enregistré (disponible dès l’activation de la migration
-                  202612180001).
-                </p>
-              ) : (
-                <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33] text-xs">
-                  {settingsHistory.map((h) => (
-                    <div
-                      key={h.id}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="space-y-0.5 min-w-0">
-                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0] font-mono">
-                          {h.setting_key} · v{h.version} · {h.outcome}
-                        </p>
-                        <p className="text-[#5C4033] dark:text-[#D5CFC2] truncate">
-                          Ancien : {h.old_value ?? '(vide)'} → Nouveau : {h.new_value ?? '(vide)'}
-                        </p>
-                        <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
-                          {formatGabonDateTime(h.created_at)} {h.note ? `· ${h.note}` : ''}
-                        </p>
-                      </div>
-                      {isAdministrator && h.old_value !== null && (
-                        <button
-                          type="button"
-                          disabled={busyKey === `restore:${h.id}`}
-                          onClick={() => void handleRestoreSettingHistory(h.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] shrink-0 cursor-pointer"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          Restaurer l’ancienne valeur
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ONGLET 5 : MEMBRES & RÔLES */}
-      {activeTab === 'members' && (
-        <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Membres inscrits et gestion des autorisations
-              </h2>
-              <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                Seul l’administrateur peut attribuer ou retirer les rôles (patient, éditeur,
-                responsable spirituel, administrateur) ou suspendre un compte.
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="search"
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
               placeholder="Rechercher par nom ou e-mail…"
-              className="w-full sm:w-72 px-3 py-2 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+              className="w-full sm:w-64 px-3 py-2 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
             />
+            <button
+              type="button"
+              onClick={handleExportMembersCsv}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </button>
           </div>
+        </div>
 
+        {extraBanner}
+
+        {filtered.length === 0 ? (
+          <p className="text-xs text-[#78655A] dark:text-[#A8A093] py-6 text-center">
+            Aucun compte ne correspond à ce filtre.
+          </p>
+        ) : (
           <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-            {filteredMembers.map(({ profile: m, roles: mRoles }) => (
+            {filtered.map(({ profile: m, roles: mRoles }) => (
               <div
                 key={m.id}
-                className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                className="py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
               >
                 <div className="flex items-start sm:items-center gap-3 min-w-0">
                   <MemberAvatar
@@ -1954,344 +1401,1954 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
+    );
+  };
 
-      {/* ONGLET 6 : CENTRE DE SUPERVISION TEMPS RÉEL, TÂCHES & EXPORTS CSV */}
-      {activeTab === 'supervision' && (
-        <div className="space-y-6">
-          {/* État connexion & métriques agrégées réelles */}
-          <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                  Supervision réelle de la plateforme
-                </h2>
-                <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                  Indicateurs calculés directement depuis PostgreSQL/Supabase (aucune donnée
-                  confidentielle patient exposée).
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span
-                  className={`px-3 py-1 rounded-md border tabular-nums ${
-                    supervision?.connected
-                      ? 'border-[#1B4332]/40 text-[#1B4332] dark:text-[#6EE7B7]'
-                      : 'border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5]'
-                  }`}
-                >
-                  {supervision?.connected
-                    ? `Base connectée (${supervision.latencyMs ?? 0} ms)`
-                    : 'Vérification en cours…'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void loadSupervision()}
-                  disabled={loadingSupervision}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingSupervision ? 'animate-spin' : ''}`} />
-                  Mesurer
-                </button>
-              </div>
+  // Rendu réutilisable du formulaire + liste CMS
+  const renderContentsManager = (
+    items: SiteContentItem[],
+    allowedCategories: ContentCategory[],
+    heading: string,
+    emptyText: string
+  ) => {
+    const visibleItems =
+      contentFilter === 'all' ? items : items.filter((i) => i.category === contentFilter);
+
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <form
+          onSubmit={handleSaveContent}
+          className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+              {editingContentId ? 'Modifier le contenu' : 'Ajouter un contenu'}
+            </h2>
+            {editingContentId && (
+              <button
+                type="button"
+                onClick={() => resetContentForm(allowedCategories[0])}
+                className="text-xs text-[#5C4033] dark:text-[#D5CFC2] underline cursor-pointer"
+              >
+                Nouveau
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                Rubrique
+              </label>
+              <select
+                value={contentCategory}
+                onChange={(e) => setContentCategory(e.target.value as ContentCategory)}
+                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+              >
+                {allowedCategories.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {CATEGORY_LABELS[cat]}
+                  </option>
+                ))}
+              </select>
             </div>
+            <div>
+              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                Statut
+              </label>
+              <select
+                value={contentStatus}
+                onChange={(e) => setContentStatus(e.target.value as EditorialValidationStatus)}
+                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+              >
+                <option value="published">Publié sur le site</option>
+                <option value="pending_validation">En attente validation Papa Eli</option>
+                <option value="draft">Brouillon interne</option>
+              </select>
+            </div>
+          </div>
 
-            {supervision?.metrics ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3 text-xs">
-                {[
-                  { label: 'Comptes actifs', val: supervision.metrics.active_profiles },
-                  { label: 'Contenus publiés', val: supervision.metrics.published_contents },
-                  { label: 'En attente validation', val: supervision.metrics.pending_contents },
-                  { label: 'Événements publiés', val: supervision.metrics.published_events },
-                  { label: 'Demandes ouvertes', val: supervision.metrics.open_support_requests },
-                  { label: 'Erreurs non résolues', val: supervision.metrics.unresolved_errors_count },
-                ].map((m) => (
-                  <div
-                    key={m.label}
-                    className="p-3 rounded-lg bg-[#F8F6F0] dark:bg-[#101410] border border-[#DFDAD0] dark:border-[#2C3F33]"
-                  >
-                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A095]">{m.label}</p>
-                    <p className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] tabular-nums">
-                      {m.val}
+          <div className="text-xs">
+            <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+              Titre
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={180}
+              value={contentTitle}
+              onChange={(e) => setContentTitle(e.target.value)}
+              placeholder="Titre officiel…"
+              className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+            />
+          </div>
+
+          <div className="text-xs">
+            <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+              Sous-titre (optionnel)
+            </label>
+            <input
+              type="text"
+              maxLength={300}
+              value={contentSubtitle}
+              onChange={(e) => setContentSubtitle(e.target.value)}
+              className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+            />
+          </div>
+
+          <div className="text-xs">
+            <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+              Texte complet
+            </label>
+            <textarea
+              rows={5}
+              required
+              maxLength={8000}
+              value={contentBody}
+              onChange={(e) => setContentBody(e.target.value)}
+              className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="sm:col-span-2">
+              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                Image (https:// ou /assets/…, optionnel)
+              </label>
+              <input
+                type="text"
+                value={contentImageUrl}
+                onChange={(e) => setContentImageUrl(e.target.value)}
+                placeholder="https://…"
+                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                Ordre
+              </label>
+              <input
+                type="number"
+                value={contentOrder}
+                onChange={(e) => setContentOrder(e.target.value)}
+                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingContent || workspace.cmsMigrationPending}
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {editingContentId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+            {savingContent
+              ? 'Enregistrement…'
+              : editingContentId
+              ? 'Enregistrer les modifications'
+              : 'Ajouter au site'}
+          </button>
+        </form>
+
+        <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+              {heading} ({visibleItems.length})
+            </h2>
+            {allowedCategories.length > 1 && (
+              <select
+                value={contentFilter}
+                onChange={(e) => setContentFilter(e.target.value as 'all' | ContentCategory)}
+                className="px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+              >
+                <option value="all">Toutes les rubriques</option>
+                {allowedCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {CATEGORY_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {visibleItems.length === 0 ? (
+            <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">{emptyText}</p>
+          ) : (
+            <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+              {visibleItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                >
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
+                      {CATEGORY_LABELS[item.category]} · {STATUS_LABELS[item.status]} · Ordre{' '}
+                      {item.display_order}
+                    </p>
+                    <p className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                      {item.title}
+                    </p>
+                    <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] line-clamp-2">
+                      {item.body}
                     </p>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
-                Les métriques agrégées en direct seront disponibles dès l’exécution de la migration{' '}
-                <span className="font-mono">202612180001</span>.
-              </p>
-            )}
-
-            {/* Exports CSV sécurisés */}
-            <div className="pt-2 border-t border-[#EFECE4] dark:border-[#2C3F33] flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-medium text-[#5C4033] dark:text-[#D5CFC2] mr-1">
-                Exports CSV sécurisés :
-              </span>
-              <button
-                type="button"
-                onClick={handleExportMembersCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" /> Membres
-              </button>
-              <button
-                type="button"
-                onClick={handleExportContentsCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" /> Contenus
-              </button>
-              <button
-                type="button"
-                onClick={handleExportSettingsCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" /> Paramètres
-              </button>
-            </div>
-          </div>
-
-          {/* Tâches & Notifications ciblées */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4 text-xs">
-              <h3 className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Suivi des tâches administratives
-              </h3>
-              <form onSubmit={handleCreateTask} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={newTaskTitle}
-                  onChange={(e) => setNewTaskTitle(e.target.value)}
-                  placeholder="Nouvelle tâche…"
-                  className="sm:col-span-2 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-                <select
-                  value={newTaskPriority}
-                  onChange={(e) => setNewTaskPriority(e.target.value as AdminTask['priority'])}
-                  className="px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                >
-                  <option value="low">Priorité basse</option>
-                  <option value="normal">Priorité normale</option>
-                  <option value="high">Priorité haute</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={busyKey === 'create_task' || !supervision?.extendedTablesReady}
-                  className="px-3 py-2 bg-[#1B4332] text-[#F8F6F0] rounded-md cursor-pointer disabled:opacity-50"
-                >
-                  Ajouter
-                </button>
-              </form>
-
-              <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-                {(supervision?.tasks ?? []).length === 0 ? (
-                  <p className="text-[#5C4033] dark:text-[#D5CFC2] py-2">
-                    Aucune tâche enregistrée.
-                  </p>
-                ) : (
-                  supervision?.tasks.map((task) => (
-                    <div
-                      key={task.id}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditContent(item)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
                     >
-                      <div>
-                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                          {task.title}
-                        </p>
-                        {task.description && (
-                          <p className="text-[#5C4033] dark:text-[#D5CFC2]">{task.description}</p>
-                        )}
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Modifier
+                    </button>
+                    {confirmDeleteId === item.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busyKey === item.id}
+                          onClick={() => void handleDeleteContent(item.id)}
+                          className="px-2.5 py-1.5 text-xs bg-[#8B261D] text-[#FFFFFF] rounded-md cursor-pointer"
+                        >
+                          Confirmer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md cursor-pointer"
+                        >
+                          Non
+                        </button>
                       </div>
-                      <select
-                        value={task.status}
-                        disabled={busyKey === `task:${task.id}`}
-                        onChange={(e) =>
-                          void handleTaskStatus(task.id, e.target.value as AdminTask['status'])
-                        }
-                        className="px-2.5 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
                       >
-                        <option value="todo">À faire</option>
-                        <option value="in_progress">En cours</option>
-                        <option value="waiting">En attente</option>
-                        <option value="done">Terminée</option>
-                      </select>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <form
-              onSubmit={handleSendNotification}
-              className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-3 text-xs"
-            >
-              <h3 className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] flex items-center gap-2">
-                <Bell className="w-4 h-4 text-[#A68438]" />
-                Notification ciblée par rôle
-              </h3>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Destinataires autorisés
-                </label>
-                <select
-                  value={notifRole}
-                  onChange={(e) => setNotifRole(e.target.value as Exclude<AppRole, 'visitor'>)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                >
-                  <option value="member">Tous les membres</option>
-                  <option value="patient">Patients</option>
-                  <option value="editor">Éditeurs</option>
-                  <option value="responsible">Responsables spirituels</option>
-                  <option value="administrator">Administrateurs</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Titre
-                </label>
-                <input
-                  type="text"
-                  required
-                  maxLength={160}
-                  value={notifTitle}
-                  onChange={(e) => setNotifTitle(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                  Message
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  maxLength={1200}
-                  value={notifBody}
-                  onChange={(e) => setNotifBody(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={busyKey === 'send_notif' || !supervision?.extendedTablesReady}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#1B4332] text-[#F8F6F0] rounded-md cursor-pointer disabled:opacity-50"
-              >
-                <Send className="w-3.5 h-3.5" /> Envoyer la notification
-              </button>
-            </form>
-          </div>
-
-          {/* Demandes de support & Erreurs techniques + Audit */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-xs">
-            <div className="lg:col-span-6 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-              <h3 className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Demandes de contact &amp; assistance ({supervision?.supportRequests.length ?? 0})
-              </h3>
-              {(supervision?.supportRequests ?? []).length === 0 ? (
-                <p className="text-[#5C4033] dark:text-[#D5CFC2]">Aucune demande enregistrée.</p>
-              ) : (
-                <div className="space-y-3">
-                  {supervision?.supportRequests.map((req) => (
-                    <div
-                      key={req.id}
-                      className="p-3 rounded-lg border border-[#EFECE4] dark:border-[#2C3F33] space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                          {req.subject} — {req.sender_name}
-                        </span>
-                        <span className="text-[11px] text-[#78655A] dark:text-[#A8A095]">
-                          {req.status}
-                        </span>
-                      </div>
-                      <p className="text-[#5C4033] dark:text-[#D5CFC2]">{req.message}</p>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={replyDrafts[req.id] ?? req.admin_response ?? ''}
-                          onChange={(e) =>
-                            setReplyDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))
-                          }
-                          placeholder="Réponse officielle…"
-                          className="flex-1 px-2.5 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                        />
-                        <button
-                          type="button"
-                          disabled={busyKey === `sup:${req.id}`}
-                          onClick={() => void handleReplySupport(req)}
-                          className="px-3 py-1.5 bg-[#1B4332] text-[#F8F6F0] rounded cursor-pointer"
-                        >
-                          Répondre
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Supprimer
+                      </button>
+                    )}
+                  </div>
                 </div>
-              )}
+              ))}
             </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
-            <div className="lg:col-span-6 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-              <h3 className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] flex items-center gap-2">
-                <Clock className="w-4 h-4 text-[#A68438]" />
-                Erreurs techniques &amp; journal d’audit
-              </h3>
-              {(supervision?.errors ?? []).length === 0 ? (
-                <p className="text-[#5C4033] dark:text-[#D5CFC2]">
-                  Aucune erreur technique signalée.
+  // Contenu de la barre latérale (réutilisé pour bureau et tiroir mobile)
+  const renderSidebarNav = (collapsed: boolean) => (
+    <div className="flex flex-col h-full">
+      <div
+        className={`h-16 px-4 flex items-center border-b border-[#253B2F] shrink-0 ${
+          collapsed ? 'justify-center' : 'justify-between gap-2'
+        }`}
+      >
+        {!collapsed && (
+          <div className="min-w-0">
+            <p className="text-xs font-serif font-semibold tracking-wide text-[#F8F6F0] truncate">
+              MUNE NDAHU MAHANG
+            </p>
+            <p className="text-[10px] uppercase tracking-widest text-[#A68438] truncate">
+              C.I.T.R.A.G. · Admin
+            </p>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setSidebarCollapsed((c) => !c)}
+          title={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
+          className="hidden lg:inline-flex p-1.5 rounded-md text-[#F8F6F0]/75 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/10 transition-colors cursor-pointer"
+        >
+          {collapsed ? (
+            <PanelLeftOpen className="w-4 h-4" />
+          ) : (
+            <PanelLeftClose className="w-4 h-4" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-label="Fermer le menu"
+          className="lg:hidden p-1.5 rounded-md text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+        {navGroups.map((group) => {
+          const items = navItems.filter((item) => item.group === group);
+          if (items.length === 0) return null;
+          return (
+            <div key={group} className="space-y-1">
+              {!collapsed && (
+                <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-[#A68438]/85">
+                  {group}
                 </p>
-              ) : (
-                <div className="space-y-2">
-                  {supervision?.errors.map((errItem) => (
-                    <div
-                      key={errItem.id}
-                      className="p-2.5 rounded border border-[#EFECE4] dark:border-[#2C3F33] flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                          [{errItem.severity}] {errItem.source}
-                        </p>
-                        <p className="text-[#5C4033] dark:text-[#D5CFC2]">{errItem.message}</p>
-                      </div>
-                      {!errItem.resolved && (
-                        <button
-                          type="button"
-                          disabled={busyKey === `err:${errItem.id}`}
-                          onClick={() => void handleResolveError(errItem.id)}
-                          className="px-2.5 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded cursor-pointer"
-                        >
-                          Résolu
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
               )}
-
-              {(supervision?.auditLogs ?? []).length > 0 && (
-                <div className="pt-3 border-t border-[#EFECE4] dark:border-[#2C3F33] space-y-2">
-                  <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                    Dernières opérations sensibles journalisées
-                  </p>
-                  {supervision?.auditLogs.slice(0, 8).map((log) => (
-                    <p
-                      key={log.id}
-                      className="text-[11px] text-[#5C4033] dark:text-[#D5CFC2] tabular-nums"
-                    >
-                      {formatGabonDateTime(log.created_at)} ·{' '}
-                      <span className="font-mono">{log.action_type}</span> — {log.summary}
-                    </p>
-                  ))}
-                </div>
-              )}
+              {items.map((item) => {
+                const active = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={collapsed ? item.label : undefined}
+                    onClick={() => navigateToSection(item.id)}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                      collapsed ? 'justify-center' : 'justify-between'
+                    } ${
+                      active
+                        ? 'bg-[#1B4332] text-[#F8F6F0] border border-[#A68438]/40'
+                        : 'text-[#F8F6F0]/75 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/8 border border-transparent'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className={active ? 'text-[#A68438]' : 'text-[#F8F6F0]/60'}>
+                        {item.icon}
+                      </span>
+                      {!collapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!collapsed && typeof item.count === 'number' && (
+                      <span
+                        className={`text-[10px] tabular-nums px-1.5 py-0.5 rounded ${
+                          active
+                            ? 'bg-[#111411]/50 text-[#F8F6F0]'
+                            : 'bg-[#FFFFFF]/10 text-[#F8F6F0]/75'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          </div>
+          );
+        })}
+      </nav>
 
-          <MfaSecurityCard />
+      <div className="p-3 border-t border-[#253B2F] shrink-0 space-y-1.5">
+        <Link
+          to="/espace-client"
+          className={`flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 transition-colors ${
+            collapsed ? 'justify-center' : ''
+          }`}
+        >
+          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#A68438]" />
+          {!collapsed && <span className="truncate">Espace membre</span>}
+        </Link>
+        {isResponsible && (
+          <Link
+            to="/espace-responsable"
+            className={`flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 transition-colors ${
+              collapsed ? 'justify-center' : ''
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#A68438]" />
+            {!collapsed && <span className="truncate">Espace responsable</span>}
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-[calc(100dvh-4rem)] flex bg-[#F8F6F0] dark:bg-[#0D100D] text-[#111411] dark:text-[#F8F6F0]">
+      {/* Barre latérale bureau */}
+      <aside
+        className={`hidden lg:flex flex-col shrink-0 bg-[#111411] border-r border-[#253B2F] transition-[width] duration-200 sticky top-0 h-[100dvh] ${
+          sidebarCollapsed ? 'w-16' : 'w-64'
+        }`}
+      >
+        {renderSidebarNav(sidebarCollapsed)}
+      </aside>
+
+      {/* Tiroir mobile */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-[#111411]/70 backdrop-blur-[2px]"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-[100dvh] bg-[#111411] border-r border-[#253B2F] flex flex-col">
+            {renderSidebarNav(false)}
+          </aside>
         </div>
       )}
+
+      {/* Colonne principale */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Barre supérieure */}
+        <header className="sticky top-0 z-30 h-16 bg-[#FFFFFF]/95 dark:bg-[#141814]/95 backdrop-blur border-b border-[#DFDAD0] dark:border-[#2C3F33] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Ouvrir le menu d’administration"
+              className="lg:hidden p-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[#78655A] dark:text-[#A8A093] truncate">
+                <span>Administration</span>
+                <ChevronRight className="w-3 h-3 shrink-0" />
+                <span className="text-[#A68438] truncate">{currentNavItem.group}</span>
+              </div>
+              <h1 className="text-sm sm:text-base font-serif font-semibold truncate">
+                {currentNavItem.label}
+              </h1>
+            </div>
+          </div>
+
+          {/* Recherche globale */}
+          <div ref={searchRef} className="relative hidden md:block flex-1 max-w-sm">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#78655A]" />
+            <input
+              type="search"
+              value={globalSearch}
+              onFocus={() => setSearchFocused(true)}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              placeholder="Rechercher membre, média, publication…"
+              className="w-full pl-9 pr-3 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0] focus:outline-none focus:border-[#A68438]"
+            />
+            {searchFocused && globalSearch.trim() && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-lg shadow-lg overflow-hidden z-40">
+                {globalSearchResults.length === 0 ? (
+                  <p className="p-3 text-xs text-[#78655A] dark:text-[#A8A093]">
+                    Aucun résultat pour « {globalSearch} ».
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33] max-h-72 overflow-y-auto">
+                    {globalSearchResults.map((hit) => (
+                      <li key={hit.key}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigateToSection(hit.section);
+                            setGlobalSearch('');
+                          }}
+                          className="w-full px-3 py-2.5 text-left hover:bg-[#F8F6F0] dark:hover:bg-[#1E251F] cursor-pointer"
+                        >
+                          <p className="text-xs font-medium truncate">{hit.label}</p>
+                          <p className="text-[10px] text-[#78655A] dark:text-[#A8A093]">
+                            {hit.meta}
+                          </p>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Statut Realtime discret */}
+            <div
+              title={
+                lastSyncAt
+                  ? `Dernière synchronisation : ${formatGabonDateTime(lastSyncAt)}`
+                  : rtMeta.label
+              }
+              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0] dark:bg-[#101410] text-[10px] font-medium"
+            >
+              <span className={`w-2 h-2 rounded-full ${rtMeta.dotClass}`} />
+              <span className={`hidden xl:inline ${rtMeta.textClass}`}>{rtMeta.label}</span>
+              <Radio className="w-3 h-3 text-[#78655A] xl:hidden" />
+            </div>
+
+            {/* Actualisation manuelle */}
+            <button
+              type="button"
+              onClick={() => {
+                void Promise.all([
+                  loadWorkspace(),
+                  loadAnalytics(),
+                  loadSupervision(),
+                  checkMediaMigration(),
+                ]);
+              }}
+              disabled={loading}
+              title="Actualiser les données"
+              className="p-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+
+            {/* Centre de notifications */}
+            <div ref={notifRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifDropdownOpen((v) => !v)}
+                aria-label="Notifications"
+                className="relative p-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {unreadNotifications.length > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#A68438] text-[#111411] text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    {unreadNotifications.length > 9 ? '9+' : unreadNotifications.length}
+                  </span>
+                )}
+              </button>
+              {notifDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl shadow-xl z-40 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#EFECE4] dark:border-[#2C3F33] flex items-center justify-between">
+                    <span className="text-xs font-semibold">
+                      Notifications ({unreadNotifications.length} non lues)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifDropdownOpen(false);
+                        navigateToSection('notifications');
+                      }}
+                      className="text-[11px] text-[#1B4332] dark:text-[#A68438] hover:underline cursor-pointer"
+                    >
+                      Tout gérer
+                    </button>
+                  </div>
+                  <div className="max-h-72 overflow-y-auto divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+                    {analytics.notifications.length === 0 ? (
+                      <p className="p-4 text-xs text-[#78655A] dark:text-[#A8A093] text-center">
+                        Aucune notification.
+                      </p>
+                    ) : (
+                      analytics.notifications.slice(0, 6).map((n) => (
+                        <div
+                          key={n.id}
+                          className={`p-3 text-xs space-y-1 ${
+                            !n.read_at ? 'bg-[#F8F6F0]/70 dark:bg-[#1C231D]' : ''
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-semibold leading-snug">{n.title}</p>
+                            {!n.read_at && (
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkNotificationRead(n.id)}
+                                className="text-[10px] text-[#1B4332] dark:text-[#A68438] shrink-0 underline cursor-pointer"
+                              >
+                                Lu
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#5C4033] dark:text-[#D5CFC2] line-clamp-2">
+                            {n.body}
+                          </p>
+                          <p className="text-[10px] text-[#78655A] dark:text-[#A8A093] tabular-nums">
+                            {formatGabonDateTime(n.created_at)}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Menu profil */}
+            <div ref={profileRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setProfileDropdownOpen((v) => !v)}
+                className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+              >
+                <MemberAvatar
+                  src={profile?.avatar_url}
+                  name={profile?.full_name}
+                  email={profile?.email ?? user.email}
+                  size="sm"
+                />
+                <ChevronDown className="w-3.5 h-3.5 hidden sm:block text-[#78655A]" />
+              </button>
+              {profileDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-60 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl shadow-xl z-40 overflow-hidden text-xs">
+                  <div className="p-3.5 border-b border-[#EFECE4] dark:border-[#2C3F33] space-y-0.5">
+                    <p className="font-semibold truncate">
+                      {profile?.full_name || 'Administrateur'}
+                    </p>
+                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A093] truncate">
+                      {profile?.email ?? user.email}
+                    </p>
+                    <p className="text-[10px] text-[#A68438] uppercase tracking-wider pt-0.5">
+                      {roles.join(' · ')}
+                    </p>
+                  </div>
+                  <div className="p-1.5 space-y-0.5">
+                    <Link
+                      to="/espace-client"
+                      onClick={() => setProfileDropdownOpen(false)}
+                      className="flex items-center gap-2 px-2.5 py-2 rounded-md hover:bg-[#F8F6F0] dark:hover:bg-[#1E251F]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Mon espace membre
+                    </Link>
+                    {isResponsible && (
+                      <Link
+                        to="/espace-responsable"
+                        onClick={() => setProfileDropdownOpen(false)}
+                        className="flex items-center gap-2 px-2.5 py-2 rounded-md hover:bg-[#F8F6F0] dark:hover:bg-[#1E251F]"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" /> Espace responsable
+                      </Link>
+                    )}
+                    {isEditor && (
+                      <Link
+                        to="/espace-editeur"
+                        onClick={() => setProfileDropdownOpen(false)}
+                        className="flex items-center gap-2 px-2.5 py-2 rounded-md hover:bg-[#F8F6F0] dark:hover:bg-[#1E251F]"
+                      >
+                        <PenTool className="w-3.5 h-3.5" /> Espace éditeur
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-md text-[#8B261D] dark:text-[#FCA5A5] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" /> Déconnexion
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Contenu principal */}
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-5">
+          {/* Alertes de migration SQL non bloquantes */}
+          {workspace.cmsMigrationPending && (
+            <div className="p-4 bg-[#EFECE4] dark:bg-[#1C231D] border border-[#A68438]/55 rounded-xl flex items-start gap-3 text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+              <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                  Migration SQL d’administration requise dans Supabase
+                </p>
+                <p className="leading-relaxed">
+                  Exécutez les scripts SQL validés dans votre <strong>SQL Editor</strong> Supabase
+                  puis cliquez sur le bouton d’actualisation.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {mediaMigrationPending && !workspace.cmsMigrationPending && (
+            <div className="p-3.5 bg-[#EFECE4]/70 dark:bg-[#1C231D] border border-[#A68438]/40 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+                <p>
+                  La migration optionnelle{' '}
+                  <span className="font-mono font-semibold">202612200001</span> (stockage étendu,
+                  politiques Storage UPDATE/DELETE, PDF/GIF et publication Realtime) n’est pas
+                  encore exécutée dans Supabase. Les modules existants restent opérationnels.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateToSection('media')}
+                className="text-[#1B4332] dark:text-[#A68438] font-medium underline shrink-0 cursor-pointer"
+              >
+                Ouvrir la médiathèque
+              </button>
+            </div>
+          )}
+
+          {feedback && (
+            <div
+              className={`p-3.5 rounded-lg border text-xs flex items-start justify-between gap-2 ${
+                feedback.type === 'ok'
+                  ? 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#1B4332]/40 text-[#1B4332] dark:text-[#6EE7B7]'
+                  : 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5]'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {feedback.type === 'ok' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{feedback.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFeedback(null)}
+                aria-label="Fermer le message"
+                className="opacity-60 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <motion.div
+            key={activeSection}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, ease: TEMPLE_EASE }}
+            className="space-y-6"
+          >
+            {/* 1. VUE GÉNÉRALE */}
+            {activeSection === 'overview' && (
+              <AdminOverviewSection
+                workspace={workspace}
+                analytics={analytics}
+                onNavigate={navigateToSection}
+              />
+            )}
+
+            {/* 2. MEMBRES */}
+            {activeSection === 'members' &&
+              renderMemberDirectory(
+                'Membres inscrits et gestion des autorisations',
+                'Seul l’administrateur peut attribuer ou retirer les rôles (patient, éditeur, responsable spirituel, administrateur) ou suspendre un compte.',
+                workspace.members
+              )}
+
+            {/* 3. PATIENTS (AUCUNE DONNÉE CLINIQUE EXPOSÉE) */}
+            {activeSection === 'patients' &&
+              renderMemberDirectory(
+                'Comptes patients enregistrés',
+                'Gestion administrative des comptes et statuts uniquement.',
+                patientMembers,
+                <div className="p-3 rounded-lg bg-[#F8F6F0] dark:bg-[#101410] border border-[#A68438]/40 text-xs text-[#5C4033] dark:text-[#D5CFC2] flex items-start gap-2.5">
+                  <ShieldAlert className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+                  <p>
+                    <strong>Confidentialité médicale respectée :</strong> les dossiers cliniques,
+                    documents patients et messages privés restent strictement isolés dans l’espace{' '}
+                    <span className="font-mono">responsible</span> et ne sont jamais chargés dans
+                    cette console technique.
+                  </p>
+                </div>
+              )}
+
+            {/* 4. RESPONSABLES */}
+            {activeSection === 'responsibles' &&
+              renderMemberDirectory(
+                'Responsables spirituels',
+                'Comptes disposant du rôle responsible et d’un accès au suivi confidentiel.',
+                responsibleMembers
+              )}
+
+            {/* 5. ÉDITEURS */}
+            {activeSection === 'editors' &&
+              renderMemberDirectory(
+                'Éditeurs de contenu',
+                'Comptes autorisés à préparer les publications, médias et événements du temple.',
+                editorMembers
+              )}
+
+            {/* 6. ÉVÉNEMENTS */}
+            {activeSection === 'events' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <form
+                  onSubmit={handleSaveEvent}
+                  className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                      {editingEventId ? 'Modifier l’événement' : 'Ajouter un événement'}
+                    </h2>
+                    {editingEventId && (
+                      <button
+                        type="button"
+                        onClick={resetEventForm}
+                        className="underline cursor-pointer"
+                      >
+                        Nouveau
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                      Titre de l’événement
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={180}
+                      value={eventTitle}
+                      onChange={(e) => setEventTitle(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                        Date &amp; heure
+                      </label>
+                      <input
+                        type="datetime-local"
+                        required
+                        value={eventDate}
+                        onChange={(e) => setEventDate(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                        Statut
+                      </label>
+                      <select
+                        value={eventStatus}
+                        onChange={(e) => setEventStatus(e.target.value as EventStatus)}
+                        className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                      >
+                        <option value="published">Publié</option>
+                        <option value="pending_validation">En attente Papa Eli</option>
+                        <option value="draft">Brouillon</option>
+                        <option value="cancelled">Annulé</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                        Lieu
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={200}
+                        value={eventLocation}
+                        onChange={(e) => setEventLocation(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                        Capacité
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={eventCapacity}
+                        onChange={(e) => setEventCapacity(e.target.value)}
+                        placeholder="Optionnel"
+                        className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                      Description
+                    </label>
+                    <textarea
+                      rows={4}
+                      required
+                      maxLength={4000}
+                      value={eventDescription}
+                      onChange={(e) => setEventDescription(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-2 cursor-pointer text-[#5C4033] dark:text-[#D5CFC2]">
+                    <input
+                      type="checkbox"
+                      checked={eventRegOpen}
+                      onChange={(e) => setEventRegOpen(e.target.checked)}
+                      className="accent-[#1B4332]"
+                    />
+                    <span>Inscriptions membres ouvertes</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={savingEvent || workspace.cmsMigrationPending}
+                    className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] cursor-pointer disabled:opacity-50"
+                  >
+                    {editingEventId ? (
+                      <Save className="w-3.5 h-3.5" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    {savingEvent
+                      ? 'Enregistrement…'
+                      : editingEventId
+                      ? 'Mettre à jour l’événement'
+                      : 'Publier dans le calendrier'}
+                  </button>
+                </form>
+
+                <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                    Événements du temple ({workspace.events.length})
+                  </h2>
+                  {workspace.events.length === 0 ? (
+                    <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                      Aucun événement enregistré. Ajoutez une rencontre ou journée d’accueil via le
+                      formulaire.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+                      {workspace.events.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
+                              {formatGabonDateTime(ev.event_date)} · {STATUS_LABELS[ev.status]}
+                              {ev.capacity ? ` · ${ev.capacity} places` : ''}
+                            </p>
+                            <p className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                              {ev.title}
+                            </p>
+                            <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                              {ev.location}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startEditEvent(ev)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Modifier
+                            </button>
+                            {confirmDeleteId === ev.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={busyKey === ev.id}
+                                  onClick={() => void handleDeleteEvent(ev.id)}
+                                  className="px-2.5 py-1.5 text-xs bg-[#8B261D] text-[#FFFFFF] rounded-md cursor-pointer"
+                                >
+                                  Confirmer
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="px-2 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md cursor-pointer"
+                                >
+                                  Non
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(ev.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Supprimer
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 7. MÉDIATHÈQUE (TÉLÉVERSEMENT DIRECT SUPABASE STORAGE) */}
+            {activeSection === 'media' && (
+              <MediaManagerSection
+                adminId={user.id}
+                media={workspace.media}
+                onRefresh={() => loadWorkspace(true)}
+                onFeedback={setFeedback}
+              />
+            )}
+
+            {/* 8. PUBLICATIONS & ACTUALITÉS */}
+            {activeSection === 'contents' &&
+              renderContentsManager(
+                publicationContents,
+                ['news', 'announcement', 'publication', 'faq'],
+                'Publications & actualités',
+                'Aucune publication enregistrée. Utilisez le formulaire pour ajouter des actualités, annonces, publications ou FAQ.'
+              )}
+
+            {/* 9. RENDEZ-VOUS (MÉTADONNÉES AGRÉGÉES UNIQUEMENT) */}
+            {activeSection === 'appointments' && (
+              <div className="space-y-6">
+                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <h2 className="text-xl font-serif font-semibold">
+                        Suivi agrégé des rendez-vous
+                      </h2>
+                      <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                        Indicateurs de volume et de statut sans aucune note clinique ni contenu de
+                        consultation.
+                      </p>
+                    </div>
+                    {isResponsible && (
+                      <Link
+                        to="/espace-responsable"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326]"
+                      >
+                        Ouvrir la gestion complète
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </Link>
+                    )}
+                  </div>
+
+                  {!analytics.appointmentsAccessible ? (
+                    <div className="p-4 rounded-lg bg-[#F8F6F0] dark:bg-[#101410] border border-[#A68438]/40 text-xs text-[#5C4033] dark:text-[#D5CFC2] flex items-start gap-2.5">
+                      <ShieldAlert className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+                      <p>
+                        Les politiques RLS réservent la lecture de la table{' '}
+                        <span className="font-mono">appointments</span> au rôle{' '}
+                        <span className="font-mono">responsible</span> et aux patients concernés.
+                        L’administrateur technique n’a pas accès aux motifs de consultation.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                        {['pending', 'confirmed', 'completed', 'cancelled'].map((st) => (
+                          <div
+                            key={st}
+                            className="p-4 rounded-lg bg-[#F8F6F0] dark:bg-[#101410] border border-[#DFDAD0] dark:border-[#2C3F33]"
+                          >
+                            <p className="text-[11px] text-[#78655A] dark:text-[#A8A093]">
+                              {APPOINTMENT_STATUS_LABELS[st] ?? st}
+                            </p>
+                            <p className="text-2xl font-serif font-semibold tabular-nums mt-1">
+                              {appointmentStats.byStatus[st] ?? 0}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-[#DFDAD0] dark:border-[#2C3F33] text-[#78655A] dark:text-[#A8A093]">
+                              <th className="py-2.5 pr-4 font-medium">Date de création</th>
+                              <th className="py-2.5 pr-4 font-medium">Mode</th>
+                              <th className="py-2.5 pr-4 font-medium">Statut</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+                            {analytics.appointments.slice(0, 25).map((a) => (
+                              <tr key={a.id}>
+                                <td className="py-2.5 pr-4 tabular-nums">
+                                  {formatGabonDateTime(a.created_at)}
+                                </td>
+                                <td className="py-2.5 pr-4">{a.consultation_mode}</td>
+                                <td className="py-2.5 pr-4">
+                                  {APPOINTMENT_STATUS_LABELS[a.status] ?? a.status}
+                                </td>
+                              </tr>
+                            ))}
+                            {analytics.appointments.length === 0 && (
+                              <tr>
+                                <td colSpan={3} className="py-6 text-center text-[#78655A]">
+                                  Aucun rendez-vous enregistré.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 10. DEMANDES & ASSISTANCE */}
+            {activeSection === 'support' && (
+              <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4 text-xs">
+                <div>
+                  <h2 className="text-xl font-serif font-semibold">
+                    Demandes de contact &amp; assistance ({supervision?.supportRequests.length ?? 0})
+                  </h2>
+                  <p className="text-[#5C4033] dark:text-[#D5CFC2] mt-0.5">
+                    Traitement et réponses officielles enregistrés dans Supabase.
+                  </p>
+                </div>
+                {(supervision?.supportRequests ?? []).length === 0 ? (
+                  <p className="text-[#5C4033] dark:text-[#D5CFC2] py-4">
+                    Aucune demande enregistrée.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {supervision?.supportRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="p-4 rounded-lg border border-[#EFECE4] dark:border-[#2C3F33] space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                            {req.subject} — {req.sender_name} ({req.sender_email})
+                          </span>
+                          <span className="text-[11px] font-mono text-[#78655A] dark:text-[#A8A095]">
+                            {req.category} · {req.status} · {formatGabonDateTime(req.created_at)}
+                          </span>
+                        </div>
+                        <p className="text-[#5C4033] dark:text-[#D5CFC2] leading-relaxed">
+                          {req.message}
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={replyDrafts[req.id] ?? req.admin_response ?? ''}
+                            onChange={(e) =>
+                              setReplyDrafts((prev) => ({ ...prev, [req.id]: e.target.value }))
+                            }
+                            placeholder="Réponse officielle…"
+                            className="flex-1 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyKey === `sup:${req.id}`}
+                            onClick={() => void handleReplySupport(req)}
+                            className="px-4 py-2 bg-[#1B4332] text-[#F8F6F0] rounded-md cursor-pointer disabled:opacity-50"
+                          >
+                            Répondre
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 11. NOTIFICATIONS */}
+            {activeSection === 'notifications' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-xs">
+                <form
+                  onSubmit={handleSendNotification}
+                  className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-3.5"
+                >
+                  <h2 className="text-xl font-serif font-semibold flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-[#A68438]" />
+                    Notification ciblée par rôle
+                  </h2>
+                  <div>
+                    <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                      Destinataires autorisés
+                    </label>
+                    <select
+                      value={notifRole}
+                      onChange={(e) => setNotifRole(e.target.value as Exclude<AppRole, 'visitor'>)}
+                      className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                    >
+                      <option value="member">Tous les membres</option>
+                      <option value="patient">Patients</option>
+                      <option value="editor">Éditeurs</option>
+                      <option value="responsible">Responsables spirituels</option>
+                      <option value="administrator">Administrateurs</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                      Titre
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={160}
+                      value={notifTitle}
+                      onChange={(e) => setNotifTitle(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
+                      Message
+                    </label>
+                    <textarea
+                      rows={4}
+                      required
+                      maxLength={1200}
+                      value={notifBody}
+                      onChange={(e) => setNotifBody(e.target.value)}
+                      className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyKey === 'send_notif' || !supervision?.extendedTablesReady}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 bg-[#1B4332] text-[#F8F6F0] rounded-md cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Envoyer la notification
+                  </button>
+                </form>
+
+                <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <h2 className="text-xl font-serif font-semibold">
+                    Notifications récentes ({analytics.notifications.length})
+                  </h2>
+                  {analytics.notifications.length === 0 ? (
+                    <p className="text-[#5C4033] dark:text-[#D5CFC2]">
+                      Aucune notification enregistrée.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+                      {analytics.notifications.map((n) => (
+                        <div
+                          key={n.id}
+                          className="py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                              {n.title}{' '}
+                              {!n.read_at && (
+                                <span className="ml-1.5 text-[10px] font-medium text-[#A68438]">
+                                  • Non lue
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[#5C4033] dark:text-[#D5CFC2]">{n.body}</p>
+                            <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
+                              Cible : {n.recipient_role ?? 'utilisateur'} ·{' '}
+                              {formatGabonDateTime(n.created_at)}
+                            </p>
+                          </div>
+                          {!n.read_at && (
+                            <button
+                              type="button"
+                              onClick={() => void handleMarkNotificationRead(n.id)}
+                              className="px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] shrink-0 cursor-pointer"
+                            >
+                              Marquer lue
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 12. TÂCHES */}
+            {activeSection === 'tasks' && (
+              <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-5 text-xs">
+                <div>
+                  <h2 className="text-xl font-serif font-semibold">
+                    Suivi des tâches administratives ({supervision?.tasks.length ?? 0})
+                  </h2>
+                  <p className="text-[#5C4033] dark:text-[#D5CFC2] mt-0.5">
+                    Planification et coordination interne de l’équipe.
+                  </p>
+                </div>
+
+                <form onSubmit={handleCreateTask} className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                  <input
+                    type="text"
+                    required
+                    value={newTaskTitle}
+                    onChange={(e) => setNewTaskTitle(e.target.value)}
+                    placeholder="Titre de la tâche…"
+                    className="md:col-span-4 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                  />
+                  <input
+                    type="text"
+                    value={newTaskDesc}
+                    onChange={(e) => setNewTaskDesc(e.target.value)}
+                    placeholder="Précisions (optionnel)…"
+                    className="md:col-span-4 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                  />
+                  <select
+                    value={newTaskPriority}
+                    onChange={(e) => setNewTaskPriority(e.target.value as AdminTask['priority'])}
+                    className="md:col-span-2 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                  >
+                    <option value="low">Priorité basse</option>
+                    <option value="normal">Priorité normale</option>
+                    <option value="high">Priorité haute</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={busyKey === 'create_task' || !supervision?.extendedTablesReady}
+                    className="md:col-span-2 px-3 py-2 bg-[#1B4332] text-[#F8F6F0] rounded-md cursor-pointer disabled:opacity-50 font-medium"
+                  >
+                    Ajouter
+                  </button>
+                </form>
+
+                <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+                  {(supervision?.tasks ?? []).length === 0 ? (
+                    <p className="text-[#5C4033] dark:text-[#D5CFC2] py-4">
+                      Aucune tâche enregistrée.
+                    </p>
+                  ) : (
+                    supervision?.tasks.map((task) => (
+                      <div
+                        key={task.id}
+                        className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                            {task.title}{' '}
+                            <span className="ml-1.5 text-[10px] font-mono text-[#A68438]">
+                              [{task.priority}]
+                            </span>
+                          </p>
+                          {task.description && (
+                            <p className="text-[#5C4033] dark:text-[#D5CFC2]">{task.description}</p>
+                          )}
+                        </div>
+                        <select
+                          value={task.status}
+                          disabled={busyKey === `task:${task.id}`}
+                          onChange={(e) =>
+                            void handleTaskStatus(task.id, e.target.value as AdminTask['status'])
+                          }
+                          className="px-2.5 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                        >
+                          <option value="todo">À faire</option>
+                          <option value="in_progress">En cours</option>
+                          <option value="waiting">En attente</option>
+                          <option value="done">Terminée</option>
+                        </select>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 13. CONTENUS DU SITE & FEATURE FLAGS */}
+            {activeSection === 'site_sections' && (
+              <div className="space-y-6">
+                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="text-xl font-serif font-semibold">
+                      Modules &amp; fonctionnalités ({workspace.features.length})
+                    </h2>
+                    <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                      Activation immédiate sur le site public (réservé au rôle{' '}
+                      <span className="font-mono">administrator</span>).
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {workspace.features.map((feat) => (
+                      <div
+                        key={feat.key}
+                        className="p-4 rounded-lg border border-[#EFECE4] dark:border-[#2C3F33] flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                            {feat.label}
+                          </p>
+                          <p className="text-[#5C4033] dark:text-[#D5CFC2]">{feat.description}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!isAdministrator || busyKey === feat.key}
+                          onClick={() => void handleToggleFeature(feat.key, feat.is_enabled)}
+                          className={`px-3.5 py-2 rounded-md font-medium shrink-0 cursor-pointer disabled:opacity-50 ${
+                            feat.is_enabled
+                              ? 'bg-[#1B4332] text-[#F8F6F0]'
+                              : 'bg-[#EFECE4] dark:bg-[#1E251F] text-[#5C4033] dark:text-[#D5CFC2] border border-[#DFDAD0] dark:border-[#2C3F33]'
+                          }`}
+                        >
+                          {busyKey === feat.key
+                            ? '…'
+                            : feat.is_enabled
+                            ? 'Activé'
+                            : 'Désactivé'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {renderContentsManager(
+                  siteSectionContents,
+                  ['page_section', 'service'],
+                  'Sections éditoriales & services autorisés',
+                  'Aucune section personnalisée enregistrée pour le moment.'
+                )}
+              </div>
+            )}
+
+            {/* 14. RAPPORTS & STATISTIQUES */}
+            {activeSection === 'reports' && (
+              <div className="space-y-6">
+                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-xl font-serif font-semibold">
+                        État de la base &amp; métriques agrégées
+                      </h2>
+                      <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                        Mesures réelles PostgreSQL/Supabase (aucune donnée patient exposée).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs">
+                      <span
+                        className={`px-3 py-1 rounded-md border tabular-nums ${
+                          supervision?.connected
+                            ? 'border-[#1B4332]/40 text-[#1B4332] dark:text-[#6EE7B7]'
+                            : 'border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5]'
+                        }`}
+                      >
+                        {supervision?.connected
+                          ? `Base connectée (${supervision.latencyMs ?? 0} ms)`
+                          : 'Vérification…'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void loadSupervision()}
+                        disabled={loadingSupervision}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${loadingSupervision ? 'animate-spin' : ''}`}
+                        />
+                        Mesurer
+                      </button>
+                    </div>
+                  </div>
+
+                  {supervision?.metrics ? (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                      {[
+                        { label: 'Comptes actifs', val: supervision.metrics.active_profiles },
+                        { label: 'Contenus publiés', val: supervision.metrics.published_contents },
+                        {
+                          label: 'En attente validation',
+                          val: supervision.metrics.pending_contents,
+                        },
+                        {
+                          label: 'Événements publiés',
+                          val: supervision.metrics.published_events,
+                        },
+                        {
+                          label: 'Demandes ouvertes',
+                          val: supervision.metrics.open_support_requests,
+                        },
+                        {
+                          label: 'Erreurs non résolues',
+                          val: supervision.metrics.unresolved_errors_count,
+                        },
+                      ].map((m) => (
+                        <div
+                          key={m.label}
+                          className="p-3.5 rounded-lg bg-[#F8F6F0] dark:bg-[#101410] border border-[#DFDAD0] dark:border-[#2C3F33]"
+                        >
+                          <p className="text-[11px] text-[#78655A] dark:text-[#A8A095]">{m.label}</p>
+                          <p className="text-xl font-serif font-semibold tabular-nums mt-0.5">
+                            {m.val}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                      Les métriques RPC agrégées nécessitent la migration{' '}
+                      <span className="font-mono">202612180001</span>.
+                    </p>
+                  )}
+                </div>
+
+                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <h3 className="text-lg font-serif font-semibold flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-[#A68438]" />
+                    Exports CSV sécurisés (protection anti-injection Excel)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    {[
+                      {
+                        label: 'Membres & rôles',
+                        count: `${workspace.members.length} comptes`,
+                        onClick: handleExportMembersCsv,
+                      },
+                      {
+                        label: 'Contenus & publications',
+                        count: `${workspace.contents.length} entrées`,
+                        onClick: handleExportContentsCsv,
+                      },
+                      {
+                        label: 'Médiathèque',
+                        count: `${workspace.media.length} médias`,
+                        onClick: handleExportMediaCsv,
+                      },
+                      {
+                        label: 'Paramètres (sensibles masqués)',
+                        count: `${workspace.settings.length} clés`,
+                        onClick: handleExportSettingsCsv,
+                      },
+                    ].map((exp) => (
+                      <button
+                        key={exp.label}
+                        type="button"
+                        onClick={exp.onClick}
+                        className="p-4 rounded-lg border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0]/60 dark:bg-[#101410] hover:border-[#A68438] text-left space-y-1.5 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between text-[#1B4332] dark:text-[#A68438]">
+                          <Download className="w-4 h-4" />
+                          <span className="text-[11px] tabular-nums">{exp.count}</span>
+                        </div>
+                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                          {exp.label}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 15. JOURNAL D'AUDIT & ERREURS */}
+            {activeSection === 'audit' && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-xs">
+                <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <h2 className="text-xl font-serif font-semibold flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-[#A68438]" />
+                    Journal des opérations sensibles ({supervision?.auditLogs.length ?? 0})
+                  </h2>
+                  {(supervision?.auditLogs ?? []).length === 0 ? (
+                    <p className="text-[#5C4033] dark:text-[#D5CFC2]">
+                      Aucune opération enregistrée pour le moment.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+                      {supervision?.auditLogs.map((log) => (
+                        <div key={log.id} className="py-3 space-y-0.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-mono text-[11px] text-[#A68438]">
+                              {log.action_type}
+                            </span>
+                            <span className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
+                              {formatGabonDateTime(log.created_at)}
+                            </span>
+                          </div>
+                          <p className="text-[#111411] dark:text-[#F8F6F0]">{log.summary}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <h2 className="text-xl font-serif font-semibold">
+                    Erreurs techniques ({supervision?.errors.length ?? 0})
+                  </h2>
+                  {(supervision?.errors ?? []).length === 0 ? (
+                    <p className="text-[#5C4033] dark:text-[#D5CFC2]">
+                      Aucune erreur technique signalée.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {supervision?.errors.map((errItem) => (
+                        <div
+                          key={errItem.id}
+                          className="p-3 rounded-lg border border-[#EFECE4] dark:border-[#2C3F33] flex items-start justify-between gap-2"
+                        >
+                          <div className="space-y-0.5 min-w-0">
+                            <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                              [{errItem.severity}] {errItem.source}
+                            </p>
+                            <p className="text-[#5C4033] dark:text-[#D5CFC2] break-words">
+                              {errItem.message}
+                            </p>
+                          </div>
+                          {!errItem.resolved && (
+                            <button
+                              type="button"
+                              disabled={busyKey === `err:${errItem.id}`}
+                              onClick={() => void handleResolveError(errItem.id)}
+                              className="px-2.5 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded shrink-0 cursor-pointer"
+                            >
+                              Résolu
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* 16. PARAMÈTRES DU SITE (16 CATÉGORIES + AUTO-SAVE + HISTORIQUE) */}
+            {activeSection === 'settings' && (
+              <div className="space-y-6">
+                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <h2 className="text-xl font-serif font-semibold">
+                        Centre de paramètres (16 catégories)
+                      </h2>
+                      <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                        Sauvegarde automatique avec contrôle de version. Les paramètres critiques ou
+                        GPS requièrent une confirmation explicite.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowSettingsHistory((v) => !v)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      {showSettingsHistory
+                        ? 'Masquer l’historique'
+                        : 'Historique & restauration'}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5 text-[11px]">
+                    {SETTING_CATEGORIES.map((cat) => {
+                      const selected = activeSettingCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setActiveSettingCategory(cat.id)}
+                          className={`px-2.5 py-1 rounded-md border transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[#1B4332] text-[#F8F6F0] border-[#1B4332]'
+                              : 'bg-[#F8F6F0] dark:bg-[#101410] text-[#5C4033] dark:text-[#D5CFC2] border-[#DFDAD0] dark:border-[#2C3F33]'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {filteredSettings.length === 0 ? (
+                    <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] py-4">
+                      Aucun paramètre dans cette catégorie pour le moment (les nouveaux paramètres
+                      sont ajoutés lors de l’exécution de la migration 202612180001).
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 text-xs">
+                      {filteredSettings.map((setting) => {
+                        const entryState = autoSaveStatuses[setting.key];
+                        const requiresConfirm = Boolean(
+                          setting.requires_confirmation || setting.is_sensitive
+                        );
+                        const draftValue = settingDrafts[setting.key] ?? setting.value;
+
+                        return (
+                          <div
+                            key={setting.key}
+                            className="p-4 rounded-lg border border-[#EFECE4] dark:border-[#2C3F33] bg-[#F8F6F0]/50 dark:bg-[#101410]/60 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <label className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                                {setting.label}
+                                {requiresConfirm && (
+                                  <span className="ml-2 text-[10px] font-normal text-[#A68438]">
+                                    (Confirmation requise)
+                                  </span>
+                                )}
+                              </label>
+                              <div className="flex items-center gap-2 text-[11px] tabular-nums">
+                                <span className="text-[#78655A] dark:text-[#A8A095]">
+                                  v{setting.version ?? 1}
+                                </span>
+                                {entryState?.status === 'dirty' && (
+                                  <span className="text-[#A68438]">Modification…</span>
+                                )}
+                                {entryState?.status === 'saving' && (
+                                  <span className="text-[#1B4332] dark:text-[#6EE7B7]">
+                                    Enregistrement…
+                                  </span>
+                                )}
+                                {entryState?.status === 'saved' && (
+                                  <span className="text-[#1B4332] dark:text-[#6EE7B7] inline-flex items-center gap-1">
+                                    <CheckCircle2 className="w-3 h-3" /> Enregistré
+                                  </span>
+                                )}
+                                {entryState?.status === 'conflict' && (
+                                  <span className="text-[#8B261D] dark:text-[#FCA5A5] font-medium">
+                                    Conflit détecté
+                                  </span>
+                                )}
+                                {entryState?.status === 'error' && (
+                                  <span className="text-[#8B261D] dark:text-[#FCA5A5]">
+                                    Erreur
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <textarea
+                              rows={setting.value_type === 'textarea' ? 3 : 2}
+                              value={draftValue}
+                              onChange={(e) => handleSettingInputChange(setting, e.target.value)}
+                              className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#FFFFFF] dark:bg-[#161B16] dark:text-[#F8F6F0]"
+                            />
+
+                            {entryState?.status === 'conflict' && (
+                              <div className="p-2.5 rounded-md bg-[#FFFFFF] dark:bg-[#161B16] border border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5] space-y-2">
+                                <p>{entryState.errorMessage}</p>
+                                <p className="text-[11px] text-[#5C4033] dark:text-[#D5CFC2]">
+                                  Valeur distante (v{entryState.conflictVersion}) :{' '}
+                                  <span className="font-mono">
+                                    {entryState.conflictValue || '(vide)'}
+                                  </span>
+                                </p>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const remoteVal = entryState.conflictValue ?? '';
+                                      const remoteVer =
+                                        entryState.conflictVersion ?? (setting.version ?? 1) + 1;
+                                      setSettingDrafts((prev) => ({
+                                        ...prev,
+                                        [setting.key]: remoteVal,
+                                      }));
+                                      setWorkspace((prev) => ({
+                                        ...prev,
+                                        settings: prev.settings.map((s) =>
+                                          s.key === setting.key
+                                            ? { ...s, value: remoteVal, version: remoteVer }
+                                            : s
+                                        ),
+                                      }));
+                                      clearStatus(setting.key);
+                                    }}
+                                    className="px-2.5 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded text-[#111411] dark:text-[#F8F6F0] cursor-pointer"
+                                  >
+                                    Charger la valeur distante
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const remoteVer =
+                                        entryState.conflictVersion ?? (setting.version ?? 1) + 1;
+                                      scheduleAutoSave(setting.key, draftValue, remoteVer, true);
+                                    }}
+                                    className="px-2.5 py-1 bg-[#8B261D] text-[#FFFFFF] rounded cursor-pointer"
+                                  >
+                                    Écraser avec ma valeur
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {entryState?.status === 'error' && entryState.errorMessage && (
+                              <p className="text-[11px] text-[#8B261D] dark:text-[#FCA5A5]">
+                                {entryState.errorMessage}
+                              </p>
+                            )}
+
+                            {pendingConfirmKey === setting.key ? (
+                              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md bg-[#EFECE4] dark:bg-[#1E251F] border border-[#A68438]/50">
+                                <span className="text-[11px] text-[#5C4033] dark:text-[#D5CFC2]">
+                                  Confirmer la mise à jour de ce paramètre sensible ?
+                                </span>
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveSettingClick(setting)}
+                                    className="px-3 py-1 bg-[#1B4332] text-[#F8F6F0] rounded cursor-pointer"
+                                  >
+                                    Confirmer
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPendingConfirmKey(null)}
+                                    className="px-3 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded cursor-pointer"
+                                  >
+                                    Annuler
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-mono text-[#78655A] dark:text-[#A8A095] truncate">
+                                  {setting.key}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={entryState?.status === 'saving'}
+                                  onClick={() => handleSaveSettingClick(setting)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] cursor-pointer disabled:opacity-50 shrink-0"
+                                >
+                                  <Save className="w-3 h-3" />
+                                  {requiresConfirm ? 'Valider et enregistrer' : 'Enregistrer'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {showSettingsHistory && (
+                  <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-lg font-serif font-semibold flex items-center gap-2">
+                        <History className="w-4 h-4 text-[#A68438]" />
+                        Historique fiable des modifications &amp; restauration
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => void loadHistory()}
+                        disabled={loadingHistory}
+                        className="text-xs underline cursor-pointer"
+                      >
+                        {loadingHistory ? 'Chargement…' : 'Actualiser'}
+                      </button>
+                    </div>
+                    {settingsHistory.length === 0 ? (
+                      <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                        Aucun historique enregistré (disponible dès l’activation de la migration
+                        202612180001).
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33] text-xs">
+                        {settingsHistory.map((h) => (
+                          <div
+                            key={h.id}
+                            className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <p className="font-semibold font-mono">
+                                {h.setting_key} · v{h.version} · {h.outcome}
+                              </p>
+                              <p className="text-[#5C4033] dark:text-[#D5CFC2] truncate">
+                                Ancien : {h.old_value ?? '(vide)'} → Nouveau :{' '}
+                                {h.new_value ?? '(vide)'}
+                              </p>
+                              <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
+                                {formatGabonDateTime(h.created_at)} {h.note ? `· ${h.note}` : ''}
+                              </p>
+                            </div>
+                            {isAdministrator && h.old_value !== null && (
+                              <button
+                                type="button"
+                                disabled={busyKey === `restore:${h.id}`}
+                                onClick={() => void handleRestoreSettingHistory(h.id)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] shrink-0 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Restaurer
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 17. SÉCURITÉ & PERMISSIONS */}
+            {activeSection === 'security' && (
+              <div className="space-y-6">
+                <MfaSecurityCard />
+
+                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="text-xl font-serif font-semibold flex items-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-[#A68438]" />
+                      Matrice de contrôle d’accès (RBAC &amp; RLS)
+                    </h2>
+                    <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                      Toutes les permissions sont contrôlées côté base de données Supabase par des
+                      politiques Row Level Security. Aucune clé <span className="font-mono">service_role</span>{' '}
+                      n’est présente dans le navigateur.
+                    </p>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#DFDAD0] dark:border-[#2C3F33] text-[#78655A] dark:text-[#A8A093]">
+                          <th className="py-2.5 pr-4 font-semibold">Domaine</th>
+                          <th className="py-2.5 px-3 font-medium">Membre</th>
+                          <th className="py-2.5 px-3 font-medium">Patient</th>
+                          <th className="py-2.5 px-3 font-medium">Éditeur</th>
+                          <th className="py-2.5 px-3 font-medium">Responsable</th>
+                          <th className="py-2.5 pl-3 font-medium">Admin technique</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
+                        {RBAC_MATRIX.map((row) => (
+                          <tr key={row.area}>
+                            <td className="py-2.5 pr-4 font-medium">{row.area}</td>
+                            <td className="py-2.5 px-3 text-[#5C4033] dark:text-[#D5CFC2]">
+                              {row.member}
+                            </td>
+                            <td className="py-2.5 px-3 text-[#5C4033] dark:text-[#D5CFC2]">
+                              {row.patient}
+                            </td>
+                            <td className="py-2.5 px-3 text-[#5C4033] dark:text-[#D5CFC2]">
+                              {row.editor}
+                            </td>
+                            <td className="py-2.5 px-3 text-[#5C4033] dark:text-[#D5CFC2]">
+                              {row.responsible}
+                            </td>
+                            <td className="py-2.5 pl-3 font-medium text-[#1B4332] dark:text-[#A68438]">
+                              {row.administrator}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-3 text-xs">
+                  <h3 className="text-lg font-serif font-semibold">
+                    État des politiques Storage &amp; Realtime
+                  </h3>
+                  <ul className="space-y-2 text-[#5C4033] dark:text-[#D5CFC2]">
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#1B4332] dark:text-[#6EE7B7] shrink-0 mt-0.5" />
+                      <span>
+                        Bucket <span className="font-mono">public-media</span> : téléversement
+                        direct authentifié (JWT), validation des signatures binaires (JPEG, PNG,
+                        WebP, GIF, MP4, WebM, PDF) et limites par type (10 Mo / 20 Mo / 50 Mo).
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#1B4332] dark:text-[#6EE7B7] shrink-0 mt-0.5" />
+                      <span>
+                        Buckets privés (<span className="font-mono">member-docs</span>,{' '}
+                        <span className="font-mono">patient-docs</span>) : inchangés et non
+                        exposés dans la médiathèque.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      {mediaMigrationPending ? (
+                        <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 text-[#1B4332] dark:text-[#6EE7B7] shrink-0 mt-0.5" />
+                      )}
+                      <span>
+                        Migration <span className="font-mono">202612200001</span> (politiques
+                        UPDATE/DELETE sur <span className="font-mono">public-media</span>, RPC{' '}
+                        <span className="font-mono">get_public_media_storage_usage</span>,
+                        publication Realtime étendue) :{' '}
+                        <strong>
+                          {mediaMigrationPending
+                            ? 'en attente d’exécution manuelle dans Supabase SQL Editor'
+                            : 'détectée et opérationnelle'}
+                        </strong>
+                        .
+                      </span>
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            )}
+          </motion.div>
+        </main>
+      </div>
     </div>
   );
 };

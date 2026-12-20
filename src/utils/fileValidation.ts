@@ -8,9 +8,17 @@ interface BucketPolicy {
 
 export const BUCKET_UPLOAD_POLICIES: Record<SecureBucketId, BucketPolicy> = {
   'public-media': {
-    maxBytes: 15 * 1024 * 1024, // 15 Mo
-    allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm'],
-    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp', '.mp4', '.webm'],
+    maxBytes: 50 * 1024 * 1024, // 50 Mo max (vidéos MP4/WEBM)
+    allowedMimeTypes: [
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'video/mp4',
+      'video/webm',
+      'application/pdf',
+    ],
+    allowedExtensions: ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.webm', '.pdf'],
   },
   'member-docs': {
     maxBytes: 10 * 1024 * 1024, // 10 Mo
@@ -23,6 +31,26 @@ export const BUCKET_UPLOAD_POLICIES: Record<SecureBucketId, BucketPolicy> = {
     allowedExtensions: ['.pdf', '.jpg', '.jpeg', '.png', '.webp'],
   },
 };
+
+export const PUBLIC_MEDIA_SIZE_LIMITS_BY_KIND = {
+  image: 10 * 1024 * 1024, // 10 Mo
+  document: 20 * 1024 * 1024, // 20 Mo
+  video: 50 * 1024 * 1024, // 50 Mo
+} as const;
+
+export function inferMediaKindFromMime(mimeType: string): 'photo' | 'video' | 'document' {
+  if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType === 'application/pdf') return 'document';
+  return 'photo';
+}
+
+export function formatFileSize(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} o`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} Go`;
+}
 
 const FORBIDDEN_EXTENSIONS = new Set([
   '.exe',
@@ -72,6 +100,17 @@ export function matchesMagicBytes(mime: string, header: Uint8Array): boolean {
   }
   if (mime === 'image/jpeg') {
     return header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  }
+  if (mime === 'image/gif') {
+    return (
+      header.length >= 6 &&
+      header[0] === 0x47 && // G
+      header[1] === 0x49 && // I
+      header[2] === 0x46 && // F
+      header[3] === 0x38 && // 8
+      (header[4] === 0x37 || header[4] === 0x39) && // 7 or 9
+      header[5] === 0x61 // a
+    );
   }
   if (mime === 'image/webp') {
     return (
@@ -129,9 +168,21 @@ export function validateUploadMetadata(params: {
   if (!Number.isFinite(params.sizeBytes) || params.sizeBytes <= 0) {
     return { ok: false, reason: 'Fichier vide ou taille invalide.' };
   }
-  if (params.sizeBytes > policy.maxBytes) {
-    const maxMb = Math.round(policy.maxBytes / (1024 * 1024));
-    return { ok: false, reason: `Fichier trop volumineux (maximum ${maxMb} Mo).` };
+
+  let effectiveMax = policy.maxBytes;
+  if (params.bucket === 'public-media') {
+    if (params.mimeType.startsWith('image/')) {
+      effectiveMax = PUBLIC_MEDIA_SIZE_LIMITS_BY_KIND.image;
+    } else if (params.mimeType === 'application/pdf') {
+      effectiveMax = PUBLIC_MEDIA_SIZE_LIMITS_BY_KIND.document;
+    } else if (params.mimeType.startsWith('video/')) {
+      effectiveMax = PUBLIC_MEDIA_SIZE_LIMITS_BY_KIND.video;
+    }
+  }
+
+  if (params.sizeBytes > effectiveMax) {
+    const maxMb = Math.round(effectiveMax / (1024 * 1024));
+    return { ok: false, reason: `Fichier trop volumineux (maximum ${maxMb} Mo pour ce format).` };
   }
   if (params.headerBytes && !matchesMagicBytes(params.mimeType, params.headerBytes)) {
     return {
@@ -151,6 +202,45 @@ export function buildSafeStorageObjectPath(ownerId: string, extension: string): 
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
   return `${safeOwner}/${randomId}${safeExt}`;
+}
+
+/**
+ * Construit un chemin organisé et sûr dans public-media :
+ * media/annee/mois/categorie/nom-sanitise-id.ext
+ */
+export function buildOrganizedMediaPath(
+  category: string,
+  originalFilename: string,
+  safeExtension: string,
+  now = new Date()
+): string {
+  const year = String(now.getUTCFullYear());
+  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const safeCategory =
+    category
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '_')
+      .slice(0, 40) || 'galerie_photo';
+
+  const baseName = originalFilename.replace(/\.[^/.]+$/, '');
+  const slug =
+    baseName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50) || 'media';
+
+  const safeExt = safeExtension.startsWith('.')
+    ? safeExtension.toLowerCase().replace(/[^a-z0-9.]/g, '')
+    : '';
+  const shortId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10);
+
+  return `media/${year}/${month}/${safeCategory}/${slug}-${shortId}${safeExt}`;
 }
 
 export async function validateBrowserFileForUpload(

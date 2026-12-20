@@ -130,9 +130,7 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
       .order('event_date', { ascending: true }),
     supabase
       .from('media_items')
-      .select(
-        'id, title, subtitle, media_type, media_url, thumbnail_url, status, display_order, created_by, updated_by, created_at, updated_at'
-      )
+      .select('*')
       .order('display_order', { ascending: true })
       .order('created_at', { ascending: false }),
     supabase
