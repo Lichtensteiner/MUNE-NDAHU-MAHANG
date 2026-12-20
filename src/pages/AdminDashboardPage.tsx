@@ -18,6 +18,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  Globe,
   History,
   Image as ImageIcon,
   Inbox,
@@ -48,8 +49,11 @@ import {
 import { MemberAvatar } from '../components/MemberAvatar';
 import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { useTranslation } from 'react-i18next';
 import { AdminOverviewSection } from '../components/admin/AdminOverviewSection';
+import { LoginNotificationsPanel } from '../components/admin/LoginNotificationsPanel';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
+import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { useAdminRealtime, type RealtimeStatus } from '../hooks/useAdminRealtime';
@@ -123,6 +127,7 @@ type AdminSection =
   | 'site_sections'
   | 'reports'
   | 'audit'
+  | 'translations'
   | 'settings'
   | 'security';
 
@@ -297,6 +302,7 @@ interface SidebarNavItem {
 
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const { user, profile, roles, refreshMemberData, signOut } = useAuth();
   const { refreshSiteConfig } = useSiteConfig();
 
@@ -1157,120 +1163,126 @@ export const AdminDashboardPage: React.FC = () => {
     navigate('/');
   };
 
-  // --- Navigation 17 sections ---
+  // --- Navigation 18 sections ---
   const navItems: SidebarNavItem[] = [
     {
       id: 'overview',
-      label: 'Vue générale',
+      label: t('admin.sections.overview'),
       icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
       group: 'Pilotage',
     },
     {
       id: 'members',
-      label: 'Membres',
+      label: t('admin.sections.members'),
       icon: <Users className="w-4 h-4 shrink-0" />,
       group: 'Communauté & rôles',
       count: workspace.members.length,
     },
     {
       id: 'patients',
-      label: 'Patients',
+      label: t('admin.sections.patients'),
       icon: <UserCheck className="w-4 h-4 shrink-0" />,
       group: 'Communauté & rôles',
       count: patientMembers.length,
     },
     {
       id: 'responsibles',
-      label: 'Responsables',
+      label: t('admin.sections.responsibles'),
       icon: <UserCog className="w-4 h-4 shrink-0" />,
       group: 'Communauté & rôles',
       count: responsibleMembers.length,
     },
     {
       id: 'editors',
-      label: 'Éditeurs',
+      label: t('admin.sections.editors'),
       icon: <PenTool className="w-4 h-4 shrink-0" />,
       group: 'Communauté & rôles',
       count: editorMembers.length,
     },
     {
       id: 'events',
-      label: 'Événements',
+      label: t('admin.sections.events'),
       icon: <Calendar className="w-4 h-4 shrink-0" />,
       group: 'Éditorial & médias',
       count: workspace.events.length,
     },
     {
       id: 'media',
-      label: 'Médiathèque',
+      label: t('admin.sections.media'),
       icon: <ImageIcon className="w-4 h-4 shrink-0" />,
       group: 'Éditorial & médias',
       count: workspace.media.length,
     },
     {
       id: 'contents',
-      label: 'Publications',
+      label: t('admin.sections.contents'),
       icon: <FileText className="w-4 h-4 shrink-0" />,
       group: 'Éditorial & médias',
       count: publicationContents.length,
     },
     {
       id: 'site_sections',
-      label: 'Contenus du site',
+      label: t('admin.sections.siteSections'),
       icon: <LayoutTemplate className="w-4 h-4 shrink-0" />,
       group: 'Éditorial & médias',
       count: siteSectionContents.length,
     },
     {
+      id: 'translations',
+      label: t('admin.sections.translations'),
+      icon: <Globe className="w-4 h-4 shrink-0" />,
+      group: 'Éditorial & médias',
+    },
+    {
       id: 'appointments',
-      label: 'Rendez-vous',
+      label: t('admin.sections.appointments'),
       icon: <CalendarCheck className="w-4 h-4 shrink-0" />,
       group: 'Opérations',
       count: analytics.appointmentsAccessible ? analytics.appointments.length : undefined,
     },
     {
       id: 'support',
-      label: 'Demandes & aide',
+      label: t('admin.sections.support'),
       icon: <Inbox className="w-4 h-4 shrink-0" />,
       group: 'Opérations',
       count: openSupportCount || undefined,
     },
     {
       id: 'notifications',
-      label: 'Notifications',
+      label: t('admin.sections.notifications'),
       icon: <Bell className="w-4 h-4 shrink-0" />,
       group: 'Opérations',
       count: unreadNotifications.length || undefined,
     },
     {
       id: 'tasks',
-      label: 'Tâches',
+      label: t('admin.sections.tasks'),
       icon: <CheckSquare className="w-4 h-4 shrink-0" />,
       group: 'Opérations',
       count: openTasksCount || undefined,
     },
     {
       id: 'reports',
-      label: 'Rapports & stats',
+      label: t('admin.sections.reports'),
       icon: <BarChart3 className="w-4 h-4 shrink-0" />,
       group: 'Gouvernance',
     },
     {
       id: 'audit',
-      label: 'Journal d’audit',
+      label: t('admin.sections.audit'),
       icon: <Activity className="w-4 h-4 shrink-0" />,
       group: 'Gouvernance',
     },
     {
       id: 'settings',
-      label: 'Paramètres du site',
+      label: t('admin.sections.settings'),
       icon: <Settings className="w-4 h-4 shrink-0" />,
       group: 'Gouvernance',
       count: workspace.settings.length,
     },
     {
       id: 'security',
-      label: 'Sécurité & droits',
+      label: t('admin.sections.security'),
       icon: <Lock className="w-4 h-4 shrink-0" />,
       group: 'Gouvernance',
     },
@@ -2526,11 +2538,22 @@ export const AdminDashboardPage: React.FC = () => {
 
             {/* 11. NOTIFICATIONS */}
             {activeSection === 'notifications' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-xs">
-                <form
-                  onSubmit={handleSendNotification}
-                  className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-3.5"
-                >
+              <div className="space-y-6">
+                <LoginNotificationsPanel
+                  adminId={user?.id ?? ''}
+                  settings={workspace.settings}
+                  isAdministrator={isAdministrator}
+                  onRefreshSettings={async () => {
+                    await Promise.all([loadWorkspace(true), refreshSiteConfig()]);
+                  }}
+                  onFeedback={setFeedback}
+                />
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-xs">
+                  <form
+                    onSubmit={handleSendNotification}
+                    className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-3.5"
+                  >
                   <h2 className="text-xl font-serif font-semibold flex items-center gap-2">
                     <Bell className="w-4 h-4 text-[#A68438]" />
                     Notification ciblée par rôle
@@ -2629,6 +2652,7 @@ export const AdminDashboardPage: React.FC = () => {
                       ))}
                     </div>
                   )}
+                </div>
                 </div>
               </div>
             )}
@@ -2976,6 +3000,18 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
             )}
 
+            {/* 15b. TRADUCTIONS DYNAMIQUES (5 LANGUES) */}
+            {activeSection === 'translations' && (
+              <TranslationsManagerSection
+                actorId={user?.id ?? ''}
+                contents={workspace.contents}
+                events={workspace.events}
+                media={workspace.media}
+                canValidateAndPublish={isAdministrator || isResponsible}
+                onFeedback={setFeedback}
+              />
+            )}
+
             {/* 16. PARAMÈTRES DU SITE (16 CATÉGORIES + AUTO-SAVE + HISTORIQUE) */}
             {activeSection === 'settings' && (
               <div className="space-y-6">
@@ -3243,6 +3279,18 @@ export const AdminDashboardPage: React.FC = () => {
                       </div>
                     )}
                   </div>
+                )}
+
+                {activeSettingCategory === 'notifications' && (
+                  <LoginNotificationsPanel
+                    adminId={user?.id ?? ''}
+                    settings={workspace.settings}
+                    isAdministrator={isAdministrator}
+                    onRefreshSettings={async () => {
+                      await Promise.all([loadWorkspace(true), refreshSiteConfig()]);
+                    }}
+                    onFeedback={setFeedback}
+                  />
                 )}
               </div>
             )}

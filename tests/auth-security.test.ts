@@ -56,6 +56,16 @@ import {
   shouldShowAutoInstallPromptOnPath,
 } from '../src/hooks/usePWAInstall';
 import { computeUnreferencedPaths } from '../src/services/mediaStorageService';
+import {
+  buildLoginDedupKey,
+  isValidAlertEmail,
+  shouldDispatchLoginAlert,
+} from '../src/services/loginNotificationService';
+import {
+  computeMissingTranslations,
+  resolveTranslatedFields,
+} from '../src/services/translationService';
+import { normalizeLanguageCode } from '../src/i18n/config';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -837,13 +847,19 @@ function runTests() {
       !/>[^<]*\/espace-client[^<]*</.test(authPageContent),
     'AuthPage ne doit jamais afficher de route interne à l’écran'
   );
-  assert.ok(
-    authPageContent.includes('<span>Créer un compte</span>'),
-    'Le bouton d’inscription doit afficher « Créer un compte »'
+  const frLocaleContent = fs.readFileSync(
+    path.join(rootDir, 'src/i18n/locales/fr.ts'),
+    'utf8'
   );
   assert.ok(
-    authPageContent.includes('<span>Se connecter</span>'),
-    'Le bouton de connexion doit afficher « Se connecter »'
+    authPageContent.includes("t('auth.signUpBtn')") &&
+      frLocaleContent.includes("signUpBtn: 'Créer un compte'"),
+    'Le bouton d’inscription doit afficher « Créer un compte » (via i18n)'
+  );
+  assert.ok(
+    authPageContent.includes("t('auth.signInBtn')") &&
+      frLocaleContent.includes("signInBtn: 'Se connecter'"),
+    'Le bouton de connexion doit afficher « Se connecter » (via i18n)'
   );
   assert.ok(
     authPageContent.includes('Connexion réussie. Bienvenue dans votre espace.'),
@@ -980,7 +996,215 @@ function runTests() {
     'PublicPageShell doit utiliser alt_text et description pour la galerie publique'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP & GALLERY TESTS PASSED (24/24)');
+  // 25. Alertes de connexion administrateur & système multilingue (5 langues + traductions dynamiques)
+  assert.equal(isValidAlertEmail('admin@citrag.org'), true);
+  assert.equal(isValidAlertEmail('invalide@'), false);
+  assert.equal(isValidAlertEmail(''), false);
+
+  assert.deepEqual(
+    shouldDispatchLoginAlert(false, {
+      alertsEnabled: true,
+      newLoginsEnabled: true,
+      adminLoginsEnabled: false,
+      recipientEmail: 'admin@citrag.org',
+    }),
+    { dispatch: true, reason: null }
+  );
+  assert.deepEqual(
+    shouldDispatchLoginAlert(true, {
+      alertsEnabled: true,
+      newLoginsEnabled: true,
+      adminLoginsEnabled: false,
+      recipientEmail: 'admin@citrag.org',
+    }),
+    { dispatch: false, reason: 'admin_logins_disabled' }
+  );
+  assert.deepEqual(
+    shouldDispatchLoginAlert(true, {
+      alertsEnabled: true,
+      newLoginsEnabled: true,
+      adminLoginsEnabled: true,
+      recipientEmail: 'admin@citrag.org',
+    }),
+    { dispatch: true, reason: null }
+  );
+  assert.deepEqual(
+    shouldDispatchLoginAlert(false, {
+      alertsEnabled: false,
+      newLoginsEnabled: true,
+      adminLoginsEnabled: true,
+      recipientEmail: 'admin@citrag.org',
+    }),
+    { dispatch: false, reason: 'alerts_disabled' }
+  );
+  assert.deepEqual(
+    shouldDispatchLoginAlert(false, {
+      alertsEnabled: true,
+      newLoginsEnabled: true,
+      adminLoginsEnabled: true,
+      recipientEmail: 'pas-un-email',
+    }),
+    { dispatch: false, reason: 'invalid_recipient_email' }
+  );
+
+  const dk1 = buildLoginDedupKey('user-123', 'login', '2026-12-20T10:00:10Z');
+  const dk2 = buildLoginDedupKey('user-123', 'login', '2026-12-20T10:01:20Z');
+  const dk3 = buildLoginDedupKey('user-123', 'oauth_login', '2026-12-20T10:00:10Z');
+  assert.equal(dk1, dk2, 'buildLoginDedupKey doit être déterministe dans la fenêtre de 2 minutes');
+  assert.notEqual(dk1, dk3, 'buildLoginDedupKey doit distinguer le type d’événement');
+
+  assert.equal(normalizeLanguageCode('fr-FR'), 'fr');
+  assert.equal(normalizeLanguageCode('en-GB'), 'en');
+  assert.equal(normalizeLanguageCode('ja-JP'), 'ja');
+  assert.equal(normalizeLanguageCode('zh-CN'), 'zh');
+  assert.equal(normalizeLanguageCode('es-ES'), 'es');
+  assert.equal(normalizeLanguageCode('de-DE'), 'fr', 'Langue inconnue doit retomber sur fr');
+
+  const sampleEntity = { id: 'c1', title: 'Titre FR', subtitle: 'Sous-titre FR', body: 'Texte FR' };
+  const resolvedDraft = resolveTranslatedFields(
+    sampleEntity,
+    'site_content',
+    [
+      {
+        id: 't1',
+        entity_type: 'site_content',
+        entity_id: 'c1',
+        language: 'en',
+        title: 'Draft EN',
+        subtitle: null,
+        body: 'Draft body',
+        is_sensitive: true,
+        status: 'pending_validation',
+        translated_by: 'u1',
+        validated_by: null,
+        validated_at: null,
+        created_at: '',
+        updated_at: '',
+      },
+    ],
+    'en'
+  );
+  assert.equal(resolvedDraft.title, 'Titre FR', 'Une traduction non validée ne doit jamais être exposée');
+  assert.equal(resolvedDraft.isTranslated, false);
+
+  const resolvedPub = resolveTranslatedFields(
+    sampleEntity,
+    'site_content',
+    [
+      {
+        id: 't2',
+        entity_type: 'site_content',
+        entity_id: 'c1',
+        language: 'ja',
+        title: '日本語タイトル',
+        subtitle: null,
+        body: '日本語本文',
+        is_sensitive: false,
+        status: 'published',
+        translated_by: 'u1',
+        validated_by: 'u2',
+        validated_at: '2026-12-20T10:00:00Z',
+        created_at: '',
+        updated_at: '',
+      },
+    ],
+    'ja'
+  );
+  assert.equal(resolvedPub.title, '日本語タイトル');
+  assert.equal(resolvedPub.isTranslated, true);
+
+  const missingSummary = computeMissingTranslations(
+    [{ entityType: 'site_content', entityId: 'c1', originalTitle: 'Titre FR' }],
+    [
+      {
+        id: 't2',
+        entity_type: 'site_content',
+        entity_id: 'c1',
+        language: 'en',
+        title: 'EN',
+        subtitle: null,
+        body: null,
+        is_sensitive: false,
+        status: 'published',
+        translated_by: null,
+        validated_by: null,
+        validated_at: null,
+        created_at: '',
+        updated_at: '',
+      },
+      {
+        id: 't3',
+        entity_type: 'site_content',
+        entity_id: 'c1',
+        language: 'es',
+        title: 'ES',
+        subtitle: null,
+        body: null,
+        is_sensitive: true,
+        status: 'pending_validation',
+        translated_by: null,
+        validated_by: null,
+        validated_at: null,
+        created_at: '',
+        updated_at: '',
+      },
+    ]
+  );
+  assert.deepEqual(missingSummary[0].missingLanguages, ['ja', 'zh', 'es']);
+  assert.equal(missingSummary[0].pendingValidationCount, 1);
+
+  // Contrôles statiques Edge Function, migration SQL 202612210001 et préservation de la marque dans les 5 langues
+  const edgeFnContent = fs.readFileSync(
+    path.join(rootDir, 'supabase/functions/notify-admin-login/index.ts'),
+    'utf8'
+  );
+  assert.ok(edgeFnContent.includes('auth.getUser'), 'L’Edge Function doit vérifier le JWT appelant');
+  assert.ok(edgeFnContent.includes('escapeHtml'), 'L’Edge Function doit échapper les données HTML');
+  assert.ok(
+    edgeFnContent.includes('Nouvelle connexion détectée – MUNE NDAHU MAHANG'),
+    'L’Edge Function doit utiliser l’objet officiel demandé'
+  );
+
+  const migration20261221 = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612210001_login_notifications_and_i18n.sql'),
+    'utf8'
+  );
+  assert.ok(
+    migration20261221.includes('REVOKE INSERT, UPDATE, DELETE ON public.login_notification_events'),
+    'La migration doit révoquer les écritures clientes sur login_notification_events'
+  );
+  assert.ok(
+    migration20261221.includes('enforce_sensitive_translation_validation'),
+    'La migration doit imposer la validation humaine pour les contenus spirituels sensibles'
+  );
+
+  for (const langCode of ['fr', 'en', 'ja', 'zh', 'es']) {
+    const dict = fs.readFileSync(
+      path.join(rootDir, `src/i18n/locales/${langCode}.ts`),
+      'utf8'
+    );
+    assert.ok(dict.includes('MUNE NDAHU MAHANG'), `MUNE NDAHU MAHANG doit être préservé en ${langCode}`);
+    assert.ok(dict.includes('C.I.T.R.A.G.'), `C.I.T.R.A.G. doit être préservé en ${langCode}`);
+  }
+
+  // Vérification qu'aucune clé RESEND_API_KEY n'est référencée dans src/
+  const walkSrcFiles = (dir: string): string[] => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries.flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return walkSrcFiles(full);
+      return /\.(ts|tsx|js|jsx)$/.test(entry.name) ? [full] : [];
+    });
+  };
+  for (const filePath of walkSrcFiles(path.join(rootDir, 'src'))) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    assert.ok(
+      !content.includes('VITE_RESEND_API_KEY') && !content.includes('re_live_'),
+      `Clé Resend potentiellement exposée côté client dans ${filePath}`
+    );
+  }
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS & I18N TESTS PASSED (25/25)');
 }
 
 runTests();

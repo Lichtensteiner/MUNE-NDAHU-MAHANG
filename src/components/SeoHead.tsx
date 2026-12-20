@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 
@@ -61,15 +62,19 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
 export const SeoHead: React.FC = () => {
   const location = useLocation();
   const { getSetting } = useSiteConfig();
+  const { t, i18n } = useTranslation();
 
   useEffect(() => {
-    const baseMeta = ROUTE_META[location.pathname] ?? {
-      title: getSetting('seo_default_title', 'MUNE NDAHU MAHANG — C.I.T.R.A.G. · Ntoum, Gabon'),
-      description: getSetting(
-        'seo_default_description',
-        'Plateforme officielle de MUNE NDAHU MAHANG (C.I.T.R.A.G.) à Ntoum, Gabon.'
-      ),
-    };
+    const isFrench = i18n.language.startsWith('fr');
+    const baseMeta = isFrench
+      ? ROUTE_META[location.pathname] ?? {
+          title: getSetting('seo_default_title', t('seo.defaultTitle')),
+          description: getSetting('seo_default_description', t('seo.defaultDescription')),
+        }
+      : {
+          title: t('seo.defaultTitle'),
+          description: t('seo.defaultDescription'),
+        };
 
     document.title = baseMeta.title;
 
@@ -111,7 +116,7 @@ export const SeoHead: React.FC = () => {
       },
       url: window.location.origin,
     });
-  }, [getSetting, location.pathname]);
+  }, [getSetting, i18n.language, location.pathname, t]);
 
   return null;
 };

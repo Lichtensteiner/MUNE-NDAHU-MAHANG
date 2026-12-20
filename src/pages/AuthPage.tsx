@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link, Navigate, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
   ArrowLeft,
@@ -45,6 +46,7 @@ interface FieldErrors {
 }
 
 export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = false }) => {
+  const { t } = useTranslation();
   const location = useLocation();
   const { user, loading, isSupabaseReady } = useAuth();
   const { isFeatureEnabled } = useSiteConfig();
@@ -253,20 +255,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
   };
 
   const headingTitle = recoveryMode
-    ? 'Nouveau mot de passe'
+    ? t('auth.recoveryTitle')
     : forgotMode
-    ? 'Mot de passe oublié'
+    ? t('auth.recoveryTitle')
     : mode === 'login'
-    ? 'Connexion à votre espace'
-    : 'Créer un compte';
+    ? t('auth.welcomeBackTitle')
+    : t('auth.registerTitle');
 
   const welcomeSubtitle = recoveryMode
-    ? 'Choisissez un nouveau mot de passe robuste pour sécuriser l’accès à votre compte.'
+    ? t('auth.recoverySubtitle')
     : forgotMode
-    ? 'Indiquez votre adresse e-mail afin de recevoir un lien sécurisé de récupération.'
+    ? t('auth.recoverySubtitle')
     : mode === 'login'
-    ? 'Heureux de vous retrouver. Connectez-vous pour accéder à votre espace personnel.'
-    : 'Rejoignez la plateforme MUNE NDAHU MAHANG et créez votre espace personnel.';
+    ? t('auth.welcomeBackSubtitle')
+    : t('auth.registerSubtitle');
 
   return (
     <div className="relative py-8 sm:py-14 px-4 sm:px-6 lg:px-8">
@@ -277,7 +279,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
             className="inline-flex items-center gap-2 text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2] hover:text-[#1B4332] dark:hover:text-[#A68438] transition-colors group"
           >
             <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" />
-            <span>Retour à l’accueil</span>
+            <span>{t('common.backHome')}</span>
           </Link>
         </div>
 
@@ -379,7 +381,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                 <GoogleAuthButton
                   redirectTo={safeRedirectTo}
                   fullWidth
-                  label="Continuer avec Google"
+                  label={t('common.continueWithGoogle')}
                   onStarted={() => {
                     setErrorMessage(null);
                     setStatusMessage(null);
@@ -387,13 +389,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                   onError={(msg) => setErrorMessage(msg)}
                 />
                 <p className="text-[11px] text-[#78655A] dark:text-[#A8A093] text-center leading-relaxed">
-                  Connexion rapide et sécurisée via votre compte Google.
+                  {t('auth.confidentialNotice')}
                 </p>
 
                 <div className="relative py-1.5 flex items-center" aria-hidden="true">
                   <div className="flex-1 border-t border-[#EFECE4] dark:border-[#2C3F33]" />
                   <span className="px-3 text-[11px] uppercase tracking-[0.14em] text-[#78655A] dark:text-[#A8A093]">
-                    ou par e-mail
+                    {t('auth.orDivider')}
                   </span>
                   <div className="flex-1 border-t border-[#EFECE4] dark:border-[#2C3F33]" />
                 </div>
@@ -466,7 +468,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                         htmlFor="auth-fullname"
                         className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2] mb-1.5"
                       >
-                        Nom complet
+                        {t('auth.fullNameLabel')}
                       </label>
                       <div className="relative">
                         <User
@@ -512,7 +514,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                         htmlFor="auth-email"
                         className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2] mb-1.5"
                       >
-                        Adresse e-mail
+                        {t('auth.emailLabel')}
                       </label>
                       <div className="relative">
                         <User
@@ -554,7 +556,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                   {!forgotMode && (
                     <PasswordField
                       id="auth-password"
-                      label={recoveryMode ? 'Nouveau mot de passe' : 'Mot de passe'}
+                      label={t('auth.passwordLabel')}
                       value={password}
                       onChange={(val) => {
                         setPassword(val);
@@ -588,7 +590,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                             className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1B4332] dark:text-[#A68438] hover:underline cursor-pointer disabled:opacity-50"
                           >
                             <KeyRound className="w-3 h-3" />
-                            <span>Mot de passe oublié ?</span>
+                            <span>{t('auth.forgotPassword')}</span>
                           </button>
                         ) : undefined
                       }
@@ -599,11 +601,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                     <>
                       <PasswordField
                         id="auth-password-confirm"
-                        label={
-                          recoveryMode
-                            ? 'Confirmer le nouveau mot de passe'
-                            : 'Confirmer votre mot de passe'
-                        }
+                        label={t('auth.confirmPasswordLabel')}
                         value={confirmPassword}
                         onChange={(val) => {
                           setConfirmPassword(val);
@@ -635,10 +633,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                           onChange={(e) => setIsAdult(e.target.checked)}
                           className="mt-0.5 accent-[#1B4332]"
                         />
-                        <span>
-                          Je certifie être majeur(e) (18+) pour toute demande ultérieure d’accès à
-                          l’espace patient.
-                        </span>
+                        <span>{t('auth.adultAttestation')}</span>
                       </label>
                       <div>
                         <label className="flex items-start gap-2.5 cursor-pointer">
@@ -653,10 +648,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                             }}
                             className="mt-0.5 accent-[#1B4332]"
                           />
-                          <span>
-                            J’accepte le traitement confidentiel de mes données conformément à la
-                            Loi n°025/2023 (APDPVP Gabon).
-                          </span>
+                          <span>{t('auth.privacyAcceptance')}</span>
                         </label>
                         {fieldErrors.apdpvp && (
                           <p className="mt-1 pl-6 text-[11px] text-[#8B261D] dark:text-[#F2B8B5]">
@@ -694,17 +686,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                       ) : forgotMode ? (
                         <>
                           <KeyRound className="w-4 h-4" />
-                          <span>Envoyer le lien de réinitialisation</span>
+                          <span>{t('auth.sendResetBtn')}</span>
                         </>
                       ) : mode === 'login' ? (
                         <>
                           <LogIn className="w-4 h-4" />
-                          <span>Se connecter</span>
+                          <span>{t('auth.signInBtn')}</span>
                         </>
                       ) : (
                         <>
                           <UserPlus className="w-4 h-4" />
-                          <span>Créer un compte</span>
+                          <span>{t('auth.signUpBtn')}</span>
                         </>
                       )}
                     </button>
@@ -715,7 +707,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                         className="w-full py-2.5 px-4 text-xs sm:text-sm font-medium border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0]/60 dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0] rounded-lg hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] transition-colors inline-flex items-center justify-center gap-2"
                       >
                         <UserPlus className="w-4 h-4 text-[#1B4332] dark:text-[#A68438]" />
-                        <span>Créer un compte</span>
+                        <span>{t('auth.signUpBtn')}</span>
                       </Link>
                     )}
 
@@ -725,7 +717,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                         className="w-full py-2.5 px-4 text-xs sm:text-sm font-medium border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0]/60 dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0] rounded-lg hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] transition-colors inline-flex items-center justify-center gap-2"
                       >
                         <LogIn className="w-4 h-4 text-[#1B4332] dark:text-[#A68438]" />
-                        <span>Déjà inscrit ? Se connecter</span>
+                        <span>{t('auth.hasAccount')} {t('auth.signInBtn')}</span>
                       </Link>
                     )}
 
@@ -746,7 +738,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                         className="w-full py-2 text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2] hover:text-[#111411] dark:hover:text-[#F8F6F0] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                       >
                         <ArrowLeft className="w-3.5 h-3.5" />
-                        <span>Revenir à la connexion</span>
+                        <span>{t('auth.backToLogin')}</span>
                       </button>
                     )}
                   </div>

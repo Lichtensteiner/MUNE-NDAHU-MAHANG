@@ -1,38 +1,39 @@
 import React from 'react';
 import { ArrowUp, Globe, Lock, Mail, MapPin, Phone, ShieldCheck } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { CitragLogo } from './CitragMedia';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { sanitizeExternalHttpsUrl } from '../utils/validation';
 
 export const DynamicFooter: React.FC = () => {
+  const { t, i18n } = useTranslation();
   const { getSetting, isFeatureEnabled } = useSiteConfig();
 
   if (!isFeatureEnabled('dynamic_footer')) {
     return null;
   }
 
+  const isFrench = i18n.language.startsWith('fr');
   const officialName = getSetting('official_name', 'MUNE NDAHU MAHANG');
   const institutionName = getSetting('institution_name', 'C.I.T.R.A.G.');
-  const presentation = getSetting(
-    'footer_presentation',
-    'Centre Initiatique Traditionnel « Bwiti » sous l’autorité spirituelle de Papa Eli. Accueil sobre, confidentialité et respect de la tradition.'
-  );
-  const slogan = getSetting('temple_slogan', '« Unité - Partager et tradition »');
-  const locationText = getSetting(
-    'temple_location',
-    'Zone d’Estuaire – Ntoum, République Gabonaise.'
-  );
+  const presentation = isFrench
+    ? getSetting('footer_presentation', t('footer.presentation'))
+    : t('footer.presentation');
+  const slogan = isFrench
+    ? getSetting('temple_slogan', t('footer.slogan'))
+    : t('footer.slogan');
+  const locationText = isFrench
+    ? getSetting('temple_location', t('common.location'))
+    : t('common.location');
   const contactPhone = getSetting('contact_phone', '');
   const contactEmail = getSetting('contact_email', '');
-  const legalNotice = getSetting(
-    'footer_legal_notice',
-    'Aucune promesse de guérison · Les consultations ne remplacent pas un avis médical · Aucune vente ni expédition d’iboga · Conformité Loi n°025/2023 (APDPVP Gabon).'
-  );
-  const copyrightText = getSetting(
-    'footer_copyright',
-    '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.G. Tous droits réservés.'
-  );
+  const legalNotice = isFrench
+    ? getSetting('footer_legal_notice', t('footer.complianceNote'))
+    : t('footer.complianceNote');
+  const copyrightText = isFrench
+    ? getSetting('footer_copyright', t('footer.copyright'))
+    : t('footer.copyright');
   const showScrollTop = getSetting('footer_show_scroll_top', 'true') !== 'false';
 
   const socialLinks = [
@@ -61,7 +62,7 @@ export const DynamicFooter: React.FC = () => {
                 {officialName}
               </p>
               <p className="text-[11px] uppercase tracking-widest text-[#A68438]">
-                Institution : {institutionName}
+                {t('footer.institutionLabel')} {institutionName}
               </p>
             </div>
           </div>
@@ -71,34 +72,34 @@ export const DynamicFooter: React.FC = () => {
 
         {/* Zone 2 : Navigation rapide */}
         <div className="space-y-2.5">
-          <p className="font-semibold text-[#F8F6F0]">Navigation rapide</p>
+          <p className="font-semibold text-[#F8F6F0]">{t('footer.quickNav')}</p>
           <ul className="space-y-1.5 text-[#F8F6F0]/75">
-            <li><Link to="/temple" className="hover:text-[#A68438]">Le Temple</Link></li>
-            <li><Link to="/papa-eli" className="hover:text-[#A68438]">Papa Eli</Link></li>
-            <li><Link to="/activites" className="hover:text-[#A68438]">Nos Activités</Link></li>
-            <li><Link to="/galerie" className="hover:text-[#A68438]">Médiathèque</Link></li>
-            <li><Link to="/evenements" className="hover:text-[#A68438]">Événements</Link></li>
-            <li><Link to="/faq" className="hover:text-[#A68438]">Questions fréquentes</Link></li>
+            <li><Link to="/temple" className="hover:text-[#A68438]">{t('footer.quickLinks.temple')}</Link></li>
+            <li><Link to="/papa-eli" className="hover:text-[#A68438]">{t('footer.quickLinks.papaEli')}</Link></li>
+            <li><Link to="/activites" className="hover:text-[#A68438]">{t('footer.quickLinks.activities')}</Link></li>
+            <li><Link to="/galerie" className="hover:text-[#A68438]">{t('footer.quickLinks.media')}</Link></li>
+            <li><Link to="/evenements" className="hover:text-[#A68438]">{t('footer.quickLinks.events')}</Link></li>
+            <li><Link to="/faq" className="hover:text-[#A68438]">{t('footer.quickLinks.faq')}</Link></li>
           </ul>
         </div>
 
         {/* Zone 3 : Espaces utilisateurs */}
         <div className="space-y-2.5">
-          <p className="font-semibold text-[#F8F6F0]">Espaces utilisateurs</p>
+          <p className="font-semibold text-[#F8F6F0]">{t('footer.userSpaces')}</p>
           <ul className="space-y-1.5 text-[#F8F6F0]/75">
-            <li><Link to="/connexion" className="hover:text-[#A68438]">Connexion</Link></li>
-            <li><Link to="/inscription" className="hover:text-[#A68438]">Créer un compte</Link></li>
-            <li><Link to="/espace-client" className="hover:text-[#A68438]">Espace Membre</Link></li>
-            <li><Link to="/espace-patient" className="hover:text-[#A68438]">Espace Patient (18+)</Link></li>
-            <li><Link to="/espace-responsable" className="hover:text-[#A68438]">Espace Responsable</Link></li>
-            <li><Link to="/espace-editeur" className="hover:text-[#A68438]">Espace Éditeur</Link></li>
-            <li><Link to="/administration" className="hover:text-[#A68438]">Administration</Link></li>
+            <li><Link to="/connexion" className="hover:text-[#A68438]">{t('footer.spaceLinks.login')}</Link></li>
+            <li><Link to="/inscription" className="hover:text-[#A68438]">{t('footer.spaceLinks.register')}</Link></li>
+            <li><Link to="/espace-client" className="hover:text-[#A68438]">{t('footer.spaceLinks.member')}</Link></li>
+            <li><Link to="/espace-patient" className="hover:text-[#A68438]">{t('footer.spaceLinks.patient')}</Link></li>
+            <li><Link to="/espace-responsable" className="hover:text-[#A68438]">{t('footer.spaceLinks.responsible')}</Link></li>
+            <li><Link to="/espace-editeur" className="hover:text-[#A68438]">{t('footer.spaceLinks.editor')}</Link></li>
+            <li><Link to="/administration" className="hover:text-[#A68438]">{t('footer.spaceLinks.admin')}</Link></li>
           </ul>
         </div>
 
         {/* Zone 4 : Contact et localisation */}
         <div className="space-y-2.5">
-          <p className="font-semibold text-[#F8F6F0]">Contact &amp; Localisation</p>
+          <p className="font-semibold text-[#F8F6F0]">{t('footer.contactTitle')}</p>
           <div className="space-y-2 text-[#F8F6F0]/75">
             <p className="flex items-start gap-2">
               <MapPin className="w-3.5 h-3.5 text-[#A68438] shrink-0 mt-0.5" />
@@ -110,9 +111,7 @@ export const DynamicFooter: React.FC = () => {
                 <span>{contactPhone}</span>
               </p>
             ) : (
-              <p className="text-[11px] text-[#F8F6F0]/55">
-                Téléphone officiel en attente de validation écrite.
-              </p>
+              <p className="text-[11px] text-[#F8F6F0]/55">{t('footer.phonePending')}</p>
             )}
             {contactEmail && (
               <p className="flex items-center gap-2 break-all">
@@ -124,7 +123,7 @@ export const DynamicFooter: React.FC = () => {
               to="/contact"
               className="inline-block text-[#A68438] hover:underline font-medium pt-0.5"
             >
-              Itinéraire &amp; Contact →
+              {t('footer.itineraryContact')}
             </Link>
           </div>
         </div>
@@ -134,23 +133,23 @@ export const DynamicFooter: React.FC = () => {
           <div className="space-y-2">
             <p className="font-semibold text-[#F8F6F0] flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#A68438]" />
-              Informations légales
+              {t('footer.legalTitle')}
             </p>
             <ul className="space-y-1 text-[#F8F6F0]/75">
               <li>
                 <Link to="/politique-confidentialite" className="hover:text-[#A68438] inline-flex items-center gap-1">
                   <Lock className="w-3 h-3" />
-                  Politique de confidentialité
+                  {t('footer.privacyPolicy')}
                 </Link>
               </li>
               <li>
                 <Link to="/conditions-utilisation" className="hover:text-[#A68438]">
-                  Conditions d’utilisation
+                  {t('footer.termsOfUse')}
                 </Link>
               </li>
               <li>
                 <Link to="/mentions-legales" className="hover:text-[#A68438]">
-                  Mentions légales
+                  {t('footer.legalNotice')}
                 </Link>
               </li>
             </ul>
@@ -160,7 +159,7 @@ export const DynamicFooter: React.FC = () => {
           <div className="space-y-1.5">
             <p className="font-semibold text-[#F8F6F0] flex items-center gap-1.5">
               <Globe className="w-3.5 h-3.5 text-[#A68438]" />
-              Réseaux sociaux
+              {t('footer.socialsTitle')}
             </p>
             {socialLinks.length > 0 ? (
               <div className="flex flex-wrap gap-2">
@@ -177,9 +176,7 @@ export const DynamicFooter: React.FC = () => {
                 ))}
               </div>
             ) : (
-              <p className="text-[11px] text-[#F8F6F0]/55">
-                Canaux officiels en attente de publication depuis l’administration.
-              </p>
+              <p className="text-[11px] text-[#F8F6F0]/55">{t('footer.socialsPending')}</p>
             )}
           </div>
         </div>
@@ -195,7 +192,7 @@ export const DynamicFooter: React.FC = () => {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-md border border-[#2C3F33] text-[#F8F6F0]/85 hover:border-[#A68438] hover:text-[#A68438] transition-colors cursor-pointer shrink-0"
             >
               <ArrowUp className="w-3.5 h-3.5" />
-              Haut de page
+              {t('common.scrollToTop')}
             </button>
           )}
         </div>
@@ -204,7 +201,7 @@ export const DynamicFooter: React.FC = () => {
         <div className="border-t border-[#253B2F]/60">
           <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3 flex flex-col items-center text-center gap-1.5 text-[11px] text-[#F8F6F0]/60">
             <p className="text-[#F8F6F0]/75">
-              Site conçu et développé par{' '}
+              {t('footer.devCreditPrefix')}{' '}
               <a
                 href="https://3000-imzgjec075l2qdfkr32uc.e2b.app/"
                 target="_blank"
@@ -222,19 +219,17 @@ export const DynamicFooter: React.FC = () => {
                 ·
               </span>
               <span className="font-serif italic text-[11px] text-[#F8F6F0]/70">
-                « Innover – Développer – Réussir »
+                {t('footer.devMotto1')}
               </span>
               <span className="hidden sm:inline text-[#2C3F33]" aria-hidden="true">
                 ·
               </span>
               <span className="font-serif italic text-[11px] text-[#F8F6F0]/65">
-                « Inspiration céleste, l’exigence professionnelle. »
+                {t('footer.devMotto2')}
               </span>
             </div>
             <p className="max-w-3xl text-[10px] leading-relaxed text-[#F8F6F0]/45">
-              La conception graphique, le développement et l&apos;intégration technique de cette
-              plateforme sont réalisés par Ludo_Consulting, sous réserve des droits respectifs de
-              leurs auteurs et titulaires.
+              {t('footer.devDisclaimer')}
             </p>
           </div>
         </div>

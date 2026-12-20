@@ -47,6 +47,35 @@
     text-wrap: balance;
   }
 
+  html:lang(ja) {
+    font-family: "Plus Jakarta Sans", "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
+  }
+
+  html:lang(ja) h1,
+  html:lang(ja) h2,
+  html:lang(ja) h3,
+  html:lang(ja) .font-display {
+    font-family: "Cormorant Garamond", "Noto Serif JP", Georgia, serif;
+    text-wrap: auto;
+  }
+
+  html:lang(zh),
+  html:lang(zh-CN) {
+    font-family: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", system-ui, sans-serif;
+  }
+
+  html:lang(zh) h1,
+  html:lang(zh) h2,
+  html:lang(zh) h3,
+  html:lang(zh) .font-display,
+  html:lang(zh-CN) h1,
+  html:lang(zh-CN) h2,
+  html:lang(zh-CN) h3,
+  html:lang(zh-CN) .font-display {
+    font-family: "Cormorant Garamond", "Noto Serif SC", Georgia, serif;
+    text-wrap: auto;
+  }
+
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }

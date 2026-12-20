@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Download, Share, Smartphone, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { CitragLogo } from './CitragMedia';
 import { TEMPLE_EASE } from './MotionPrimitives';
@@ -117,6 +118,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   variant = 'hero',
   className = '',
 }) => {
+  const { t } = useTranslation();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -142,7 +144,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     }
   };
 
-  const label = installing ? 'Installation…' : 'Installer l’application';
+  const label = installing ? t('common.loading') : t('pwa.installTitle');
 
   const triggerElement =
     variant === 'navbar' ? (
@@ -150,11 +152,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         type="button"
         onClick={() => void handleClick()}
         disabled={installing}
-        title="Installer MUNE NDAHU MAHANG sur votre appareil"
+        title={t('pwa.installTitle')}
         className={`hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium rounded-md border border-[#A68438]/55 bg-[#161B16] text-[#F8F6F0] hover:bg-[#1B4332] hover:border-[#A68438] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 ${className}`}
       >
         <Download className="w-3.5 h-3.5 text-[#A68438]" />
-        <span>Installer</span>
+        <span>{t('pwa.installBtn')}</span>
       </button>
     ) : variant === 'mobile' ? (
       <button

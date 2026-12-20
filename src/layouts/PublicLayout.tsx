@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   Bell,
   BookOpen,
@@ -36,6 +37,7 @@ import {
 import { CitragLogo } from '../components/CitragMedia';
 import { DynamicFooter } from '../components/DynamicFooter';
 import { GoogleAuthButton } from '../components/GoogleAuthButton';
+import { LanguageSelector } from '../components/LanguageSelector';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { OfflineBanner } from '../components/OfflineBanner';
@@ -214,6 +216,7 @@ interface PublicLayoutProps {
 }
 
 export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
+  const { t } = useTranslation();
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileExpandedGroup, setMobileExpandedGroup] = useState<string | null>(null);
@@ -226,6 +229,57 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const { user, profile, roles, signOut } = useAuth();
   const { themeMode, setThemeMode } = useTheme();
 
+  const dropdownGroups: NavDropdownGroup[] = [
+    {
+      id: 'temple',
+      label: t('nav.groups.temple'),
+      items: [
+        { to: '/temple', label: t('nav.items.temple.label'), description: t('nav.items.temple.description'), icon: <Landmark className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/tradition', label: t('nav.items.tradition.label'), description: t('nav.items.tradition.description'), icon: <History className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/papa-eli', label: t('nav.items.papaEli.label'), description: t('nav.items.papaEli.description'), icon: <UserCheck className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/mission', label: t('nav.items.mission.label'), description: t('nav.items.mission.description'), icon: <HeartHandshake className="w-4 h-4 text-[#A68438]" /> },
+      ],
+    },
+    {
+      id: 'activites',
+      label: t('nav.groups.activities'),
+      items: [
+        { to: '/activites', label: t('nav.items.activities.label'), description: t('nav.items.activities.description'), icon: <Sparkles className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/comment-consulter', label: t('nav.items.consult.label'), description: t('nav.items.consult.description'), icon: <Compass className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/visiteurs-etranger', label: t('nav.items.foreignVisitors.label'), description: t('nav.items.foreignVisitors.description'), icon: <Info className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/services', label: t('nav.items.services.label'), description: t('nav.items.services.description'), icon: <ShieldCheck className="w-4 h-4 text-[#A68438]" /> },
+      ],
+    },
+    {
+      id: 'mediatheque',
+      label: t('nav.groups.media'),
+      items: [
+        { to: '/galerie', label: t('nav.items.gallery.label'), description: t('nav.items.gallery.description'), icon: <Image className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/videos', label: t('nav.items.videos.label'), description: t('nav.items.videos.description'), icon: <Film className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/publications', label: t('nav.items.publications.label'), description: t('nav.items.publications.description'), icon: <BookOpen className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/actualites', label: t('nav.items.news.label'), description: t('nav.items.news.description'), icon: <Newspaper className="w-4 h-4 text-[#A68438]" /> },
+      ],
+    },
+    {
+      id: 'evenements',
+      label: t('nav.groups.events'),
+      alignRight: true,
+      items: [
+        { to: '/calendrier', label: t('nav.items.calendar.label'), description: t('nav.items.calendar.description'), icon: <CalendarDays className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/evenements', label: t('nav.items.events.label'), description: t('nav.items.events.description'), icon: <Calendar className="w-4 h-4 text-[#A68438]" /> },
+        { to: '/annonces', label: t('nav.items.announcements.label'), description: t('nav.items.announcements.description'), icon: <Megaphone className="w-4 h-4 text-[#A68438]" /> },
+      ],
+    },
+  ];
+
+  const monEspaceItems: DropdownSubItem[] = [
+    { to: '/connexion', label: t('nav.account.login.label'), description: t('nav.account.login.description'), icon: <LogIn className="w-4 h-4 text-[#A68438]" /> },
+    { to: '/inscription', label: t('nav.account.register.label'), description: t('nav.account.register.description'), icon: <UserPlus className="w-4 h-4 text-[#A68438]" /> },
+    { to: '/espace-client', label: t('nav.account.memberSpace.label'), description: t('nav.account.memberSpace.description'), icon: <User className="w-4 h-4 text-[#A68438]" /> },
+    { to: '/espace-patient', label: t('nav.account.patientSpace.label'), description: t('nav.account.patientSpace.description'), icon: <Lock className="w-4 h-4 text-[#A68438]" /> },
+    { to: '/administration', label: t('nav.account.adminAccess.label'), description: t('nav.account.adminAccess.description'), icon: <FileText className="w-4 h-4 text-[#A68438]" /> },
+  ];
+
   const cycleTheme = () => {
     const next =
       themeMode === 'ivory' ? 'dark' : themeMode === 'dark' ? 'auto' : 'ivory';
@@ -237,7 +291,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
     (user?.user_metadata?.full_name as string | undefined) ||
     (user?.user_metadata?.name as string | undefined) ||
     user?.email?.split('@')[0] ||
-    'Mon Espace';
+    t('common.mySpace');
 
   const avatarSrc =
     profile?.avatar_url ||
@@ -308,7 +362,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const isGroupActive = (items: DropdownSubItem[]) =>
     items.some((item) => location.pathname === item.to);
 
-  const isMonEspaceActive = isGroupActive(MON_ESPACE_ITEMS);
+  const isMonEspaceActive = isGroupActive(monEspaceItems);
 
   return (
     <div className="min-h-screen flex flex-col overflow-x-clip bg-[#F8F6F0] text-[#111411] dark:bg-[#0E120F] dark:text-[#F2EFE7] transition-colors duration-200">
@@ -349,10 +403,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                 }`
               }
             >
-              Accueil
+              {t('nav.home')}
             </NavLink>
 
-            {DROPDOWN_GROUPS.map((group) => {
+            {dropdownGroups.map((group) => {
               const isOpen = openDropdown === group.id;
               const active = isGroupActive(group.items);
 
@@ -436,18 +490,19 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                 }`
               }
             >
-              Contact
+              {t('nav.contact')}
             </NavLink>
           </nav>
 
-          {/* Zone 3 : Installer + Thème + Mon Espace / Profil Membre connecté + Bouton Mobile */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {/* Zone 3 : Langue + Installer + Thème + Mon Espace / Profil Membre connecté + Bouton Mobile */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <LanguageSelector variant="navbar" />
             <PWAInstallButton variant="navbar" />
             <button
               type="button"
               onClick={cycleTheme}
-              title={`Thème actif : ${themeMode === 'ivory' ? 'Clair' : themeMode === 'dark' ? 'Sombre' : 'Automatique'}`}
-              aria-label="Changer le thème visuel"
+              title={`${t('common.themeLabel')} : ${themeMode === 'ivory' ? t('common.themeLight') : themeMode === 'dark' ? t('common.themeDark') : t('common.themeAuto')}`}
+              aria-label={t('common.changeTheme')}
               className="w-9 h-9 flex items-center justify-center rounded-md border border-[#2C3F33] bg-[#161B16] text-[#F8F6F0]/85 hover:text-[#A68438] hover:border-[#A68438]/60 transition-colors cursor-pointer"
             >
               {themeMode === 'dark' ? (
@@ -486,7 +541,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                   <User className="w-3.5 h-3.5 text-[#A68438]" />
                 )}
                 <span className="max-w-[140px] truncate">
-                  {user ? displayName : 'Mon Espace'}
+                  {user ? displayName : t('common.mySpace')}
                 </span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 transition-transform duration-200 ${
@@ -529,7 +584,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
                           <IdCard className="w-4 h-4 text-[#A68438] shrink-0" />
-                          <span>Ma fiche personnelle</span>
+                          <span>{t('nav.account.profile')}</span>
                         </Link>
                         <Link
                           to="/espace-client"
@@ -537,7 +592,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
                           <User className="w-4 h-4 text-[#A68438] shrink-0" />
-                          <span>Mon espace membre</span>
+                          <span>{t('nav.account.memberSpace.label')}</span>
                         </Link>
                         <Link
                           to="/espace-client?tab=notifications"
@@ -545,7 +600,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
                           <Bell className="w-4 h-4 text-[#A68438] shrink-0" />
-                          <span>Mes notifications</span>
+                          <span>{t('nav.account.notifications')}</span>
                         </Link>
                         <Link
                           to="/espace-client?tab=parametres"
@@ -553,7 +608,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
                           <Settings className="w-4 h-4 text-[#A68438] shrink-0" />
-                          <span>Paramètres</span>
+                          <span>{t('nav.account.settings')}</span>
                         </Link>
 
                         {roles.includes('patient') && (
@@ -563,7 +618,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors border-t border-[#253B2F] mt-1 pt-2.5"
                           >
                             <Lock className="w-4 h-4 text-[#A68438] shrink-0" />
-                            <span>Espace patient confidentiel</span>
+                            <span>{t('nav.account.confidentialPatient')}</span>
                           </Link>
                         )}
                         {roles.includes('responsible') && (
@@ -573,7 +628,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                           >
                             <UserCheck className="w-4 h-4 text-[#A68438] shrink-0" />
-                            <span>Espace responsable spirituel</span>
+                            <span>{t('nav.account.responsibleSpace')}</span>
                           </Link>
                         )}
                         {roles.includes('editor') && (
@@ -583,7 +638,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                           >
                             <Newspaper className="w-4 h-4 text-[#A68438] shrink-0" />
-                            <span>Espace éditeur</span>
+                            <span>{t('nav.account.editorSpace')}</span>
                           </Link>
                         )}
                         {(roles.includes('responsible') || roles.includes('administrator')) && (
@@ -593,7 +648,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                           >
                             <FileText className="w-4 h-4 text-[#A68438] shrink-0" />
-                            <span>Administration du temple</span>
+                            <span>{t('nav.account.templeAdmin')}</span>
                           </Link>
                         )}
 
@@ -606,7 +661,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           className="w-full flex items-center gap-3 p-2.5 rounded-lg text-left text-xs font-medium text-[#F2B8B5] hover:bg-[#1E261E] border-t border-[#253B2F] mt-1 pt-2.5 cursor-pointer"
                         >
                           <LogOut className="w-4 h-4 shrink-0" />
-                          <span>Déconnexion</span>
+                          <span>{t('common.signOut')}</span>
                         </button>
                       </div>
                     ) : (
@@ -617,7 +672,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             size="sm"
                             fullWidth
                             variant="light"
-                            label="Continuer avec Google"
+                            label={t('common.continueWithGoogle')}
                             onError={(msg) => setNavAuthError(msg)}
                           />
                           {navAuthError && (
@@ -626,7 +681,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             </p>
                           )}
                         </div>
-                        {MON_ESPACE_ITEMS.map((item) => {
+                        {monEspaceItems.map((item) => {
                           const isCurrent = location.pathname === item.to;
                           return (
                             <Link
@@ -692,10 +747,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                     }`
                   }
                 >
-                  <span>Accueil</span>
+                  <span>{t('nav.home')}</span>
                 </NavLink>
 
-                {DROPDOWN_GROUPS.map((group) => {
+                {dropdownGroups.map((group) => {
                   const expanded = mobileExpandedGroup === group.id;
                   const active = isGroupActive(group.items);
 
@@ -760,8 +815,10 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                     }`
                   }
                 >
-                  <span>Contact</span>
+                  <span>{t('nav.contact')}</span>
                 </NavLink>
+
+                <LanguageSelector variant="mobile" className="pt-2 pb-1" />
 
                 <PWAInstallButton variant="mobile" className="mt-1" />
 
@@ -787,7 +844,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                       ) : (
                         <User className="w-4 h-4 text-[#A68438]" />
                       )}
-                      <span className="truncate">{user ? displayName : 'Mon Espace'}</span>
+                      <span className="truncate">{user ? displayName : t('common.mySpace')}</span>
                     </span>
                     <ChevronDown
                       className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
@@ -812,28 +869,28 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <IdCard className="w-4 h-4 text-[#A68438]" />
-                              <span>Ma fiche personnelle</span>
+                              <span>{t('nav.account.profile')}</span>
                             </NavLink>
                             <NavLink
                               to="/espace-client"
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <User className="w-4 h-4 text-[#A68438]" />
-                              <span>Mon espace membre</span>
+                              <span>{t('nav.account.memberSpace.label')}</span>
                             </NavLink>
                             <NavLink
                               to="/espace-client?tab=notifications"
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <Bell className="w-4 h-4 text-[#A68438]" />
-                              <span>Mes notifications</span>
+                              <span>{t('nav.account.notifications')}</span>
                             </NavLink>
                             <NavLink
                               to="/espace-client?tab=parametres"
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <Settings className="w-4 h-4 text-[#A68438]" />
-                              <span>Paramètres</span>
+                              <span>{t('nav.account.settings')}</span>
                             </NavLink>
                             <button
                               type="button"
@@ -844,7 +901,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                               className="w-full min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F2B8B5] hover:bg-[#1E261E] cursor-pointer"
                             >
                               <LogOut className="w-4 h-4" />
-                              <span>Déconnexion</span>
+                              <span>{t('common.signOut')}</span>
                             </button>
                           </>
                         ) : (
@@ -854,7 +911,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                                 redirectTo="/espace-client"
                                 size="sm"
                                 fullWidth
-                                label="Continuer avec Google"
+                                label={t('common.continueWithGoogle')}
                                 onError={(msg) => setNavAuthError(msg)}
                               />
                               {navAuthError && (
@@ -863,7 +920,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                                 </p>
                               )}
                             </div>
-                            {MON_ESPACE_ITEMS.map((item) => (
+                            {monEspaceItems.map((item) => (
                               <NavLink
                                 key={item.to}
                                 to={item.to}

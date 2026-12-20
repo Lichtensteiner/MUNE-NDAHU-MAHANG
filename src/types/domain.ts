@@ -14,6 +14,7 @@ export type AccountStatus =
 
 export type ThemeMode = 'ivory' | 'dark' | 'auto';
 export type DisplayDensity = 'comfortable' | 'compact';
+export type SupportedLanguage = 'fr' | 'en' | 'ja' | 'zh' | 'es';
 
 export type ConsentType =
   | 'terms_of_use'
@@ -71,7 +72,7 @@ export interface UserRoleRecord {
 export interface UserPreferences {
   id?: string;
   user_id: string;
-  language: 'fr' | 'en';
+  language: SupportedLanguage;
   notification_email: boolean;
   notification_push: boolean;
   theme: ThemeMode;
@@ -124,7 +125,7 @@ export interface ProfileUpdatePayload {
 }
 
 export interface PreferencesUpdatePayload {
-  language: 'fr' | 'en';
+  language: SupportedLanguage;
   notification_email: boolean;
   notification_push: boolean;
   theme: ThemeMode;
@@ -417,3 +418,55 @@ export interface AdminMemberSummary {
   profile: MemberProfile;
   roles: AppRole[];
 }
+
+export type LoginNotificationStatus = 'pending' | 'sent' | 'skipped' | 'failed';
+export type LoginEventType = 'login' | 'signup_login' | 'oauth_login' | 'test_alert';
+
+export interface LoginNotificationEvent {
+  id: string;
+  user_id: string;
+  user_name: string | null;
+  user_email: string | null;
+  auth_provider: string;
+  event_type: LoginEventType;
+  is_admin_login: boolean;
+  dedup_key: string;
+  recipient_email: string | null;
+  notification_status: LoginNotificationStatus;
+  provider_name: string | null;
+  provider_message_id: string | null;
+  error_detail: string | null;
+  occurred_at: string;
+  sent_at: string | null;
+  created_at: string;
+}
+
+export interface LoginAlertServiceStatus {
+  available: boolean;
+  provider: string;
+  apiKeyConfigured: boolean;
+  fromConfigured: boolean;
+  dashboardUrlConfigured: boolean;
+  diagnostic?: string;
+}
+
+export type TranslationEntityType = 'site_content' | 'temple_event' | 'media_item';
+export type TranslationStatus = 'draft' | 'pending_validation' | 'validated' | 'published';
+
+export interface ContentTranslation {
+  id: string;
+  entity_type: TranslationEntityType;
+  entity_id: string;
+  language: SupportedLanguage;
+  title: string | null;
+  subtitle: string | null;
+  body: string | null;
+  is_sensitive: boolean;
+  status: TranslationStatus;
+  translated_by: string | null;
+  validated_by: string | null;
+  validated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+

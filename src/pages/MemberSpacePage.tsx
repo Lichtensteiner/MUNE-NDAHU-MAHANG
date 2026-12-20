@@ -19,6 +19,9 @@ import {
   ShieldCheck,
   User as UserIcon,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { normalizeLanguageCode } from '../i18n/config';
+import { LanguageSelector } from '../components/LanguageSelector';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { PasswordSecurityCard } from '../components/PasswordSecurityCard';
@@ -54,6 +57,7 @@ import type {
   DisplayDensity,
   EventRegistration,
   LocationShare,
+  SupportedLanguage,
   SupportRequest,
   TempleEvent,
   ThemeMode,
@@ -111,6 +115,7 @@ const CONSENT_ITEMS: { type: ConsentType; title: string; detail: string }[] = [
 ];
 
 export const MemberSpacePage: React.FC = () => {
+  const { t, i18n } = useTranslation();
   const {
     user,
     profile,
@@ -135,7 +140,7 @@ export const MemberSpacePage: React.FC = () => {
   const [country, setCountry] = useState('');
   const [city, setCity] = useState('');
 
-  const [language, setLanguage] = useState<'fr' | 'en'>('fr');
+  const [language, setLanguage] = useState<SupportedLanguage>('fr');
   const [notifEmail, setNotifEmail] = useState(true);
   const [notifPush, setNotifPush] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>('ivory');
@@ -265,8 +270,9 @@ export const MemberSpacePage: React.FC = () => {
     setFeedback(null);
     setSavingPrefs(true);
     try {
+      const activeLang = normalizeLanguageCode(i18n.language || language);
       await updateMemberPreferences(user.id, {
-        language,
+        language: activeLang,
         notification_email: notifEmail,
         notification_push: notifPush,
         theme,
@@ -1035,23 +1041,12 @@ export const MemberSpacePage: React.FC = () => {
               className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-5"
             >
               <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Paramètres personnels unifiés
+                {t('nav.account.settings')}
               </h2>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-                <div>
-                  <label className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2] mb-1">
-                    Langue de l’interface
-                  </label>
-                  <select
-                    value={language}
-                    onChange={(e) => setLanguage(e.target.value === 'en' ? 'en' : 'fr')}
-                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
-                  >
-                    <option value="fr">Français</option>
-                    <option value="en">English</option>
-                  </select>
-                </div>
+              <LanguageSelector variant="card" />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
 
                 <div>
                   <label className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2] mb-1">

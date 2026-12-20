@@ -278,10 +278,17 @@ export async function updateMemberPreferences(
 
   const safeTheme: 'ivory' | 'dark' | 'auto' =
     payload.theme === 'dark' || payload.theme === 'auto' ? payload.theme : 'ivory';
+  const safeLanguage: 'fr' | 'en' | 'ja' | 'zh' | 'es' =
+    payload.language === 'en' ||
+    payload.language === 'ja' ||
+    payload.language === 'zh' ||
+    payload.language === 'es'
+      ? payload.language
+      : 'fr';
 
   const basePayload = {
     user_id: userId,
-    language: payload.language === 'en' ? 'en' : 'fr',
+    language: safeLanguage,
     notification_email: Boolean(payload.notification_email),
     notification_push: Boolean(payload.notification_push),
     theme: safeTheme,
@@ -302,14 +309,22 @@ export async function updateMemberPreferences(
     .select('id, user_id, language, notification_email, notification_push, theme, created_at, updated_at')
     .single();
 
-  // Rétrocompatibilité si 202612180001 n'est pas encore exécutée (colonne absente ou CHECK ivory/dark)
+  // Rétrocompatibilité si 202612180001 ou 202612210001 n'est pas encore exécutée
   if (error) {
     const msg = error.message.toLowerCase();
-    if (msg.includes('column') || msg.includes('user_preferences_theme_check')) {
+    if (
+      msg.includes('column') ||
+      msg.includes('user_preferences_theme_check') ||
+      msg.includes('user_preferences_language_check')
+    ) {
       const fallbackTheme = safeTheme === 'dark' ? 'dark' : 'ivory';
+      const fallbackLang = safeLanguage === 'en' ? 'en' : 'fr';
       const retry = await supabase
         .from('user_preferences')
-        .upsert({ ...basePayload, theme: fallbackTheme }, { onConflict: 'user_id' })
+        .upsert(
+          { ...basePayload, theme: fallbackTheme, language: fallbackLang },
+          { onConflict: 'user_id' }
+        )
         .select('id, user_id, language, notification_email, notification_push, theme, created_at, updated_at')
         .single();
       data = retry.data;

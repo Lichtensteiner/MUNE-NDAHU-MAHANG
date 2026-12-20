@@ -18,9 +18,11 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "framer-motion": "^15.0.3",
+    "i18next": "^27.2.16",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "react-i18next": "^18.0.4",
     "react-router-dom": "^7.18.8",
     "vite": "^8.3.0",
     "zod": "^4.6.7"

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Download, Smartphone, X } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import {
   shouldShowAutoInstallPromptOnPath,
@@ -15,6 +16,7 @@ const AUTO_PROMPT_DELAY_MS = 1800;
 
 export const PWAInstallPrompt: React.FC = () => {
   const { pathname } = useLocation();
+  const { t } = useTranslation();
   const isOnline = useOnlineStatus();
   const {
     isInstallable,
@@ -96,12 +98,10 @@ export const PWAInstallPrompt: React.FC = () => {
                     Application officielle · C.I.T.R.A.G.
                   </p>
                   <p className="font-serif text-base font-semibold leading-snug text-[#F8F6F0]">
-                    Installer MUNE NDAHU MAHANG
+                    {t('pwa.installTitle')}
                   </p>
                   <p className="text-xs text-[#F8F6F0]/75 leading-relaxed">
-                    {isIOS
-                      ? 'Ajoutez l’application sur votre écran d’accueil Safari pour un accès direct.'
-                      : 'Téléchargez l’application sur votre appareil pour un accès rapide, sans barre d’adresse.'}
+                    {t('pwa.installBody')}
                   </p>
                 </div>
               </div>
@@ -119,11 +119,7 @@ export const PWAInstallPrompt: React.FC = () => {
                     <Download className="w-4 h-4 text-[#A68438] shrink-0" />
                   )}
                   <span>
-                    {installing
-                      ? 'Installation…'
-                      : isIOS
-                        ? 'Comment installer'
-                        : 'Installer maintenant'}
+                    {installing ? t('common.loading') : t('pwa.installBtn')}
                   </span>
                 </button>
                 <button
@@ -131,7 +127,7 @@ export const PWAInstallPrompt: React.FC = () => {
                   onClick={handleDismiss}
                   className="min-h-[42px] px-3.5 py-2 rounded-lg text-xs font-medium text-[#F8F6F0]/75 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/8 transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  Plus tard
+                  {t('pwa.laterBtn')}
                 </button>
               </div>
             </div>

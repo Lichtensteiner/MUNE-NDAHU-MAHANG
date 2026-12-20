@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   ArrowRight,
   Calendar,
@@ -25,6 +26,7 @@ import { PWAInstallButton } from '../components/PWAInstallButton';
 import { TempleMapSection } from '../components/TempleMapSection';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
+import { normalizeLanguageCode } from '../i18n/config';
 import {
   fetchPublishedContents,
   fetchPublishedEvents,
@@ -34,7 +36,17 @@ import {
 import { MEDIA_CATEGORY_LABELS } from '../services/mediaStorageService';
 import { submitSupportRequest } from '../services/platformService';
 import { supabase } from '../services/supabaseClient';
-import type { MediaCategory, MediaItem, SiteContentItem, TempleEvent } from '../types/domain';
+import {
+  fetchPublishedTranslations,
+  resolveTranslatedFields,
+} from '../services/translationService';
+import type {
+  ContentTranslation,
+  MediaCategory,
+  MediaItem,
+  SiteContentItem,
+  TempleEvent,
+} from '../types/domain';
 import { formatGabonDateTime } from '../utils/formatters';
 
 export type PublicPageKey =
@@ -73,6 +85,8 @@ const SECTION_IMAGES = {
 };
 
 export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
+  const { t, i18n } = useTranslation();
+  const activeLang = normalizeLanguageCode(i18n.language);
   const { user, signOut } = useAuth();
   const { isFeatureEnabled, getSetting } = useSiteConfig();
   const [heroAuthError, setHeroAuthError] = useState<string | null>(null);
@@ -86,6 +100,9 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
   const [dynamicContents, setDynamicContents] = useState<SiteContentItem[]>([]);
   const [dynamicEvents, setDynamicEvents] = useState<TempleEvent[]>([]);
   const [dynamicMedia, setDynamicMedia] = useState<MediaItem[]>([]);
+  const [contentTranslations, setContentTranslations] = useState<ContentTranslation[]>([]);
+  const [eventTranslations, setEventTranslations] = useState<ContentTranslation[]>([]);
+  const [mediaTranslations, setMediaTranslations] = useState<ContentTranslation[]>([]);
   const [lightboxItem, setLightboxItem] = useState<{
     title: string;
     subtitle: string;
@@ -159,6 +176,36 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     };
   }, [loadPublishedMediaForPage, page]);
 
+  useEffect(() => {
+    let active = true;
+    if (activeLang === 'fr') {
+      setContentTranslations([]);
+      setEventTranslations([]);
+      setMediaTranslations([]);
+      return;
+    }
+
+    if (dynamicContents.length > 0) {
+      fetchPublishedTranslations('site_content', activeLang).then((rows) => {
+        if (active) setContentTranslations(rows);
+      });
+    }
+    if (dynamicEvents.length > 0) {
+      fetchPublishedTranslations('temple_event', activeLang).then((rows) => {
+        if (active) setEventTranslations(rows);
+      });
+    }
+    if (dynamicMedia.length > 0) {
+      fetchPublishedTranslations('media_item', activeLang).then((rows) => {
+        if (active) setMediaTranslations(rows);
+      });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [activeLang, dynamicContents.length, dynamicEvents.length, dynamicMedia.length]);
+
   if (page === 'accueil') {
     return (
       <div>
@@ -195,10 +242,10 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   <CitragLogo className="w-14 h-14 sm:w-20 sm:h-20 shrink-0" />
                   <div className="text-xs space-y-0.5 min-w-0">
                     <p className="uppercase tracking-widest text-[#A68438] font-medium">
-                      Centre Initiatique Traditionnel « Bwiti »
+                      {t('home.badge')}
                     </p>
                     <p className="text-[#F8F6F0]/85">
-                      Zone d’Estuaire – Ntoum, République Gabonaise
+                      {t('common.location')}
                     </p>
                   </div>
                 </motion.div>
@@ -213,7 +260,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   MUNE NDAHU MAHANG
                 </motion.h1>
                 <p className="text-xs uppercase tracking-widest text-[#F8F6F0]/80">
-                  Institution : C.I.T.R.A.G.
+                  {t('footer.institutionLabel')} C.I.T.R.A.G.
                 </p>
 
                 <motion.p
@@ -223,10 +270,9 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   }}
                   className="font-serif italic text-xl text-[#A68438]"
                 >
-                  {getSetting(
-                    'temple_slogan',
-                    '« Une voie spirituelle, un chemin d’harmonie au cœur du Gabon »'
-                  )}
+                  {activeLang === 'fr'
+                    ? getSetting('temple_slogan', t('home.quote'))
+                    : t('home.quote')}
                 </motion.p>
 
                 <motion.p
@@ -236,9 +282,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   }}
                   className="text-sm sm:text-base text-[#F8F6F0]/85 max-w-xl leading-relaxed"
                 >
-                  Sous l’autorité spirituelle de Papa Eli. Un espace institutionnel d’accueil,
-                  d’information publique validée et d’orientation vers les consultations en présentiel
-                  à Ntoum ou en visioconférence privée.
+                  {t('home.subtitle')}
                 </motion.p>
 
                 <motion.div
@@ -253,7 +297,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                       to="/temple"
                       className="inline-flex items-center gap-2 px-5 py-3 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
                     >
-                      Découvrir le temple
+                      {t('home.ctaTemple')}
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                     <Link
@@ -261,7 +305,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                       className="inline-flex items-center gap-2 px-5 py-3 text-xs font-medium border border-[#F8F6F0]/30 text-[#F8F6F0] rounded-md hover:bg-[#F8F6F0]/10 transition-colors"
                     >
                       <Compass className="w-3.5 h-3.5 text-[#A68438]" />
-                      Accompagnement &amp; consultations
+                      {t('home.ctaConsult')}
                     </Link>
                     <PWAInstallButton variant="hero" />
                   </div>
@@ -588,11 +632,22 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
         const safeUrl = sanitizeMediaOrLocalUrl(m.media_url);
         if (!safeUrl) return null;
         const catKey = m.category as MediaCategory | null | undefined;
+        const resolved = resolveTranslatedFields(
+          {
+            id: m.id,
+            title: m.title,
+            subtitle: m.subtitle,
+            body: m.description ?? null,
+          },
+          'media_item',
+          mediaTranslations,
+          activeLang
+        );
         return {
           id: m.id,
-          title: m.title,
-          subtitle: m.description ?? m.subtitle ?? 'Média publié par l’administration',
-          altText: m.alt_text?.trim() || m.title,
+          title: resolved.title,
+          subtitle: resolved.body ?? resolved.subtitle ?? t('publicPages.galleryAdminFallback'),
+          altText: m.alt_text?.trim() || resolved.title,
           categoryLabel: catKey ? MEDIA_CATEGORY_LABELS[catKey] : undefined,
           publishedAt: m.published_at ?? m.created_at,
           type: 'img',
@@ -607,7 +662,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       return (
         <div className="max-w-4xl mx-auto px-4 sm:px-8 py-12">
           <div className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-8 text-sm text-[#5C4033]">
-            La galerie photographique est momentanément désactivée par l’administration.
+            {t('publicPages.galleryDisabled')}
           </div>
         </div>
       );
@@ -616,12 +671,12 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     return (
       <div className="max-w-7xl mx-auto px-4 sm:px-8 py-12 space-y-8">
         <div>
-          <p className="text-xs uppercase tracking-widest text-[#A68438]">Médiathèque · Galerie photographique</p>
+          <p className="text-xs uppercase tracking-widest text-[#A68438]">{t('publicPages.galleryKicker')}</p>
           <h1 className="mt-2 text-3xl sm:text-4xl font-serif font-semibold text-[#111411]">
-            Galerie officielle du C.I.T.R.A.G.
+            {t('publicPages.galleryTitle')}
           </h1>
           <p className="mt-2 text-sm text-[#5C4033]">
-            Cliquez sur une photographie pour l’ouvrir en plein format. Aucune scène rituelle n’est publiée sans autorisation.
+            {t('publicPages.gallerySubtitle')}
           </p>
         </div>
 
@@ -703,7 +758,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   <button
                     type="button"
                     onClick={() => setLightboxItem(null)}
-                    aria-label="Fermer l’aperçu"
+                    aria-label={t('publicPages.closePreview')}
                     className="p-2 rounded-md hover:bg-[#1B4332]/40 cursor-pointer shrink-0"
                   >
                     <X className="w-4 h-4" />
@@ -744,9 +799,9 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
             </ParallaxFrame>
             <div className="absolute inset-0 bg-gradient-to-t from-[#111411] via-[#111411]/55 to-transparent flex items-end p-5 sm:p-8">
               <div className="min-w-0">
-                <p className="text-xs uppercase tracking-widest text-[#A68438]">Localisation &amp; Accueil</p>
+                <p className="text-xs uppercase tracking-widest text-[#A68438]">{t('publicPages.contactKicker')}</p>
                 <h1 className="mt-1 text-2xl sm:text-4xl font-serif font-semibold break-words">
-                  Contacter MUNE NDAHU MAHANG
+                  {t('publicPages.contactTitle')}
                 </h1>
               </div>
             </div>
@@ -781,16 +836,16 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           </div>
 
           <div className="lg:col-span-7 bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 sm:p-8 space-y-5">
-            <h2 className="text-2xl font-serif font-semibold text-[#111411]">Formulaire de contact</h2>
+            <h2 className="text-2xl font-serif font-semibold text-[#111411]">{t('publicPages.contactFormTitle')}</h2>
             {!isFeatureEnabled('contact_form') ? (
               <p className="text-xs text-[#5C4033]">
-                Le formulaire de contact en ligne est momentanément suspendu par l’administration.
+                {t('publicPages.contactDisabled')}
               </p>
             ) : contactSent ? (
               <div className="p-4 bg-[#EFECE4] rounded-md text-sm text-[#1B4332] space-y-2">
-                <p className="font-medium">Votre message d’information a bien été enregistré pour examen par l’accueil du temple.</p>
+                <p className="font-medium">{t('publicPages.contactSent')}</p>
                 <button type="button" onClick={() => setContactSent(false)} className="text-xs underline cursor-pointer">
-                  Envoyer une autre demande
+                  {t('publicPages.contactSend')}
                 </button>
               </div>
             ) : (
@@ -824,19 +879,19 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               >
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-[#5C4033] mb-1">Nom complet</label>
+                    <label className="block text-xs font-medium text-[#5C4033] mb-1">{t('publicPages.contactName')}</label>
                     <input
                       type="text"
                       required
                       maxLength={120}
                       value={contactName}
                       onChange={(e) => setContactName(e.target.value)}
-                      placeholder="Votre nom"
+                      placeholder={t('publicPages.contactName')}
                       className="w-full px-3 py-2 border border-[#DFDAD0] rounded-md bg-[#F8F6F0] text-[#111411]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#5C4033] mb-1">Adresse e-mail</label>
+                    <label className="block text-xs font-medium text-[#5C4033] mb-1">{t('publicPages.contactEmail')}</label>
                     <input
                       type="email"
                       required
@@ -849,14 +904,14 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#5C4033] mb-1">Message</label>
+                  <label className="block text-xs font-medium text-[#5C4033] mb-1">{t('publicPages.contactMessage')}</label>
                   <textarea
                     rows={4}
                     required
                     maxLength={3000}
                     value={contactMessage}
                     onChange={(e) => setContactMessage(e.target.value)}
-                    placeholder="Votre demande d’information générale..."
+                    placeholder={t('publicPages.contactMessage')}
                     className="w-full px-3 py-2 border border-[#DFDAD0] rounded-md bg-[#F8F6F0] text-[#111411]"
                   />
                 </div>
@@ -869,7 +924,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] cursor-pointer disabled:opacity-50"
                 >
                   <Mail className="w-3.5 h-3.5" />
-                  {contactSubmitting ? 'Envoi…' : 'Envoyer le message'}
+                  {contactSubmitting ? t('publicPages.contactSending') : t('publicPages.contactSend')}
                 </button>
               </form>
             )}
@@ -1123,6 +1178,17 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {dynamicContents.map((item) => {
             const safeImg = sanitizeMediaOrLocalUrl(item.image_url);
+            const resolved = resolveTranslatedFields(
+              {
+                id: item.id,
+                title: item.title,
+                subtitle: item.subtitle,
+                body: item.body,
+              },
+              'site_content',
+              contentTranslations,
+              activeLang
+            );
             return (
               <article
                 key={item.id}
@@ -1132,23 +1198,23 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   <div className="aspect-[16/9] bg-[#111411] overflow-hidden">
                     <img
                       src={safeImg}
-                      alt={item.title}
+                      alt={resolved.title}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   </div>
                 )}
                 <div className="p-6 space-y-2">
-                  {item.subtitle && (
+                  {resolved.subtitle && (
                     <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
-                      {item.subtitle}
+                      {resolved.subtitle}
                     </p>
                   )}
                   <h2 className="text-xl font-serif font-semibold text-[#111411]">
-                    {item.title}
+                    {resolved.title}
                   </h2>
                   <p className="text-xs sm:text-sm text-[#5C4033] leading-relaxed whitespace-pre-line">
-                    {item.body}
+                    {resolved.body}
                   </p>
                 </div>
               </article>
@@ -1160,24 +1226,37 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       {dynamicEvents.length > 0 && (
         <div className="space-y-4">
           <h2 className="text-2xl font-serif font-semibold text-[#111411]">
-            Dates publiées au calendrier
+            {t('publicPages.calendarTitle')}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {dynamicEvents.map((ev) => (
-              <div
-                key={ev.id}
-                className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 space-y-2"
-              >
-                <p className="text-xs font-medium text-[#A68438] tabular-nums">
-                  {formatGabonDateTime(ev.event_date)}
-                </p>
-                <h3 className="text-xl font-serif font-semibold text-[#111411]">{ev.title}</h3>
-                <p className="text-xs text-[#5C4033]">{ev.location}</p>
-                <p className="text-xs sm:text-sm text-[#5C4033] leading-relaxed pt-1">
-                  {ev.description}
-                </p>
-              </div>
-            ))}
+            {dynamicEvents.map((ev) => {
+              const resolved = resolveTranslatedFields(
+                {
+                  id: ev.id,
+                  title: ev.title,
+                  subtitle: ev.location,
+                  body: ev.description,
+                },
+                'temple_event',
+                eventTranslations,
+                activeLang
+              );
+              return (
+                <div
+                  key={ev.id}
+                  className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 space-y-2"
+                >
+                  <p className="text-xs font-medium text-[#A68438] tabular-nums">
+                    {formatGabonDateTime(ev.event_date)}
+                  </p>
+                  <h3 className="text-xl font-serif font-semibold text-[#111411]">{resolved.title}</h3>
+                  <p className="text-xs text-[#5C4033]">{resolved.subtitle ?? ev.location}</p>
+                  <p className="text-xs sm:text-sm text-[#5C4033] leading-relaxed pt-1">
+                    {resolved.body ?? ev.description}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

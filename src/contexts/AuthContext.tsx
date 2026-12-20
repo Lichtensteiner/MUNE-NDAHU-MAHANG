@@ -1,8 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { signOutUser } from '../services/authService';
+import { triggerAdminLoginNotification } from '../services/loginNotificationService';
 import { fetchMemberBundle } from '../services/memberService';
 import { supabase } from '../services/supabaseClient';
+import { normalizeLanguageCode, switchAppLanguage } from '../i18n/config';
 import { useTheme } from './ThemeContext';
 import type {
   AppRole,
@@ -75,6 +77,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (nextBundle.preferences?.theme) {
           setThemeMode(nextBundle.preferences.theme);
         }
+        if (nextBundle.preferences?.id && nextBundle.preferences?.language) {
+          const savedLang = normalizeLanguageCode(nextBundle.preferences.language);
+          void switchAppLanguage(savedLang);
+        }
       } catch {
         // Conservation silencieuse de l'état de session même en cas d'erreur transitoire réseau
       } finally {
@@ -102,11 +108,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       void loadBundleForUser(initialSession?.user ?? null);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
       if (!mounted) return;
       setSession(nextSession);
       setLoading(false);
       void loadBundleForUser(nextSession?.user ?? null);
+      if (event === 'SIGNED_IN' && nextSession?.user) {
+        const provider =
+          typeof nextSession.user.app_metadata?.provider === 'string'
+            ? nextSession.user.app_metadata.provider.toLowerCase()
+            : 'email';
+        void triggerAdminLoginNotification(
+          nextSession,
+          provider === 'google' ? 'oauth_login' : 'login'
+        );
+      }
     });
 
     return () => {

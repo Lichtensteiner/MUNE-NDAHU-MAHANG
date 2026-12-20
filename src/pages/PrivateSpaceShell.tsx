@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { Lock, ShieldCheck, User } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -8,13 +9,14 @@ interface PrivateSpaceShellProps {
 }
 
 export const PrivateSpaceShell: React.FC<PrivateSpaceShellProps> = ({ space }) => {
+  const { t } = useTranslation();
   const { profile, roles, migrationPending } = useAuth();
 
   const labels = {
-    client: 'MUNE NDAHU MAHANG · Espace Membre',
-    patient: 'MUNE NDAHU MAHANG · Espace Patient Confidentiel',
-    video: 'MUNE NDAHU MAHANG · Consultation en Visioconférence',
-    admin: 'MUNE NDAHU MAHANG · Espace Responsable Spirituel & Administration',
+    client: t('spaces.memberTitle'),
+    patient: t('spaces.patientTitle'),
+    video: t('spaces.videoTitle'),
+    admin: t('spaces.adminTitle'),
   };
 
   return (
@@ -22,7 +24,7 @@ export const PrivateSpaceShell: React.FC<PrivateSpaceShellProps> = ({ space }) =
       <div className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 sm:p-8 space-y-5">
         <div className="inline-flex items-center gap-2 text-xs text-[#1B4332] font-medium">
           <Lock className="w-4 h-4" />
-          <span>Accès privé authentifié · Contrôle RBAC actif</span>
+          <span>{t('spaces.privateAuthBadge')}</span>
         </div>
 
         <h1 className="text-3xl font-serif font-semibold text-[#111411]">{labels[space]}</h1>
@@ -31,16 +33,16 @@ export const PrivateSpaceShell: React.FC<PrivateSpaceShellProps> = ({ space }) =
           <div className="flex items-center gap-2.5">
             <User className="w-4 h-4 text-[#1B4332]" />
             <span>
-              Connecté en tant que{' '}
-              <strong className="text-[#111411]">{profile?.email ?? 'Compte vérifié'}</strong> ·
-              Rôles actifs : <strong className="text-[#111411]">{roles.join(', ')}</strong>
+              {t('spaces.connectedAs')}{' '}
+              <strong className="text-[#111411]">{profile?.email ?? '—'}</strong> ·{' '}
+              {t('spaces.activeRoles')} : <strong className="text-[#111411]">{roles.join(', ')}</strong>
             </span>
           </div>
           <Link
             to="/espace-client"
             className="text-[#1B4332] font-medium hover:underline"
           >
-            Revenir à Mon espace membre →
+            {t('spaces.backToMember')}
           </Link>
         </div>
 

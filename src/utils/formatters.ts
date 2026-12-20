@@ -1,14 +1,21 @@
-export function formatXafAmount(amount: number | null | undefined): string {
+import i18n, { getActiveIntlLocale } from '../i18n/config';
+
+export function formatXafAmount(
+  amount: number | null | undefined,
+  lang?: string
+): string {
   if (amount === null || amount === undefined || Number.isNaN(amount)) {
-    return 'Tarif à valider par Papa Eli';
+    return i18n.t('common.feeToValidate');
   }
-  return `${new Intl.NumberFormat('fr-FR').format(amount)} FCFA`;
+  const locale = getActiveIntlLocale(lang);
+  return `${new Intl.NumberFormat(locale).format(amount)} FCFA`;
 }
 
-export function formatGabonDateTime(isoDate: string): string {
+export function formatGabonDateTime(isoDate: string, lang?: string): string {
   const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return 'Date à confirmer';
-  return new Intl.DateTimeFormat('fr-FR', {
+  if (Number.isNaN(date.getTime())) return i18n.t('common.dateToConfirm');
+  const locale = getActiveIntlLocale(lang);
+  return new Intl.DateTimeFormat(locale, {
     dateStyle: 'medium',
     timeStyle: 'short',
     timeZone: 'Africa/Libreville',
