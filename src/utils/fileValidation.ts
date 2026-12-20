@@ -243,18 +243,43 @@ export function buildOrganizedMediaPath(
   return `media/${year}/${month}/${safeCategory}/${slug}-${shortId}${safeExt}`;
 }
 
+const EXTENSION_TO_MIME: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.pdf': 'application/pdf',
+};
+
+/**
+ * Certains sélecteurs photo Android (content://) retournent parfois un `file.type` vide.
+ * On déduit alors le type MIME attendu uniquement depuis une extension autorisée ;
+ * la validation binaire (magic bytes) reste systématiquement exigée derrière.
+ */
+export function resolveMimeTypeForUpload(fileName: string, rawMimeType: string): string {
+  const trimmed = rawMimeType.trim().toLowerCase();
+  if (trimmed === 'image/jpg') return 'image/jpeg';
+  if (trimmed) return trimmed;
+  const ext = getExtension(fileName);
+  return EXTENSION_TO_MIME[ext] ?? '';
+}
+
 export async function validateBrowserFileForUpload(
   bucket: SecureBucketId,
   file: File
-): Promise<{ ok: true; safeExtension: string } | { ok: false; reason: string }> {
+): Promise<{ ok: true; safeExtension: string; resolvedMimeType: string } | { ok: false; reason: string }> {
+  const resolvedMimeType = resolveMimeTypeForUpload(file.name, file.type);
   const headerBuf = await file.slice(0, 16).arrayBuffer();
   const result = validateUploadMetadata({
     bucket,
     fileName: file.name,
-    mimeType: file.type,
+    mimeType: resolvedMimeType,
     sizeBytes: file.size,
     headerBytes: new Uint8Array(headerBuf),
   });
   if (!result.ok) return result;
-  return { ok: true, safeExtension: result.extension };
+  return { ok: true, safeExtension: result.extension, resolvedMimeType };
 }

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { signOutUser } from '../services/authService';
 import { triggerAdminLoginNotification } from '../services/loginNotificationService';
@@ -59,20 +59,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [memberLoading, setMemberLoading] = useState<boolean>(false);
   const [rolesLoaded, setRolesLoaded] = useState<boolean>(!supabase);
   const { setThemeMode } = useTheme();
+  const loadedUserIdRef = useRef<string | null>(null);
+  const bundleRequestIdRef = useRef<number>(0);
 
   const loadBundleForUser = useCallback(
-    async (activeUser: User | null) => {
+    async (activeUser: User | null, options?: { background?: boolean }) => {
+      const requestId = ++bundleRequestIdRef.current;
+
       if (!activeUser) {
+        loadedUserIdRef.current = null;
         setBundle(null);
         setMemberLoading(false);
         setRolesLoaded(true);
         return;
       }
 
-      setMemberLoading(true);
-      setRolesLoaded(false);
+      const isSameUserAlreadyLoaded = loadedUserIdRef.current === activeUser.id;
+      const runSilently = Boolean(options?.background && isSameUserAlreadyLoaded);
+
+      // Ne jamais réinitialiser rolesLoaded lors d'un rafraîchissement d'arrière-plan
+      // (ex: retour depuis la galerie photo Android déclenchant visibilitychange / TOKEN_REFRESHED),
+      // afin d'éviter le démontage de ProtectedRoute et la perte des formulaires ouverts.
+      if (!runSilently) {
+        setMemberLoading(true);
+        if (!isSameUserAlreadyLoaded) {
+          setRolesLoaded(false);
+        }
+      }
+
       try {
         const nextBundle = await fetchMemberBundle(activeUser);
+        if (requestId !== bundleRequestIdRef.current) return;
+        loadedUserIdRef.current = activeUser.id;
         setBundle(nextBundle);
         if (nextBundle.preferences?.theme) {
           setThemeMode(nextBundle.preferences.theme);
@@ -84,8 +102,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch {
         // Conservation silencieuse de l'état de session même en cas d'erreur transitoire réseau
       } finally {
-        setMemberLoading(false);
-        setRolesLoaded(true);
+        if (requestId === bundleRequestIdRef.current) {
+          if (!runSilently) {
+            setMemberLoading(false);
+          }
+          setRolesLoaded(true);
+        }
       }
     },
     [setThemeMode]
@@ -112,8 +134,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!mounted) return;
       setSession(nextSession);
       setLoading(false);
-      void loadBundleForUser(nextSession?.user ?? null);
-      if (event === 'SIGNED_IN' && nextSession?.user) {
+
+      const nextUser = nextSession?.user ?? null;
+      const isSameLoadedUser = Boolean(nextUser && loadedUserIdRef.current === nextUser.id);
+
+      // TOKEN_REFRESHED ou SIGNED_IN émis au retour en premier plan pour le même utilisateur :
+      // actualisation silencieuse sans démonter la page active.
+      if (event === 'SIGNED_OUT' || !nextUser) {
+        void loadBundleForUser(null);
+      } else if (event === 'TOKEN_REFRESHED' && isSameLoadedUser) {
+        // Le jeton d'accès a été renouvelé silencieusement : aucun rechargement bloquant requis.
+      } else {
+        void loadBundleForUser(nextUser, { background: isSameLoadedUser });
+      }
+
+      if (event === 'SIGNED_IN' && nextSession?.user && !isSameLoadedUser) {
         const provider =
           typeof nextSession.user.app_metadata?.provider === 'string'
             ? nextSession.user.app_metadata.provider.toLowerCase()

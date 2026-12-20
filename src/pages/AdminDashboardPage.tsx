@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -110,26 +110,34 @@ import type {
 } from '../types/domain';
 import { formatFileSize } from '../utils/fileValidation';
 import { formatGabonDateTime } from '../utils/formatters';
+import {
+  ADMIN_SECTION_STORAGE_KEY,
+  resolveRestoredAdminSection,
+} from '../utils/mediaDraftStorage';
 
-type AdminSection =
-  | 'overview'
-  | 'members'
-  | 'patients'
-  | 'responsibles'
-  | 'editors'
-  | 'events'
-  | 'media'
-  | 'contents'
-  | 'appointments'
-  | 'support'
-  | 'notifications'
-  | 'tasks'
-  | 'site_sections'
-  | 'reports'
-  | 'audit'
-  | 'translations'
-  | 'settings'
-  | 'security';
+const VALID_ADMIN_SECTIONS = [
+  'overview',
+  'members',
+  'patients',
+  'responsibles',
+  'editors',
+  'events',
+  'media',
+  'contents',
+  'appointments',
+  'support',
+  'notifications',
+  'tasks',
+  'site_sections',
+  'reports',
+  'audit',
+  'translations',
+  'settings',
+  'security',
+] as const;
+
+type AdminSection = (typeof VALID_ADMIN_SECTIONS)[number];
+
 
 const CATEGORY_LABELS: Record<ContentCategory, string> = {
   news: 'Actualité',
@@ -302,6 +310,7 @@ interface SidebarNavItem {
 
 export const AdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { t } = useTranslation();
   const { user, profile, roles, refreshMemberData, signOut } = useAuth();
   const { refreshSiteConfig } = useSiteConfig();
@@ -310,7 +319,33 @@ export const AdminDashboardPage: React.FC = () => {
   const isResponsible = roles.includes('responsible');
   const isEditor = roles.includes('editor');
 
-  const [activeSection, setActiveSection] = useState<AdminSection>('overview');
+  const [activeSection, setActiveSection] = useState<AdminSection>(() => {
+    const fromUrl = searchParams.get('section');
+    let fromStorage: string | null = null;
+    try {
+      fromStorage = window.sessionStorage.getItem(ADMIN_SECTION_STORAGE_KEY);
+    } catch {
+      fromStorage = null;
+    }
+    return resolveRestoredAdminSection(
+      fromUrl,
+      fromStorage,
+      VALID_ADMIN_SECTIONS
+    ) as AdminSection;
+  });
+
+  const didMirrorInitialSectionRef = useRef(false);
+  // Si la section a été restaurée depuis sessionStorage sans query param, refléter dans l'URL une seule fois
+  useEffect(() => {
+    if (didMirrorInitialSectionRef.current) return;
+    didMirrorInitialSectionRef.current = true;
+    const urlSection = searchParams.get('section');
+    if (activeSection !== 'overview' && urlSection !== activeSection) {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set('section', activeSection);
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [activeSection, searchParams, setSearchParams]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
@@ -702,14 +737,31 @@ export const AdminDashboardPage: React.FC = () => {
   if (!user) return null;
 
   const navigateToSection = (section: string) => {
-    setActiveSection(section as AdminSection);
+    const nextSection = resolveRestoredAdminSection(
+      section,
+      null,
+      VALID_ADMIN_SECTIONS
+    ) as AdminSection;
+    setActiveSection(nextSection);
+    try {
+      window.sessionStorage.setItem(ADMIN_SECTION_STORAGE_KEY, nextSection);
+    } catch {
+      // ignore storage errors
+    }
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextSection === 'overview') {
+      nextParams.delete('section');
+    } else {
+      nextParams.set('section', nextSection);
+    }
+    setSearchParams(nextParams, { replace: true });
     setConfirmDeleteId(null);
     setFeedback(null);
     setMobileMenuOpen(false);
     setSearchFocused(false);
-    if (section === 'site_sections') {
+    if (nextSection === 'site_sections') {
       setContentCategory('page_section');
-    } else if (section === 'contents' && (contentCategory === 'page_section' || contentCategory === 'service')) {
+    } else if (nextSection === 'contents' && (contentCategory === 'page_section' || contentCategory === 'service')) {
       setContentCategory('news');
     }
   };

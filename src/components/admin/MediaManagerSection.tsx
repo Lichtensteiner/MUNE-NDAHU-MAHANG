@@ -45,6 +45,11 @@ import {
   validateBrowserFileForUpload,
 } from '../../utils/fileValidation';
 import { formatGabonDateTime } from '../../utils/formatters';
+import {
+  clearMediaFormDraft,
+  loadMediaFormDraft,
+  saveMediaFormDraft,
+} from '../../utils/mediaDraftStorage';
 
 interface MediaManagerSectionProps {
   adminId: string;
@@ -93,6 +98,11 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
   const [uploadProgress, setUploadProgress] = useState<UploadProgressInfo | null>(null);
   const [uploadStage, setUploadStage] = useState<string>('');
   const [fileError, setFileError] = useState<string | null>(null);
+  const [restoredFileHint, setRestoredFileHint] = useState<string | null>(null);
+  const draftHydratedRef = useRef(false);
+  const pendingEditingItemIdRef = useRef<string | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const coverPreviewUrlRef = useRef<string | null>(null);
 
   // Filtres, tri, vue et sélection
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -120,18 +130,110 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
   }, [loadStorageUsage, media.length]);
 
   useEffect(() => {
+    previewUrlRef.current = previewUrl;
+  }, [previewUrl]);
+
+  useEffect(() => {
+    coverPreviewUrlRef.current = coverPreviewUrl;
+  }, [coverPreviewUrl]);
+
+  // Nettoyage uniquement au démontage réel du composant (ne jamais avorter un upload
+  // ou révoquer une prévisualisation lors d'un simple changement d'image).
+  useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      if (coverPreviewUrlRef.current) URL.revokeObjectURL(coverPreviewUrlRef.current);
       abortControllerRef.current?.abort();
     };
-  }, [previewUrl, coverPreviewUrl]);
+  }, []);
+
+  // Restauration automatique du brouillon si Android a suspendu/recréé la PWA
+  useEffect(() => {
+    if (draftHydratedRef.current) return;
+    draftHydratedRef.current = true;
+    const saved = loadMediaFormDraft(adminId);
+    if (!saved || !saved.formOpen) return;
+
+    setTitle(saved.title);
+    setDescription(saved.description);
+    setCategory(saved.category);
+    setMediaType(saved.mediaType);
+    setPublishedAt(saved.publishedAt);
+    setStatus(saved.status);
+    setAltText(saved.altText);
+    setDisplayOrder(saved.displayOrder);
+    if (saved.editingItemId) {
+      pendingEditingItemIdRef.current = saved.editingItemId;
+      const match = media.find((m) => m.id === saved.editingItemId) ?? null;
+      if (match) {
+        pendingEditingItemIdRef.current = null;
+        setEditingItem(match);
+      }
+    }
+    setFormOpen(true);
+    if (saved.lastSelectedFileName) {
+      setRestoredFileHint(
+        `Brouillon restauré après mise en arrière-plan. Si l’aperçu n’est plus affiché, veuillez resélectionner « ${saved.lastSelectedFileName} » depuis votre appareil.`
+      );
+    }
+  }, [adminId, media]);
+
+  // Sauvegarde continue des métadonnées du formulaire tant que la modale est ouverte
+  useEffect(() => {
+    if (!draftHydratedRef.current) return;
+    if (!formOpen && !editingItem) return;
+    saveMediaFormDraft(adminId, {
+      formOpen: true,
+      editingItemId: editingItem?.id ?? pendingEditingItemIdRef.current,
+      title,
+      description,
+      category,
+      mediaType,
+      publishedAt,
+      status,
+      altText,
+      displayOrder,
+      lastSelectedFileName: selectedFile?.name ?? null,
+      lastSelectedFileSize: selectedFile?.size ?? null,
+    });
+  }, [
+    adminId,
+    altText,
+    category,
+    description,
+    displayOrder,
+    editingItem,
+    formOpen,
+    mediaType,
+    publishedAt,
+    selectedFile,
+    status,
+    title,
+  ]);
+
+  // Si un brouillon d'édition a été restauré avant le chargement asynchrone de `media`
+  useEffect(() => {
+    if (!formOpen || editingItem || !pendingEditingItemIdRef.current) return;
+    const match = media.find((m) => m.id === pendingEditingItemIdRef.current);
+    if (match) {
+      pendingEditingItemIdRef.current = null;
+      setEditingItem(match);
+    }
+  }, [editingItem, formOpen, media]);
 
   const resetForm = useCallback(() => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    if (coverPreviewUrlRef.current) {
+      URL.revokeObjectURL(coverPreviewUrlRef.current);
+      coverPreviewUrlRef.current = null;
+    }
+    clearMediaFormDraft(adminId);
+    pendingEditingItemIdRef.current = null;
     setEditingItem(null);
     setSelectedFile(null);
     setPreviewUrl(null);
@@ -148,10 +250,11 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
     setUploadProgress(null);
     setUploadStage('');
     setFileError(null);
+    setRestoredFileHint(null);
     setUploading(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (coverInputRef.current) coverInputRef.current.value = '';
-  }, [coverPreviewUrl, previewUrl]);
+  }, [adminId]);
 
   useEffect(() => {
     if (!formOpen && !editingItem && !confirmDeleteItems) return;
@@ -194,16 +297,20 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
 
   const handleIncomingFile = async (file: File) => {
     setFileError(null);
+    setRestoredFileHint(null);
     const check = await validateBrowserFileForUpload('public-media', file);
     if (!check.ok) {
       setFileError(check.reason);
       return;
     }
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
     const nextUrl = URL.createObjectURL(file);
+    previewUrlRef.current = nextUrl;
     setSelectedFile(file);
     setPreviewUrl(nextUrl);
-    const inferred = inferMediaKindFromMime(file.type);
+    const inferred = inferMediaKindFromMime(check.resolvedMimeType);
     setMediaType(inferred);
     if (!title.trim()) {
       const cleaned = file.name
@@ -221,18 +328,22 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
 
   const handleIncomingCover = async (file: File) => {
     setFileError(null);
-    if (!file.type.startsWith('image/')) {
-      setFileError('L’image de couverture doit être une image JPG, PNG, WEBP ou GIF.');
-      return;
-    }
     const check = await validateBrowserFileForUpload('public-media', file);
     if (!check.ok) {
       setFileError(check.reason);
       return;
     }
-    if (coverPreviewUrl) URL.revokeObjectURL(coverPreviewUrl);
+    if (!check.resolvedMimeType.startsWith('image/')) {
+      setFileError('L’image de couverture doit être une image JPG, PNG, WEBP ou GIF.');
+      return;
+    }
+    if (coverPreviewUrlRef.current) {
+      URL.revokeObjectURL(coverPreviewUrlRef.current);
+    }
+    const nextCoverUrl = URL.createObjectURL(file);
+    coverPreviewUrlRef.current = nextCoverUrl;
     setSelectedCoverFile(file);
-    setCoverPreviewUrl(URL.createObjectURL(file));
+    setCoverPreviewUrl(nextCoverUrl);
   };
 
   const handleCancelUpload = () => {
@@ -601,8 +712,11 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
               type="file"
               accept={ACCEPTED_MEDIA_TYPES}
               className="hidden"
+              onClick={(e) => e.stopPropagation()}
               onChange={(e) => {
-                const file = e.target.files?.[0];
+                const file = e.target.files?.[0] ?? null;
+                // Permettre de resélectionner exactement le même fichier après annulation ou erreur
+                e.target.value = '';
                 if (file) void handleIncomingFile(file);
               }}
             />
@@ -624,7 +738,11 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
               <button
                 type="button"
                 disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  fileInputRef.current?.click();
+                }}
                 className="inline-flex items-center gap-2 px-4 py-2 min-h-[38px] rounded-md border border-[#1B4332] text-[#1B4332] dark:text-[#A68438] dark:border-[#A68438]/60 hover:bg-[#1B4332] hover:text-[#F8F6F0] font-medium transition-colors cursor-pointer disabled:opacity-50"
               >
                 <UploadCloud className="w-3.5 h-3.5" />
@@ -640,6 +758,7 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                     <img
                       src={previewUrl ?? editingItem?.media_url}
                       alt={altText || title || 'Aperçu'}
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   ) : mediaType === 'video' ? (
@@ -674,6 +793,13 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
               </div>
             )}
           </div>
+
+          {restoredFileHint && !selectedFile && (
+            <div className="p-3 rounded-lg border border-[#A68438]/45 bg-[#A68438]/10 text-[#5C4033] dark:text-[#E2C275] flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#A68438]" />
+              <span>{restoredFileHint}</span>
+            </div>
+          )}
 
           {fileError && (
             <div className="p-3 rounded-lg border border-[#8B261D]/45 bg-[#EFECE4] dark:bg-[#231616] text-[#8B261D] dark:text-[#FCA5A5] flex items-start gap-2">
@@ -806,15 +932,21 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
                 type="file"
                 accept={ACCEPTED_COVER_TYPES}
                 className="hidden"
+                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
+                  const f = e.target.files?.[0] ?? null;
+                  e.target.value = '';
                   if (f) void handleIncomingCover(f);
                 }}
               />
               <button
                 type="button"
                 disabled={uploading}
-                onClick={() => coverInputRef.current?.click()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  coverInputRef.current?.click();
+                }}
                 className="px-3.5 py-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] hover:border-[#A68438] text-[#111411] dark:text-[#F8F6F0] font-medium cursor-pointer shrink-0"
               >
                 Choisir une couverture

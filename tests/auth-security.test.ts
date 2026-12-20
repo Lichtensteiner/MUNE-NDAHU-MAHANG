@@ -42,8 +42,15 @@ import {
   buildOrganizedMediaPath,
   buildSafeStorageObjectPath,
   formatFileSize,
+  resolveMimeTypeForUpload,
   validateUploadMetadata,
 } from '../src/utils/fileValidation';
+import {
+  MEDIA_DRAFT_TTL_MS,
+  buildMediaDraftStorageKey,
+  isValidMediaFormDraft,
+  resolveRestoredAdminSection,
+} from '../src/utils/mediaDraftStorage';
 import {
   buildMediaCategoryBreakdown,
   buildTimeSeriesFromDates,
@@ -1204,7 +1211,120 @@ function runTests() {
     );
   }
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS & I18N TESTS PASSED (25/25)');
+  // 26. Correctif Android PWA (retour galerie photo sans redirection ni perte du formulaire)
+  assert.equal(resolveMimeTypeForUpload('photo.jpg', ''), 'image/jpeg');
+  assert.equal(resolveMimeTypeForUpload('photo.JPG', 'image/jpg'), 'image/jpeg');
+  assert.equal(resolveMimeTypeForUpload('photo.png', ''), 'image/png');
+  assert.equal(resolveMimeTypeForUpload('photo.webp', ''), 'image/webp');
+  assert.equal(resolveMimeTypeForUpload('script.exe', ''), '', 'Extension interdite ne doit jamais être inférée');
+
+  // JPG / PNG / WEBP magic bytes avec grande taille autorisée (< 10 Mo)
+  const webpMagic = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50,
+  ]);
+  assert.equal(
+    validateUploadMetadata({
+      bucket: 'public-media',
+      fileName: 'haute-res.webp',
+      mimeType: resolveMimeTypeForUpload('haute-res.webp', ''),
+      sizeBytes: 9 * 1024 * 1024,
+      headerBytes: webpMagic,
+    }).ok,
+    true
+  );
+
+  assert.equal(
+    resolveRestoredAdminSection('media', 'overview', ['overview', 'media', 'settings']),
+    'media'
+  );
+  assert.equal(
+    resolveRestoredAdminSection(null, 'media', ['overview', 'media', 'settings']),
+    'media'
+  );
+  assert.equal(
+    resolveRestoredAdminSection('invalid_section', 'also_invalid', ['overview', 'media']),
+    'overview'
+  );
+
+  const draftNow = 1_766_200_000_000;
+  assert.ok(buildMediaDraftStorageKey('admin-1').includes('admin-1'));
+  assert.equal(
+    isValidMediaFormDraft(
+      {
+        formOpen: true,
+        editingItemId: null,
+        title: 'Photo test Android',
+        description: 'Description sauvegardée',
+        category: 'galerie_photo',
+        mediaType: 'photo',
+        publishedAt: '2026-12-20T12:00',
+        status: 'draft',
+        altText: 'Texte alt',
+        displayOrder: '0',
+        lastSelectedFileName: 'IMG_2026.jpg',
+        lastSelectedFileSize: 2048000,
+        updatedAt: draftNow - 1000,
+      },
+      draftNow
+    ),
+    true
+  );
+  assert.equal(
+    isValidMediaFormDraft(
+      {
+        formOpen: true,
+        editingItemId: null,
+        title: 'Expiré',
+        description: '',
+        category: 'galerie_photo',
+        mediaType: 'photo',
+        publishedAt: '',
+        status: 'draft',
+        altText: '',
+        displayOrder: '0',
+        lastSelectedFileName: null,
+        lastSelectedFileSize: null,
+        updatedAt: draftNow - MEDIA_DRAFT_TTL_MS - 1,
+      },
+      draftNow
+    ),
+    false
+  );
+
+  const authCtxContent = fs.readFileSync(
+    path.join(rootDir, 'src/contexts/AuthContext.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    authCtxContent.includes('loadedUserIdRef') &&
+      authCtxContent.includes("event === 'TOKEN_REFRESHED' && isSameLoadedUser"),
+    'AuthContext doit ignorer le démontage bloquant sur TOKEN_REFRESHED pour le même utilisateur'
+  );
+
+  const protectedRouteContent = fs.readFileSync(
+    path.join(rootDir, 'src/routes/ProtectedRoute.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    protectedRouteContent.includes('if (loading || (user && !rolesLoaded))') &&
+      protectedRouteContent.includes('${location.pathname}${location.search}'),
+    'ProtectedRoute doit éviter le démontage sur memberLoading silencieux et préserver la query string'
+  );
+
+  const mediaManagerUpdated = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/MediaManagerSection.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    mediaManagerUpdated.includes("e.target.value = '';") &&
+      mediaManagerUpdated.includes('saveMediaFormDraft') &&
+      mediaManagerUpdated.includes('previewUrlRef') &&
+      mediaManagerUpdated.includes('pendingEditingItemIdRef'),
+    'MediaManagerSection doit réinitialiser input file, persister le brouillon et isoler le cleanup au démontage'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N & ANDROID PWA TESTS PASSED (26/26)');
 }
 
 runTests();

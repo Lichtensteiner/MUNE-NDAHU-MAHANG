@@ -35,7 +35,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requiredRoles,
 }) => {
-  const { user, profile, roles, rolesLoaded, loading, memberLoading, signOut } = useAuth();
+  const { user, profile, roles, rolesLoaded, loading, signOut } = useAuth();
   const isOnline = useOnlineStatus();
   const location = useLocation();
 
@@ -70,7 +70,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     );
   }
 
-  if (loading || (user && (!rolesLoaded || memberLoading))) {
+  if (loading || (user && !rolesLoaded)) {
     return (
       <div className="min-h-[60vh] flex flex-col items-center justify-center gap-2 text-sm text-[#5C4033] dark:text-[#C9C2B2]">
         <Lock className="w-5 h-5 text-[#1B4332] dark:text-[#A68438] animate-pulse" />
@@ -95,7 +95,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     return (
       <Navigate
         to={loginTarget}
-        state={{ from: location.pathname }}
+        state={{ from: `${location.pathname}${location.search}` }}
         replace
       />
     );

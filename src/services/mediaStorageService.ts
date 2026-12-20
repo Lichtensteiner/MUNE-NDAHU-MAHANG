@@ -178,7 +178,7 @@ export async function uploadMediaFileToStorage(params: {
     xhr.open('POST', uploadUrl, true);
     xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
     xhr.setRequestHeader('apikey', ENV_CONFIG.supabaseAnonKey);
-    xhr.setRequestHeader('Content-Type', params.file.type || 'application/octet-stream');
+    xhr.setRequestHeader('Content-Type', validation.resolvedMimeType || 'application/octet-stream');
     xhr.setRequestHeader('x-upsert', 'false');
     xhr.setRequestHeader('Cache-Control', '3600');
     xhr.send(params.file);
@@ -193,9 +193,9 @@ export async function uploadMediaFileToStorage(params: {
     bucket: PUBLIC_MEDIA_BUCKET,
     storagePath,
     publicUrl: pub.publicUrl,
-    mimeType: params.file.type,
+    mimeType: validation.resolvedMimeType,
     sizeBytes: params.file.size,
-    mediaType: inferMediaKindFromMime(params.file.type),
+    mediaType: inferMediaKindFromMime(validation.resolvedMimeType),
     originalFilename: params.file.name.slice(0, 260),
   };
 }
