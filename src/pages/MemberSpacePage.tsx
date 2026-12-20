@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   History,
   HelpCircle,
+  KeyRound,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { PasswordSecurityCard } from '../components/PasswordSecurityCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
@@ -61,6 +63,7 @@ import { formatGabonDateTime } from '../utils/formatters';
 type MemberTab =
   | 'apercu'
   | 'profil'
+  | 'securite'
   | 'activites'
   | 'notifications'
   | 'evenements'
@@ -71,6 +74,7 @@ type MemberTab =
 const TAB_LIST: { id: MemberTab; label: string; icon: React.ReactNode }[] = [
   { id: 'apercu', label: 'Tableau de bord', icon: <LayoutDashboard className="w-4 h-4" /> },
   { id: 'profil', label: 'Ma fiche personnelle', icon: <UserIcon className="w-4 h-4" /> },
+  { id: 'securite', label: 'Sécurité & mot de passe', icon: <KeyRound className="w-4 h-4" /> },
   { id: 'notifications', label: 'Mes notifications', icon: <Bell className="w-4 h-4" /> },
   { id: 'evenements', label: 'Événements', icon: <Calendar className="w-4 h-4" /> },
   { id: 'assistance', label: 'Assistance', icon: <HelpCircle className="w-4 h-4" /> },
@@ -986,6 +990,8 @@ export const MemberSpacePage: React.FC = () => {
               )}
             </div>
           )}
+
+          {activeTab === 'securite' && <PasswordSecurityCard />}
 
           {activeTab === 'activites' && (
             <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">

@@ -180,7 +180,8 @@ export default defineConfig(() => {
             /^\/visioconference/,
             /^\/connexion/,
             /^\/inscription/,
-            /[?&](code|access_token|refresh_token|error)=/,
+            /^\/reinitialiser-mot-de-passe/,
+            /[?&](code|access_token|refresh_token|error)=|recovery=1/,
           ],
           runtimeCaching: [
             {

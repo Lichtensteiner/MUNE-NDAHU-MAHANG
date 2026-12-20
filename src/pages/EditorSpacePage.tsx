@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { FileText, Plus, Save } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchAdminWorkspace, saveSiteContent } from '../services/adminService';
@@ -48,18 +49,26 @@ export const EditorSpacePage: React.FC = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 space-y-6">
-      <section className="bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl p-6 sm:p-8 space-y-1.5">
-        <p className="text-[11px] uppercase tracking-widest text-[#A68438] flex items-center gap-1.5">
-          <FileText className="w-3.5 h-3.5" />
-          Espace Éditeur / Communication · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-serif font-semibold">
-          Rédaction et préparation des publications
-        </h1>
-        <p className="text-xs text-[#F8F6F0]/75">
-          Connecté : {profile?.email ?? user.email} · Sans accès aux dossiers patients ni aux
-          paramètres système.
-        </p>
+      <section className="bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <p className="text-[11px] uppercase tracking-widest text-[#A68438] flex items-center gap-1.5">
+            <FileText className="w-3.5 h-3.5" />
+            Espace Éditeur / Communication · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+          </p>
+          <h1 className="text-2xl sm:text-3xl font-serif font-semibold">
+            Rédaction et préparation des publications
+          </h1>
+          <p className="text-xs text-[#F8F6F0]/75">
+            Connecté : {profile?.email ?? user.email} · Sans accès aux dossiers patients ni aux
+            paramètres système.
+          </p>
+        </div>
+        <Link
+          to="/espace-client?tab=securite"
+          className="px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
+        >
+          Sécurité &amp; mot de passe
+        </Link>
       </section>
 
       {feedback && (

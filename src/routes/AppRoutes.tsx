@@ -83,6 +83,10 @@ export const AppRoutes: React.FC = () => {
               {/* Authentification (Mon Espace) */}
               <Route path="/connexion" element={<AuthPage mode="login" />} />
               <Route path="/inscription" element={<AuthPage mode="register" />} />
+              <Route
+                path="/reinitialiser-mot-de-passe"
+                element={<AuthPage mode="login" initialRecovery />}
+              />
 
               {/* Espaces privés strictement séparés et protégés */}
               <Route

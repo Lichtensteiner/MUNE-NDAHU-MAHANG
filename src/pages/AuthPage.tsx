@@ -5,6 +5,7 @@ import { AlertCircle, CheckCircle2, KeyRound, Lock, Mail } from 'lucide-react';
 import { CitragLogo } from '../components/CitragMedia';
 import { GoogleAuthButton } from '../components/GoogleAuthButton';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { PasswordField, PasswordStrengthMeter } from '../components/PasswordControls';
 import { ENV_CONFIG } from '../config/env';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
@@ -17,12 +18,14 @@ import {
   updatePasswordAndRevokeSessions,
 } from '../services/authService';
 import { supabase } from '../services/supabaseClient';
+import { MIN_PASSWORD_LENGTH } from '../utils/validation';
 
 interface AuthPageProps {
   mode: 'login' | 'register';
+  initialRecovery?: boolean;
 }
 
-export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
+export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = false }) => {
   const location = useLocation();
   const { user, loading, isSupabaseReady } = useAuth();
   const { isFeatureEnabled } = useSiteConfig();
@@ -37,7 +40,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
   const [isAdult, setIsAdult] = useState(false);
   const [apdpvpAccepted, setApdpvpAccepted] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
-  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryMode, setRecoveryMode] = useState(initialRecovery);
+  const [recoveryLinkInvalid, setRecoveryLinkInvalid] = useState(false);
+  const [recoveryChecked, setRecoveryChecked] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -45,14 +50,26 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
   useEffect(() => {
     const oauthErr = extractOAuthErrorFromUrl(location.search, location.hash);
     const isRecoveryUrl =
-      location.search.includes('recovery=1') || location.hash.includes('type=recovery');
+      initialRecovery ||
+      location.search.includes('recovery=1') ||
+      location.hash.includes('type=recovery');
+
     setErrorMessage(oauthErr ?? null);
     setStatusMessage(null);
     setForgotMode(false);
+    setRecoveryLinkInvalid(false);
+    setRecoveryChecked(false);
+
     if (isRecoveryUrl) {
       setRecoveryMode(true);
+      if (oauthErr) {
+        setRecoveryLinkInvalid(true);
+        setRecoveryChecked(true);
+      }
+    } else {
+      setRecoveryMode(false);
     }
-  }, [mode, location.hash, location.search]);
+  }, [mode, initialRecovery, location.hash, location.search]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -60,15 +77,52 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
       if (event === 'PASSWORD_RECOVERY') {
         setRecoveryMode(true);
         setForgotMode(false);
+        setRecoveryLinkInvalid(false);
+        setRecoveryChecked(true);
         setErrorMessage(null);
       }
     });
     return () => data.subscription.unsubscribe();
   }, []);
 
+  useEffect(() => {
+    if (!recoveryMode || recoveryChecked || loading) return;
+    if (!supabase) {
+      setRecoveryChecked(true);
+      return;
+    }
+
+    const client = supabase;
+    let active = true;
+    const hasRecoveryTokenInUrl =
+      location.hash.includes('access_token=') || location.search.includes('code=');
+    const timer = window.setTimeout(async () => {
+      const { data } = await client.auth.getSession();
+      if (!active) return;
+      if (!data.session && !hasRecoveryTokenInUrl) {
+        setRecoveryLinkInvalid(true);
+        setErrorMessage(
+          'Ce lien de réinitialisation est invalide, déjà utilisé ou a expiré. Demandez un nouveau lien par e-mail.'
+        );
+      }
+      setRecoveryChecked(true);
+    }, hasRecoveryTokenInUrl ? 1200 : 350);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [recoveryMode, recoveryChecked, loading, location.hash, location.search]);
+
   if (!loading && user && !recoveryMode) {
     return <Navigate to={safeRedirectTo} replace />;
   }
+
+  const clearRecoveryUrl = () => {
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({}, '', '/connexion');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,10 +143,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
         if (password !== confirmPassword) {
           throw new Error('Les deux mots de passe ne correspondent pas.');
         }
-        await updatePasswordAndRevokeSessions(password);
+        await updatePasswordAndRevokeSessions(password, confirmPassword);
         setRecoveryMode(false);
+        setRecoveryLinkInvalid(false);
         setPassword('');
         setConfirmPassword('');
+        clearRecoveryUrl();
         setStatusMessage(
           'Mot de passe mis à jour et toutes les sessions précédentes révoquées. Vous pouvez maintenant vous reconnecter.'
         );
@@ -103,15 +159,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
         );
       } else if (mode === 'login') {
         await signInWithEmail(email, password);
+        setPassword('');
         setStatusMessage('Session ouverte avec succès. Redirection vers votre espace membre…');
       } else {
+        if (password !== confirmPassword) {
+          throw new Error('La confirmation du mot de passe ne correspond pas.');
+        }
         const result = await signUpWithEmail({
           email,
           password,
+          confirmPassword,
           fullName,
           isAdultAttested: isAdult,
           apdpvpAccepted,
         });
+        setPassword('');
+        setConfirmPassword('');
         setStatusMessage(
           result.needsEmailConfirmation
             ? 'Compte créé. Veuillez confirmer votre adresse via le courrier envoyé avant de vous connecter.'
@@ -200,7 +263,47 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
           </div>
         )}
 
-        {(registrationOpen || recoveryMode) && (
+        {recoveryMode && recoveryLinkInvalid && !forgotMode ? (
+          <div className="space-y-4 text-xs">
+            <div
+              role="alert"
+              className="p-4 bg-[#EFECE4] dark:bg-[#111411] border border-[#8B261D]/40 rounded-md text-[#8B261D] dark:text-[#F2B8B5] flex items-start gap-2.5 leading-relaxed"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                {errorMessage ??
+                  'Ce lien de réinitialisation est invalide, déjà utilisé ou a expiré. Demandez un nouveau lien par e-mail.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setRecoveryMode(false);
+                setRecoveryLinkInvalid(false);
+                setForgotMode(true);
+                setErrorMessage(null);
+                setStatusMessage(null);
+                clearRecoveryUrl();
+              }}
+              className="w-full py-2.5 px-4 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              Demander un nouveau lien de réinitialisation
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRecoveryMode(false);
+                setRecoveryLinkInvalid(false);
+                setErrorMessage(null);
+                clearRecoveryUrl();
+              }}
+              className="w-full text-xs text-[#5C4033] dark:text-[#C9C2B2] hover:text-[#111411] dark:hover:text-[#F8F6F0] underline cursor-pointer"
+            >
+              Revenir à la connexion
+            </button>
+          </div>
+        ) : (registrationOpen || recoveryMode) && (
           <form onSubmit={handleSubmit} className="space-y-4 text-sm">
           {!forgotMode && !recoveryMode && mode === 'register' && (
             <div>
@@ -237,12 +340,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
           )}
 
           {!forgotMode && (
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
-                <label className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2]">
-                  {recoveryMode ? 'Nouveau mot de passe' : 'Mot de passe'}
-                </label>
-                {!recoveryMode && mode === 'login' && (
+            <PasswordField
+              label={recoveryMode ? 'Nouveau mot de passe' : 'Mot de passe'}
+              value={password}
+              onChange={setPassword}
+              required
+              minLength={mode === 'register' || recoveryMode ? MIN_PASSWORD_LENGTH : 1}
+              autoComplete={mode === 'login' && !recoveryMode ? 'current-password' : 'new-password'}
+              placeholder={
+                mode === 'register' || recoveryMode
+                  ? `${MIN_PASSWORD_LENGTH} caractères minimum`
+                  : 'Votre mot de passe'
+              }
+              headerRight={
+                !recoveryMode && mode === 'login' ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -254,40 +365,28 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
                   >
                     Mot de passe oublié ?
                   </button>
-                )}
-              </div>
-              <input
-                type="password"
-                required
-                minLength={mode === 'register' || recoveryMode ? 10 : 1}
-                autoComplete={mode === 'login' && !recoveryMode ? 'current-password' : 'new-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0]"
-              />
-              {(mode === 'register' || recoveryMode) && (
-                <p className="mt-1 text-[11px] text-[#78655A] dark:text-[#B9B0A0]">
-                  10 caractères minimum : majuscule, minuscule, chiffre et caractère spécial.
-                </p>
-              )}
-            </div>
+                ) : undefined
+              }
+            />
           )}
 
-          {recoveryMode && (
-            <div>
-              <label className="block text-xs font-medium text-[#5C4033] dark:text-[#C9C2B2] mb-1">
-                Confirmer le nouveau mot de passe
-              </label>
-              <input
-                type="password"
-                required
-                minLength={10}
-                autoComplete="new-password"
+          {!forgotMode && (mode === 'register' || recoveryMode) && (
+            <>
+              <PasswordField
+                label={
+                  recoveryMode
+                    ? 'Confirmer le nouveau mot de passe'
+                    : 'Confirmer votre mot de passe'
+                }
                 value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0]"
+                onChange={setConfirmPassword}
+                required
+                minLength={MIN_PASSWORD_LENGTH}
+                autoComplete="new-password"
+                placeholder="Retapez le mot de passe"
               />
-            </div>
+              <PasswordStrengthMeter password={password} confirmPassword={confirmPassword} />
+            </>
           )}
 
           {!forgotMode && !recoveryMode && mode === 'register' && (
@@ -355,8 +454,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
               onClick={() => {
                 setForgotMode(false);
                 setRecoveryMode(false);
+                setRecoveryLinkInvalid(false);
                 setConfirmPassword('');
                 setErrorMessage(null);
+                clearRecoveryUrl();
               }}
               className="w-full text-xs text-[#5C4033] dark:text-[#C9C2B2] hover:text-[#111411] dark:hover:text-[#F8F6F0] underline cursor-pointer"
             >
@@ -366,15 +467,21 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode }) => {
         </form>
         )}
 
-        {errorMessage && (
-          <div className="p-3 bg-[#EFECE4] border border-[#8B261D]/35 rounded-md text-xs text-[#8B261D] flex items-start gap-2">
+        {errorMessage && !(recoveryMode && recoveryLinkInvalid && !forgotMode) && (
+          <div
+            role="alert"
+            className="p-3 bg-[#EFECE4] dark:bg-[#111411] border border-[#8B261D]/35 rounded-md text-xs text-[#8B261D] dark:text-[#F2B8B5] flex items-start gap-2"
+          >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMessage}</span>
           </div>
         )}
 
         {statusMessage && (
-          <div className="p-3 bg-[#EFECE4] border border-[#1B4332]/35 rounded-md text-xs text-[#1B4332] flex items-start gap-2">
+          <div
+            role="status"
+            className="p-3 bg-[#EFECE4] dark:bg-[#111411] border border-[#1B4332]/35 rounded-md text-xs text-[#1B4332] dark:text-[#7FB79A] flex items-start gap-2"
+          >
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{statusMessage}</span>
           </div>

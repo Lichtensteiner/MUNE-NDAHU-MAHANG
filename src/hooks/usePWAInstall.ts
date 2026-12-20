@@ -37,6 +37,7 @@ export const PWA_DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 jours
 const AUTO_PROMPT_EXCLUDED_PREFIXES = [
   '/connexion',
   '/inscription',
+  '/reinitialiser-mot-de-passe',
   '/espace-patient',
   '/espace-responsable',
   '/administration',

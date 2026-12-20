@@ -146,12 +146,20 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
             vous et Papa Eli (jamais par l’administration technique).
           </p>
         </div>
-        <Link
-          to="/espace-client"
-          className="px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
-        >
-          Mon espace membre
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link
+            to="/espace-client?tab=securite"
+            className="px-4 py-2 text-xs font-medium border border-[#A68438]/40 text-[#F8F6F0] rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
+          >
+            Sécurité &amp; mot de passe
+          </Link>
+          <Link
+            to="/espace-client"
+            className="px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
+          >
+            Mon espace membre
+          </Link>
+        </div>
       </section>
 
       {migrationPending && (

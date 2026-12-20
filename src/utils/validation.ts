@@ -20,14 +20,125 @@ export const safePhoneSchema = z
   .optional()
   .nullable();
 
+export const MIN_PASSWORD_LENGTH = 12;
+
+const COMMON_WEAK_FRAGMENTS = [
+  'password',
+  'motdepasse',
+  'azerty',
+  'qwerty',
+  '123456',
+  '654321',
+  '000000',
+  'admin123',
+  'citrag',
+  'ndahumahang',
+  'munendahu',
+  'welcome',
+  'bonjour',
+  'letmein',
+  'iloveyou',
+];
+
+export function isWeakPassword(password: string): boolean {
+  const normalized = password.toLowerCase().replace(/[\s._\-!@#$%^&*]/g, '');
+  if (COMMON_WEAK_FRAGMENTS.some((frag) => normalized.includes(frag))) {
+    return true;
+  }
+  if (/(.)\1{3,}/.test(password)) {
+    return true;
+  }
+  return false;
+}
+
+export interface PasswordStrengthResult {
+  score: 0 | 1 | 2 | 3 | 4;
+  label: 'Très faible' | 'Faible' | 'Moyen' | 'Robuste' | 'Très robuste';
+  isWeak: boolean;
+  isStrongEnough: boolean;
+  rules: {
+    minLength: boolean;
+    hasUpper: boolean;
+    hasLower: boolean;
+    hasDigit: boolean;
+    hasSpecial: boolean;
+    notWeak: boolean;
+  };
+}
+
+export function evaluatePasswordStrength(password: string): PasswordStrengthResult {
+  const rules = {
+    minLength: password.length >= MIN_PASSWORD_LENGTH,
+    hasUpper: /[A-Z]/.test(password),
+    hasLower: /[a-z]/.test(password),
+    hasDigit: /[0-9]/.test(password),
+    hasSpecial: /[^A-Za-z0-9]/.test(password),
+    notWeak: password.length > 0 && !isWeakPassword(password),
+  };
+
+  if (!password) {
+    return { score: 0, label: 'Très faible', isWeak: true, isStrongEnough: false, rules };
+  }
+
+  const weak = !rules.notWeak;
+  const passed =
+    (rules.minLength ? 1 : 0) +
+    (rules.hasUpper ? 1 : 0) +
+    (rules.hasLower ? 1 : 0) +
+    (rules.hasDigit ? 1 : 0) +
+    (rules.hasSpecial ? 1 : 0);
+
+  let score: 0 | 1 | 2 | 3 | 4;
+  if (weak || password.length < 8) {
+    score = 1;
+  } else if (passed <= 2) {
+    score = 1;
+  } else if (passed <= 3) {
+    score = 2;
+  } else if (passed === 4 || password.length < 16) {
+    score = passed === 5 ? 3 : 2;
+  } else {
+    score = 4;
+  }
+
+  const isStrongEnough =
+    rules.minLength &&
+    rules.hasUpper &&
+    rules.hasLower &&
+    rules.hasDigit &&
+    rules.hasSpecial &&
+    rules.notWeak;
+
+  if (!isStrongEnough && score >= 3) {
+    score = 2;
+  }
+
+  const labels: Record<0 | 1 | 2 | 3 | 4, PasswordStrengthResult['label']> = {
+    0: 'Très faible',
+    1: 'Faible',
+    2: 'Moyen',
+    3: 'Robuste',
+    4: 'Très robuste',
+  };
+
+  return { score, label: labels[score], isWeak: weak, isStrongEnough, rules };
+}
+
 export const strongPasswordSchema = z
   .string()
-  .min(10, 'Le mot de passe doit contenir au moins 10 caractères.')
-  .max(128, 'Le mot de passe est trop long.')
+  .min(
+    MIN_PASSWORD_LENGTH,
+    `Le mot de passe doit contenir au moins ${MIN_PASSWORD_LENGTH} caractères.`
+  )
+  .max(128, 'Le mot de passe est trop long (128 caractères maximum).')
   .regex(/[A-Z]/, 'Incluez au moins une lettre majuscule.')
   .regex(/[a-z]/, 'Incluez au moins une lettre minuscule.')
   .regex(/[0-9]/, 'Incluez au moins un chiffre.')
-  .regex(/[^A-Za-z0-9]/, 'Incluez au moins un caractère spécial.');
+  .regex(/[^A-Za-z0-9]/, 'Incluez au moins un caractère spécial.')
+  .refine(
+    (val) => !isWeakPassword(val),
+    'Ce mot de passe est trop prévisible ou contient une suite répétitive. Choisissez une combinaison plus unique.'
+  );
 
 export const safeHttpsUrlSchema = z
   .string()

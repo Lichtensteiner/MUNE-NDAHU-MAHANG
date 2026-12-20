@@ -100,12 +100,20 @@ export const ResponsibleSpacePage: React.FC = () => {
             Connecté : {profile?.full_name || profile?.email}
           </p>
         </div>
-        <Link
-          to="/administration"
-          className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326]"
-        >
-          Validations éditoriales
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Link
+            to="/espace-client?tab=securite"
+            className="px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10"
+          >
+            Sécurité &amp; mot de passe
+          </Link>
+          <Link
+            to="/administration"
+            className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326]"
+          >
+            Validations éditoriales
+          </Link>
+        </div>
       </section>
 
       {migrationPending && (

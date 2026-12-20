@@ -9,6 +9,7 @@ import {
 } from '../src/config/env';
 import {
   extractOAuthErrorFromUrl,
+  inspectLinkedAuthMethods,
   sanitizeRedirectPath,
   translateAuthError,
 } from '../src/services/authService';
@@ -27,6 +28,8 @@ import {
 import { isPotentiallySecretSettingKey } from '../src/services/settingsService';
 import { buildSafeCsvContent } from '../src/services/platformService';
 import {
+  evaluatePasswordStrength,
+  isWeakPassword,
   registerFormSchema,
   safeEmailSchema,
   safePhoneSchema,
@@ -384,11 +387,13 @@ function runTests() {
     'geo_validated doit rester false par défaut'
   );
 
-  // 13. Validation stricte Zod (mots de passe, e-mail, téléphone, UUID, URLs externes)
+  // 13. Validation stricte Zod (mots de passe 12+, e-mail, téléphone, UUID, URLs externes)
   assert.equal(strongPasswordSchema.safeParse('court1!').success, false);
+  assert.equal(strongPasswordSchema.safeParse('Abcdef123!@').success, false); // 11 chars < 12
   assert.equal(strongPasswordSchema.safeParse('sanschiffre!A').success, false);
   assert.equal(strongPasswordSchema.safeParse('SANS_MINUSCULE1!').success, false);
-  assert.equal(strongPasswordSchema.safeParse('Citrag!2026Secure').success, true);
+  assert.equal(strongPasswordSchema.safeParse('Citrag!2026Secure').success, false); // contient 'citrag'
+  assert.equal(strongPasswordSchema.safeParse('Foret!Gabon#2026Z').success, true);
 
   assert.equal(safeEmailSchema.safeParse('INVALID').success, false);
   assert.equal(safeEmailSchema.safeParse('  Membre@Citrag.GA ').data, 'membre@citrag.ga');
@@ -688,7 +693,92 @@ function runTests() {
     'Aucune table clinique confidentielle ne doit être publiée sur supabase_realtime'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA & SQL SECURITY TESTS PASSED (21/21)');
+  // 21. Politique mot de passe 12+, méthodes liées Google/e-mail, liens recovery et identité C.I.T.R.A.G.
+  assert.equal(isWeakPassword('MonPassword!2026'), true);
+  assert.equal(isWeakPassword('Xyz!AAAA2026#9'), true); // répétition AAAA
+  assert.equal(isWeakPassword('Ndahu!Mahang2026'), true);
+  assert.equal(isWeakPassword('Kouam#2026!Foret'), false);
+
+  assert.equal(evaluatePasswordStrength('').score, 0);
+  assert.equal(evaluatePasswordStrength('abc123').isStrongEnough, false);
+  assert.equal(evaluatePasswordStrength('Kouam#2026!Foret').isStrongEnough, true);
+  assert.ok(evaluatePasswordStrength('Kouam#2026!Foret').score >= 3);
+  assert.equal(evaluatePasswordStrength('Kouam#2026!ForetVert$9').score, 4);
+
+  assert.deepEqual(inspectLinkedAuthMethods(null), {
+    hasGoogleIdentity: false,
+    hasEmailIdentity: false,
+    providers: [],
+  });
+  const googleOnly = inspectLinkedAuthMethods({
+    app_metadata: { provider: 'google', providers: ['google'] },
+    identities: [{ provider: 'google' } as never],
+  });
+  assert.equal(googleOnly.hasGoogleIdentity, true);
+  assert.equal(googleOnly.hasEmailIdentity, false);
+
+  const googleAndEmail = inspectLinkedAuthMethods({
+    app_metadata: { provider: 'google', providers: ['google', 'email'] },
+    identities: [{ provider: 'google' } as never, { provider: 'email' } as never],
+  });
+  assert.equal(googleAndEmail.hasGoogleIdentity, true);
+  assert.equal(googleAndEmail.hasEmailIdentity, true);
+
+  assert.match(translateAuthError(new Error('otp_expired')), /invalide ou a expiré/);
+  assert.match(
+    translateAuthError(new Error('weak_password: Password is too weak')),
+    /trop faible/
+  );
+  assert.match(
+    translateAuthError(new Error('Auth session missing!')),
+    /session de récupération/
+  );
+  assert.match(
+    translateAuthError(new Error('New password should be different from the old password')),
+    /différent de l’ancien/
+  );
+  assert.equal(
+    extractOAuthErrorFromUrl('?error=access_denied&error_code=otp_expired', '')?.includes('expiré'),
+    true
+  );
+  assert.equal(sanitizeRedirectPath('/reinitialiser-mot-de-passe'), '/espace-client');
+  assert.equal(shouldShowAutoInstallPromptOnPath('/reinitialiser-mot-de-passe'), false);
+  assert.ok(
+    viteConfigContent.includes('/^\\/reinitialiser-mot-de-passe/'),
+    'La route /reinitialiser-mot-de-passe doit être exclue du fallback SW'
+  );
+
+  // Vérification qu'aucune occurrence de C.I.T.R.A.M. ne subsiste dans index.html ou src/
+  const collectFiles = (dir: string): string[] => {
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...collectFiles(full));
+      else if (/\.(ts|tsx|js|jsx|html|json)$/.test(entry.name)) out.push(full);
+    }
+    return out;
+  };
+  const checkedFiles = [path.join(rootDir, 'index.html'), ...collectFiles(path.join(rootDir, 'src'))];
+  for (const file of checkedFiles) {
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(
+      !/c\.?i\.?t\.?r\.?a\.?m/i.test(text),
+      `Sigle erroné C.I.T.R.A.M. détecté dans ${path.relative(rootDir, file)}`
+    );
+  }
+
+  // Vérification qu'aucune migration SQL n'ajoute de colonne mot de passe à public.profiles
+  const migrationsDir = path.join(rootDir, 'supabase/migrations');
+  for (const entry of fs.readdirSync(migrationsDir)) {
+    if (!entry.endsWith('.sql')) continue;
+    const content = fs.readFileSync(path.join(migrationsDir, entry), 'utf8');
+    assert.ok(
+      !/ALTER TABLE\s+public\.profiles\s+ADD\s+COLUMN[^;]*password/i.test(content),
+      `Aucune colonne mot de passe ne doit être ajoutée à public.profiles (${entry})`
+    );
+  }
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD & IDENTITY TESTS PASSED (22/22)');
 }
 
 runTests();
