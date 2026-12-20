@@ -22,13 +22,16 @@ Dans le tableau de bord Supabase (**SQL Editor**) ou via Supabase CLI (`supabase
    - **Site URL** : URL de production (ou prévisualisation pendant les tests).
    - **Redirect URLs** à autoriser :
      - `http://localhost:3000/**` (Développement local)
-     - `https://*.netlify.app/**` (Préproduction Netlify Deploy Preview)
+     - `https://*.vercel.app/**` (Prévisualisations et domaine Vercel autorisés)
+     - `https://*.netlify.app/**` (Préproduction Netlify Deploy Preview, si utilisé)
      - `https://votre-domaine-officiel.ga/**` (Production)
 
-## 4. Variables d'environnement Netlify
-Dans **Netlify → Site configuration → Environment variables**, définissez selon l'environnement (`development`, `branch-deploy`, `production`) :
+## 4. Variables d'environnement Vercel (et/ou Netlify)
+Dans **Vercel → Settings → Environment Variables** (ainsi que Netlify si utilisé), définissez selon l'environnement (`Preview`, `Production`) :
 - `VITE_SUPABASE_URL` = `https://ocasrgnvtimqytiqegkc.supabase.co`
 - `VITE_SUPABASE_ANON_KEY` = `sb_publishable_of292ktG3odTY8huBanGsQ_pqfQEmgg` (clé publique uniquement)
 - `VITE_APP_ENV` = `staging` ou `production`
 
-**Interdiction absolue :** ne jamais placer `SUPABASE_SERVICE_ROLE_KEY` ou le Google Client Secret dans Netlify frontend ou dans une variable `VITE_*`.
+**Important :** Le fichier `vercel.json` à la racine configure la réécriture SPA vers `/index.html` indispensable pour que les retours Google OAuth (`/espace-client`) et les routes React Router ne renvoient jamais `404 NOT_FOUND`.
+
+**Interdiction absolue :** ne jamais placer `SUPABASE_SERVICE_ROLE_KEY` ou le Google Client Secret dans Vercel/Netlify frontend ou dans une variable `VITE_*`.

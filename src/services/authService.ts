@@ -19,10 +19,11 @@ export function sanitizeRedirectPath(rawPath?: string | null): string {
   if (trimmed.includes('\\') || /[\r\n]/.test(trimmed)) {
     return '/espace-client';
   }
+  const pathOnly = trimmed.split(/[?#]/, 1)[0];
   if (
-    trimmed === '/connexion' ||
-    trimmed === '/inscription' ||
-    trimmed === '/reinitialiser-mot-de-passe'
+    pathOnly === '/connexion' ||
+    pathOnly === '/inscription' ||
+    pathOnly === '/reinitialiser-mot-de-passe'
   ) {
     return '/espace-client';
   }

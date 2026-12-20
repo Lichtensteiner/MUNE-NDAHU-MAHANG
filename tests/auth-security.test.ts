@@ -1324,7 +1324,64 @@ function runTests() {
     'MediaManagerSection doit réinitialiser input file, persister le brouillon et isoler le cleanup au démontage'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N & ANDROID PWA TESTS PASSED (26/26)');
+  // 27. Vérification routage SPA Vercel & retour Google OAuth (anti-404 /espace-client)
+  const vercelJsonRaw = fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8');
+  const vercelConfig = JSON.parse(vercelJsonRaw) as {
+    trailingSlash?: boolean;
+    rewrites?: Array<{ source: string; destination: string }>;
+    headers?: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+  };
+  assert.equal(vercelConfig.trailingSlash, false, 'vercel.json doit désactiver trailingSlash pour préserver /espace-client');
+  assert.ok(
+    Array.isArray(vercelConfig.rewrites) &&
+      vercelConfig.rewrites.some((r) => r.destination === '/index.html'),
+    'vercel.json doit réécrire les routes SPA vers /index.html'
+  );
+  const spaRewrite = vercelConfig.rewrites!.find((r) => r.destination === '/index.html')!;
+  const rewriteRegex = new RegExp(`^${spaRewrite.source}$`);
+  for (const spaPath of [
+    '/espace-client',
+    '/espace-membre',
+    '/espace-patient',
+    '/administration',
+    '/connexion',
+    '/inscription',
+    '/reinitialiser-mot-de-passe',
+    '/temple',
+  ]) {
+    assert.ok(rewriteRegex.test(spaPath), `La règle de réécriture Vercel doit couvrir ${spaPath}`);
+  }
+  for (const staticPath of ['/assets/index-abc.js', '/sw.js', '/registerSW.js', '/manifest.webmanifest', '/api/health']) {
+    assert.ok(!rewriteRegex.test(staticPath), `La règle de réécriture Vercel doit exclure ${staticPath}`);
+  }
+  const globalHeaders = vercelConfig.headers?.find((h) => h.source === '/(.*)')?.headers ?? [];
+  for (const requiredHeader of ['Strict-Transport-Security', 'X-Content-Type-Options', 'X-Frame-Options', 'Content-Security-Policy']) {
+    assert.ok(
+      globalHeaders.some((h) => h.key === requiredHeader),
+      `En-tête de sécurité manquant dans vercel.json : ${requiredHeader}`
+    );
+  }
+  assert.ok(
+    vercelConfig.headers?.some((h) => h.source === '/sw.js'),
+    'Règle no-cache /sw.js manquante dans vercel.json'
+  );
+
+  const appRoutesContent = fs.readFileSync(path.join(rootDir, 'src/routes/AppRoutes.tsx'), 'utf8');
+  assert.ok(appRoutesContent.includes('path="/espace-client"'), 'La route /espace-client doit exister dans AppRoutes.tsx');
+  assert.ok(
+    authServiceContent.includes('const redirectTo = `${window.location.origin}${safePath}`;'),
+    'signInWithGoogle doit calculer redirectTo dynamiquement depuis window.location.origin'
+  );
+  const supabaseClientContent = fs.readFileSync(path.join(rootDir, 'src/services/supabaseClient.ts'), 'utf8');
+  for (const flag of ['persistSession: true', 'autoRefreshToken: true', 'detectSessionInUrl: true']) {
+    assert.ok(supabaseClientContent.includes(flag), `Option Supabase Auth manquante : ${flag}`);
+  }
+  assert.equal(sanitizeRedirectPath('https://evil.example/phish'), '/espace-client');
+  assert.equal(sanitizeRedirectPath('//evil.example/phish'), '/espace-client');
+  assert.equal(sanitizeRedirectPath('/connexion?recovery=1'), '/espace-client');
+  assert.equal(sanitizeRedirectPath('/administration?section=media'), '/administration?section=media');
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA & VERCEL OAUTH TESTS PASSED (27/27)');
 }
 
 runTests();
