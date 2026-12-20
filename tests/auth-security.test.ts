@@ -778,7 +778,53 @@ function runTests() {
     );
   }
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD & IDENTITY TESTS PASSED (22/22)');
+  // 22. Suppression confirmation e-mail obligatoire & nouveaux messages de connexion
+  assert.equal(
+    translateAuthError(new Error('Invalid login credentials')),
+    'Adresse e-mail ou mot de passe incorrect.'
+  );
+  assert.equal(
+    translateAuthError(new Error('invalid_credentials')),
+    'Adresse e-mail ou mot de passe incorrect.'
+  );
+  assert.equal(
+    translateAuthError(new Error('user_not_found')),
+    'Votre compte n’existe pas. Veuillez créer un compte.'
+  );
+  assert.match(
+    translateAuthError(new Error('Email not confirmed')),
+    /Confirm email/
+  );
+  assert.equal(
+    translateAuthError(new Error('unexpected failure')),
+    'Une erreur est survenue. Veuillez réessayer.'
+  );
+  const authServiceContent = fs.readFileSync(
+    path.join(rootDir, 'src/services/authService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    !authServiceContent.includes('en attente de confirmation'),
+    'L’ancien message de confirmation e-mail ne doit plus figurer dans authService.ts'
+  );
+  assert.ok(
+    authServiceContent.includes('sessionCreated: Boolean(data.session)'),
+    'signUpWithEmail doit retourner sessionCreated pour l’accès immédiat'
+  );
+  const authPageContent = fs.readFileSync(
+    path.join(rootDir, 'src/pages/AuthPage.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !authPageContent.includes('Veuillez confirmer votre adresse via le courrier envoyé'),
+    'AuthPage ne doit plus imposer la confirmation e-mail avant connexion'
+  );
+  assert.ok(
+    authPageContent.includes("'Créer mon compte'"),
+    'Le bouton d’inscription doit afficher « Créer mon compte »'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY & SIGNUP FLOW TESTS PASSED (23/23)');
 }
 
 runTests();

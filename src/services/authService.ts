@@ -63,10 +63,24 @@ export function translateAuthError(error: unknown): string {
 
   if (
     normalized.includes('invalid login credentials') ||
-    normalized.includes('email not confirmed')
+    normalized.includes('invalid_credentials')
   ) {
-    // Message sobre pour limiter l'énumération des comptes existants
-    return 'Identifiants invalides ou adresse e-mail en attente de confirmation.';
+    // Message sobre pour éviter de révéler l'existence d'un compte
+    return 'Adresse e-mail ou mot de passe incorrect.';
+  }
+
+  if (
+    normalized.includes('user not found') ||
+    normalized.includes('user_not_found')
+  ) {
+    return 'Votre compte n’existe pas. Veuillez créer un compte.';
+  }
+
+  if (
+    normalized.includes('email not confirmed') ||
+    normalized.includes('email_not_confirmed')
+  ) {
+    return 'Ce compte nécessite une activation préalable. Désactivez « Confirm email » dans Supabase Auth (Authentication → Providers → Email) ou confirmez ce compte existant depuis Supabase.';
   }
 
   if (normalized.includes('user already registered')) {
@@ -106,7 +120,7 @@ export function translateAuthError(error: unknown): string {
     return 'Connexion réseau interrompue vers le serveur d’authentification. Vérifiez votre accès internet.';
   }
 
-  return 'Une erreur d’authentification est survenue. Veuillez réessayer ultérieurement.';
+  return 'Une erreur est survenue. Veuillez réessayer.';
 }
 
 export function extractOAuthErrorFromUrl(search: string, hash: string): string | null {
@@ -223,7 +237,7 @@ export interface EmailSignUpParams {
 }
 
 export async function signUpWithEmail(params: EmailSignUpParams): Promise<{
-  needsEmailConfirmation: boolean;
+  sessionCreated: boolean;
 }> {
   if (!supabase) {
     throw new Error(ENV_CONFIG.configDiagnostic ?? 'Client Supabase non initialisé.');
@@ -242,7 +256,6 @@ export async function signUpWithEmail(params: EmailSignUpParams): Promise<{
     email: parsed.data.email,
     password: parsed.data.password,
     options: {
-      emailRedirectTo: `${window.location.origin}/espace-client`,
       data: {
         full_name: parsed.data.fullName,
         is_adult_attested: parsed.data.isAdultAttested,
@@ -256,7 +269,7 @@ export async function signUpWithEmail(params: EmailSignUpParams): Promise<{
   }
 
   return {
-    needsEmailConfirmation: !data.session,
+    sessionCreated: Boolean(data.session),
   };
 }
 

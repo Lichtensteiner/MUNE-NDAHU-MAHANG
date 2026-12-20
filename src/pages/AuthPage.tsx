@@ -176,13 +176,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
         setPassword('');
         setConfirmPassword('');
         setStatusMessage(
-          result.needsEmailConfirmation
-            ? 'Compte créé. Veuillez confirmer votre adresse via le courrier envoyé avant de vous connecter.'
-            : 'Compte membre créé et activé. Redirection en cours…'
+          result.sessionCreated
+            ? 'Compte créé avec succès. Connexion immédiate à votre espace personnel…'
+            : 'Compte enregistré, mais aucune session immédiate n’a été ouverte. Vérifiez que « Confirm email » est désactivé dans Supabase Auth (Authentication → Providers → Email) ou connectez-vous si ce compte existe déjà.'
         );
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Erreur d’authentification.');
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Une erreur est survenue. Veuillez réessayer.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -443,7 +445,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                   ? 'Traitement…'
                   : mode === 'login'
                   ? 'Se connecter par e-mail'
-                  : 'Créer mon compte membre'}
+                  : 'Créer mon compte'}
               </>
             )}
           </button>
