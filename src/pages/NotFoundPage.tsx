@@ -14,7 +14,7 @@ export const NotFoundPage: React.FC = () => {
         </h1>
         <p className="text-sm text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed">
           L’adresse demandée n’existe pas ou a été déplacée. Vous pouvez revenir à l’accueil
-          officiel de MUNE NDAHU MAHANG (C.I.T.R.A.G.) ou consulter nos rubriques publiques.
+          officiel de MUNE NDAHU MAHANG (C.I.T.R.A.B.) ou consulter nos rubriques publiques.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           <Link

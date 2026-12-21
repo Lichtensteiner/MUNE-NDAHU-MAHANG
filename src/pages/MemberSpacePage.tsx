@@ -105,7 +105,7 @@ const ROLE_LABELS: Record<AppRole, string> = {
 const CONSENT_ITEMS: { type: ConsentType; title: string; detail: string }[] = [
   {
     type: 'terms_of_use',
-    title: 'Conditions générales d’utilisation — MUNE NDAHU MAHANG (C.I.T.R.A.G.)',
+    title: 'Conditions générales d’utilisation — MUNE NDAHU MAHANG (C.I.T.R.A.B.)',
     detail: 'Respect de la charte institutionnelle de MUNE NDAHU MAHANG.',
   },
   {
@@ -442,7 +442,7 @@ export const MemberSpacePage: React.FC = () => {
           />
           <div className="space-y-1.5 min-w-0 w-full">
             <p className="text-[11px] uppercase tracking-widest text-[#A68438]">
-              Espace Membre · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+              Espace Membre · MUNE NDAHU MAHANG (C.I.T.R.A.B.)
             </p>
             <h1 className="text-2xl sm:text-3xl font-serif font-semibold break-words">
               Bonjour, {profile.full_name || 'Membre MUNE NDAHU MAHANG'}

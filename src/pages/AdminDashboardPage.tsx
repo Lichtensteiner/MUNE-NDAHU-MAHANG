@@ -861,7 +861,7 @@ export const AdminDashboardPage: React.FC = () => {
     setEventTitle('');
     setEventDescription('');
     setEventDate('');
-    setEventLocation('MUNE NDAHU MAHANG (C.I.T.R.A.G.) — Ntoum, Estuaire');
+    setEventLocation('MUNE NDAHU MAHANG (C.I.T.R.A.B.) — Ntoum, Estuaire');
     setEventCapacity('');
     setEventRegOpen(false);
     setEventStatus('published');
@@ -1745,7 +1745,7 @@ export const AdminDashboardPage: React.FC = () => {
               MUNE NDAHU MAHANG
             </p>
             <p className="text-[10px] uppercase tracking-widest text-[#A68438] truncate">
-              C.I.T.R.A.G. · Admin
+              C.I.T.R.A.B. · Admin
             </p>
           </div>
         )}

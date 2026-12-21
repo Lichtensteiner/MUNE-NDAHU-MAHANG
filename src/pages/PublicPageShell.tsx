@@ -377,7 +377,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   MUNE NDAHU MAHANG
                 </motion.h1>
                 <p className="text-xs uppercase tracking-widest text-[#F8F6F0]/80">
-                  {t('footer.institutionLabel')} C.I.T.R.A.G.
+                  {t('footer.institutionLabel')} C.I.T.R.A.B.
                 </p>
 
                 <motion.p
@@ -514,7 +514,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div>
                   <p className="text-xs uppercase tracking-widest text-[#A68438]">
-                    Découvrir le C.I.T.R.A.G.
+                    Découvrir le C.I.T.R.A.B.
                   </p>
                   <h2 className="mt-1 text-3xl font-serif font-semibold text-[#111411]">
                     Le sanctuaire, ses activités et ses événements
@@ -640,7 +640,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                     {getRichTextPreviewExcerpt(
                       ngombiRecord?.subtitle || ngombiRecord?.description_html || ngombiRecord?.description,
                       120
-                    ) || 'Patrimoine visuel officiel C.I.T.R.A.G. conservé dans son intégrité originale.'}
+                    ) || 'Patrimoine visuel officiel C.I.T.R.A.B. conservé dans son intégrité originale.'}
                   </p>
                   {ngombiRecord && (
                     <button
@@ -674,7 +674,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                       Unité, partage et respect strict des personnes
                     </h2>
                     <p className="text-sm text-[#5C4033] leading-relaxed">
-                      MUNE NDAHU MAHANG (C.I.T.R.A.G.) accueille les visiteurs du Gabon et de la diaspora dans un
+                      MUNE NDAHU MAHANG (C.I.T.R.A.B.) accueille les visiteurs du Gabon et de la diaspora dans un
                       cadre transparent, confidentiel pour les consultants majeurs (18+) et respectueux de la
                       législation gabonaise (Loi n°025/2023).
                     </p>
@@ -1015,7 +1015,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
         id: '2',
         slot: 'section_ngombi' as HomeSectionSlot,
         title: 'Harpe sacrée Ngombi',
-        subtitle: 'Visuel officiel C.I.T.R.A.G.',
+        subtitle: 'Visuel officiel C.I.T.R.A.B.',
         type: 'ngombi' as const,
       },
       {
@@ -1044,7 +1044,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       },
       {
         id: '6',
-        title: 'Planche officielle C.I.T.R.A.G.',
+        title: 'Planche officielle C.I.T.R.A.B.',
         subtitle: 'Référence institutionnelle complète',
         type: 'img' as const,
         src: OFFICIAL_ASSETS.accueilRef,
@@ -1441,7 +1441,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       },
       {
         q: 'Les consultations remplacent-elles un avis médical ?',
-        a: 'Non. Le C.I.T.R.A.G. ne formule aucune promesse de guérison et ses consultations ne remplacent jamais un avis ou un suivi médical.',
+        a: 'Non. Le C.I.T.R.A.B. ne formule aucune promesse de guérison et ses consultations ne remplacent jamais un avis ou un suivi médical.',
       },
       {
         q: 'La plateforme vend-elle ou expédie-t-elle de l’iboga ?',
@@ -1572,7 +1572,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     actualites: {
       kicker: 'Médiathèque · Actualités',
       title: 'Actualités de MUNE NDAHU MAHANG',
-      lead: 'Suivez la vie institutionnelle de MUNE NDAHU MAHANG (C.I.T.R.A.G.) à Ntoum et les communications officielles.',
+      lead: 'Suivez la vie institutionnelle de MUNE NDAHU MAHANG (C.I.T.R.A.B.) à Ntoum et les communications officielles.',
       image: SECTION_IMAGES.evenements,
       imageAlt: 'Cour en pierre et bois du temple en fin d’après-midi',
       validationNote: 'Les articles et communiqués officiels seront publiés après validation du responsable.',
@@ -1624,7 +1624,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       <div className="max-w-4xl mx-auto px-4 sm:px-8 py-12">
         <div className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-8 space-y-2 text-sm text-[#5C4033]">
           <h1 className="text-2xl font-serif font-semibold text-[#111411]">{cfg.title}</h1>
-          <p>Cette rubrique est momentanément désactivée par l’administration du C.I.T.R.A.G.</p>
+          <p>Cette rubrique est momentanément désactivée par l’administration du C.I.T.R.A.B.</p>
         </div>
       </div>
     );

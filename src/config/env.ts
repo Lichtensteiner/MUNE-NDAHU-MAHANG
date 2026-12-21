@@ -50,7 +50,7 @@ const validKey = isValidPublicSupabaseKey(rawAnonKey);
 let configDiagnostic: string | null = null;
 if (!normalizedUrl) {
   configDiagnostic = !rawUrl
-    ? 'VITE_SUPABASE_URL est absente dans ce build. Sur Netlify, ajoutez-la (portée Builds + contexte Production/Deploy Previews) puis relancez un déploiement avec « Clear cache and deploy site ».'
+    ? 'VITE_SUPABASE_URL est absente dans ce build. Sur Vercel, ajoutez-la (portée Builds + contexte Production/Deploy Previews) puis relancez un déploiement avec « Clear cache and deploy site ».'
     : 'VITE_SUPABASE_URL est invalide. Elle doit être l’URL racine HTTPS du projet (ex. https://ocasrgnvtimqytiqegkc.supabase.co, sans guillemets ni /rest/v1/).';
 } else if (!validKey) {
   if (rawAnonKey.startsWith('postgresql://') || rawAnonKey.startsWith('postgres://')) {

@@ -15,7 +15,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page }) => {
       sections: [
         {
           heading: '1. Responsable du traitement',
-          text: 'MUNE NDAHU MAHANG — Institution C.I.T.R.A.G., Zone d’Estuaire – Ntoum, République Gabonaise.',
+          text: 'MUNE NDAHU MAHANG — Institution C.I.T.R.A.B., Zone d’Estuaire – Ntoum, République Gabonaise.',
         },
         {
           heading: '2. Séparation des espaces et protection des dossiers patients',
@@ -42,7 +42,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page }) => {
         },
         {
           heading: '2. Avertissements éthiques et médicaux',
-          text: 'MUNE NDAHU MAHANG (C.I.T.R.A.G.) ne formule aucune promesse de guérison. Les accompagnements et consultations ne remplacent jamais un avis ou un suivi médical. Aucune vente ni expédition d’iboga n’est effectuée.',
+          text: 'MUNE NDAHU MAHANG (C.I.T.R.A.B.) ne formule aucune promesse de guérison. Les accompagnements et consultations ne remplacent jamais un avis ou un suivi médical. Aucune vente ni expédition d’iboga n’est effectuée.',
         },
         {
           heading: '3. Rôles et respect des accès',
@@ -57,7 +57,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ page }) => {
       sections: [
         {
           heading: 'Éditeur du site',
-          text: 'MUNE NDAHU MAHANG — Institution C.I.T.R.A.G. (Centre Initiatique Traditionnel « Bwiti »), Ntoum, Estuaire, République Gabonaise.',
+          text: 'MUNE NDAHU MAHANG — Institution C.I.T.R.A.B. (Centre Initiatique Traditionnel « Bwiti »), Ntoum, Estuaire, République Gabonaise.',
         },
         {
           heading: 'Autorité spirituelle',

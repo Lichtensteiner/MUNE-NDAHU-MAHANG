@@ -23,7 +23,7 @@ export const ConceptionHubPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DFDAD0] pb-6">
         <div>
           <p className="text-xs uppercase tracking-widest text-[#A68438]">
-            Suivi d’avancement · Ludo_Consulting &amp; C.I.T.R.A.G.
+            Suivi d’avancement · Ludo_Consulting &amp; C.I.T.R.A.B.
           </p>
           <h1 className="mt-1 text-3xl font-serif font-semibold text-[#111411]">
             Dossier Technique (Phases 1, 2 et 3)
@@ -69,8 +69,8 @@ export const ConceptionHubPage: React.FC = () => {
               },
               {
                 icon: <GitBranch className="w-4 h-4 text-[#1B4332]" />,
-                title: 'Netlify & GitHub CI',
-                desc: 'netlify.toml (redirections SPA /* -> /index.html 200, en-têtes HTTP) et workflow GitHub Actions CI.',
+                title: 'Vercel & GitHub CI',
+                desc: 'vercel.toml (redirections SPA /* -> /index.html 200, en-têtes HTTP) et workflow GitHub Actions CI.',
               },
               {
                 icon: <Server className="w-4 h-4 text-[#1B4332]" />,
@@ -103,7 +103,7 @@ export const ConceptionHubPage: React.FC = () => {
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[#1B4332]" />
-                <span>Trois environnements configurés (development, staging, production) dans netlify.toml.</span>
+                <span>Trois environnements configurés (development, staging, production) dans vercel.toml.</span>
               </li>
             </ul>
           </div>
