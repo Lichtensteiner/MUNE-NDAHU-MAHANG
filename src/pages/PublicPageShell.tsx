@@ -939,13 +939,13 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             <div className="lg:col-span-7 bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl p-6 sm:p-10 space-y-5">
               <p className="text-xs uppercase tracking-widest text-[#A68438]">
-                Responsable spirituel · C.I.T.R.A.G.
+                Responsable spirituel · C.I.T.R.A.B.
               </p>
               <h1 className="text-3xl sm:text-5xl font-serif font-semibold text-[#111411]">
                 Papa Eli
               </h1>
               <p className="text-sm sm:text-base text-[#5C4033] leading-relaxed">
-                Responsable spirituel du Centre Initiatique Traditionnel « Bwiti » — MUNE NDAHU MAHANG (C.I.T.R.A.G.),
+                Responsable spirituel du Centre Initiatique Traditionnel « Bwiti » — MUNE NDAHU MAHANG (C.I.T.R.A.B.),
                 situé dans la Zone d’Estuaire à Ntoum (République Gabonaise).
               </p>
               <div className="p-4 bg-[#EFECE4] border border-[#DFDAD0] rounded-lg text-xs text-[#5C4033] space-y-1.5">

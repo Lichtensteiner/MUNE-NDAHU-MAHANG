@@ -306,7 +306,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
                     MUNE NDAHU MAHANG
                   </p>
                   <p className="text-[11px] uppercase tracking-[0.18em] text-[#A68438] mt-0.5">
-                    C.I.T.R.A.G. · Ntoum, Gabon
+                    C.I.T.R.A.B. · Ntoum, Gabon
                   </p>
                 </div>
               </div>
@@ -346,7 +346,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
               </div>
               <div className="min-w-0 space-y-1.5">
                 <p className="lg:hidden text-[11px] uppercase tracking-[0.16em] text-[#A68438] font-medium">
-                  MUNE NDAHU MAHANG · C.I.T.R.A.G.
+                  MUNE NDAHU MAHANG · C.I.T.R.A.B.
                 </p>
                 <h1 className="text-2xl sm:text-3xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] leading-tight">
                   {headingTitle}

@@ -36,7 +36,7 @@ export const Mockup6Admin: React.FC<MockupProps> = ({ isMobile }) => {
 
   return (
     <div className="bg-[#F8F6F0] min-h-[700px] flex flex-col">
-      {/* En-tête C.I.T.R.A.G. Administration */}
+      {/* En-tête C.I.T.R.A.B. Administration */}
       <div className="bg-[#111411] text-[#F8F6F0] border-b border-[#253B2F] px-5 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <CitragLogo className="w-9 h-9" />

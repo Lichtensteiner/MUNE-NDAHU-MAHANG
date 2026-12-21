@@ -1,7 +1,7 @@
 export const en = {
   common: {
     brandName: 'MUNE NDAHU MAHANG',
-    institution: 'C.I.T.R.A.G.',
+    institution: 'C.I.T.R.A.B.',
     location: 'Ntoum, Estuary Zone, Gabonese Republic',
     loading: 'Loading…',
     save: 'Save',
@@ -123,7 +123,7 @@ export const en = {
       'No promise of cure · Consultations do not replace medical advice · No sale or shipping of iboga · Compliant with Law No. 025/2023 (APDPVP Gabon).',
     socialsTitle: 'Social media',
     socialsPending: 'Official channels awaiting publication from administration.',
-    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.G. All rights reserved.',
+    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.B. All rights reserved.',
     devCreditPrefix: 'Site designed and developed by',
     devMotto1: '“Innovate – Develop – Succeed”',
     devMotto2: '“Heavenly inspiration, professional excellence.”',
@@ -134,7 +134,7 @@ export const en = {
     badge: 'Traditional Initiatory Center “Bwiti” · Ntoum, Gabon',
     title: 'MUNE NDAHU MAHANG',
     subtitle:
-      'Official institutional platform of C.I.T.R.A.G., under the spiritual authority of Papa Eli. A sober space dedicated to presentation, public activities, and guided accompaniment.',
+      'Official institutional platform of C.I.T.R.A.B., under the spiritual authority of Papa Eli. A sober space dedicated to presentation, public activities, and guided accompaniment.',
     ctaTemple: 'Discover the temple',
     ctaConsult: 'How to consult',
     ctaLogin: 'Access my space',
@@ -145,7 +145,7 @@ export const en = {
       confidentiality: { title: 'APDPVP Confidentiality', body: 'Strict separation between public content, member accounts, and patient records.' },
     },
     quote: '“Unity - Sharing and tradition”',
-    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.G.',
+    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.B.',
     papaEliCardTitle: 'Under the spiritual authority of Papa Eli',
     papaEliCardBody:
       'Every guidance request, official publication, and proposed service undergoes rigorous human validation.',
@@ -153,7 +153,7 @@ export const en = {
   },
   publicPages: {
     galleryKicker: 'Media Library · Photo Gallery',
-    galleryTitle: 'Official C.I.T.R.A.G. Gallery',
+    galleryTitle: 'Official C.I.T.R.A.B. Gallery',
     gallerySubtitle:
       'Click a photograph to view it full size. No ritual scene is published without authorization.',
     galleryDisabled: 'The photo gallery is temporarily disabled by administration.',
@@ -190,7 +190,7 @@ export const en = {
     welcomeBackTitle: 'Access your space',
     welcomeBackSubtitle: 'Welcome back. Sign in to access your personal space.',
     registerTitle: 'Create an account',
-    registerSubtitle: 'Join the official MUNE NDAHU MAHANG – C.I.T.R.A.G. platform.',
+    registerSubtitle: 'Join the official MUNE NDAHU MAHANG – C.I.T.R.A.B. platform.',
     recoveryTitle: 'Forgot password',
     recoverySubtitle: 'Receive a secure link to reset your password.',
     emailLabel: 'Email address',
@@ -298,13 +298,13 @@ export const en = {
     },
   },
   seo: {
-    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.G. · Ntoum, Gabon',
+    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.B. · Ntoum, Gabon',
     defaultDescription:
-      'Official platform of MUNE NDAHU MAHANG (Institution C.I.T.R.A.G.) in Ntoum, Estuary Zone, Gabonese Republic.',
+      'Official platform of MUNE NDAHU MAHANG (Institution C.I.T.R.A.B.) in Ntoum, Estuary Zone, Gabonese Republic.',
   },
   pwa: {
     installTitle: 'Install the app',
-    installBody: 'Quickly access MUNE NDAHU MAHANG – C.I.T.R.A.G. from your home screen.',
+    installBody: 'Quickly access MUNE NDAHU MAHANG – C.I.T.R.A.B. from your home screen.',
     installBtn: 'Install',
     laterBtn: 'Later',
   },

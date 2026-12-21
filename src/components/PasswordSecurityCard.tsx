@@ -294,7 +294,7 @@ export const PasswordSecurityCard: React.FC = () => {
         <ShieldCheck className="w-4 h-4 text-[#1B4332] dark:text-[#A68438] shrink-0 mt-0.5" />
         <div className="space-y-1 leading-relaxed">
           <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-            Protection des identifiants — MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+            Protection des identifiants — MUNE NDAHU MAHANG (C.I.T.R.A.B.)
           </p>
           <p>
             Votre mot de passe est chiffré et vérifié exclusivement par Supabase Auth. Il n’est

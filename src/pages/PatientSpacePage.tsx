@@ -5,11 +5,13 @@ import {
   Calendar,
   FileText,
   Lock,
+  MessageCircle,
   MessageSquare,
   Send,
   ShieldCheck,
   Video,
 } from 'lucide-react';
+import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { useAuth } from '../contexts/AuthContext';
 import {
   createPatientAppointment,
@@ -35,9 +37,10 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
   initialView = 'dashboard',
 }) => {
   const { user, profile } = useAuth();
-  const [tab, setTab] = useState<'dossier' | 'rdv' | 'documents' | 'messages' | 'video'>(
+  const [tab, setTab] = useState<'dossier' | 'rdv' | 'documents' | 'messages' | 'chat' | 'video'>(
     initialView === 'video' ? 'video' : 'dossier'
   );
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [migrationPending, setMigrationPending] = useState(false);
   const [record, setRecord] = useState<PatientRecord | null>(null);
@@ -136,7 +139,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
         <div className="space-y-1.5">
           <p className="text-[11px] uppercase tracking-widest text-[#A68438] flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5" />
-            Espace Patient Confidentiel · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+            Espace Patient Confidentiel · MUNE NDAHU MAHANG (C.I.T.R.A.B.)
           </p>
           <h1 className="text-2xl sm:text-3xl font-serif font-semibold">
             Accompagnement privé de {profile?.full_name || user.email}
@@ -185,6 +188,11 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
           { id: 'dossier', label: 'Mon dossier & consignes', icon: <ShieldCheck className="w-4 h-4" /> },
           { id: 'rdv', label: `Rendez-vous (${appointments.length})`, icon: <Calendar className="w-4 h-4" /> },
           { id: 'documents', label: `Documents (${documents.length})`, icon: <FileText className="w-4 h-4" /> },
+          {
+            id: 'chat',
+            label: unreadChatCount > 0 ? `Messages (${unreadChatCount})` : 'Messages',
+            icon: <MessageCircle className="w-4 h-4" />,
+          },
           { id: 'messages', label: `Messagerie privée (${messages.length})`, icon: <MessageSquare className="w-4 h-4" /> },
           { id: 'video', label: 'Visioconférence', icon: <Video className="w-4 h-4" /> },
         ].map((item) => (
@@ -430,6 +438,13 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                 </button>
               </form>
             </div>
+          )}
+
+          {tab === 'chat' && (
+            <MessagingWorkspace
+              heading="Messages"
+              onUnreadCountChange={setUnreadChatCount}
+            />
           )}
 
           {tab === 'video' && (

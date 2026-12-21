@@ -59,6 +59,8 @@ import { CommunityNotificationsPanel } from '../components/admin/CommunityNotifi
 import { LoginNotificationsPanel } from '../components/admin/LoginNotificationsPanel';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
+import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
+import { MessagingSupervisionSection } from '../components/messaging/MessagingSupervisionSection';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { useAdminRealtime, type RealtimeStatus } from '../hooks/useAdminRealtime';
@@ -131,6 +133,7 @@ const VALID_ADMIN_SECTIONS = [
   'contents',
   'community',
   'appointments',
+  'messages',
   'support',
   'notifications',
   'tasks',
@@ -139,6 +142,7 @@ const VALID_ADMIN_SECTIONS = [
   'audit',
   'translations',
   'ai_assistant',
+  'messaging_supervision',
   'notifications_security',
   'settings',
   'security',
@@ -404,7 +408,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [eventDescription, setEventDescription] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [eventLocation, setEventLocation] = useState(
-    'MUNE NDAHU MAHANG (C.I.T.R.A.G.) — Ntoum, Estuaire'
+    'MUNE NDAHU MAHANG (C.I.T.R.A.B.) — Ntoum, Estuaire'
   );
   const [eventCapacity, setEventCapacity] = useState('');
   const [eventRegOpen, setEventRegOpen] = useState(false);
@@ -1313,6 +1317,12 @@ export const AdminDashboardPage: React.FC = () => {
       count: analytics.appointmentsAccessible ? analytics.appointments.length : undefined,
     },
     {
+      id: 'messages',
+      label: 'Messages',
+      icon: <MessageCircle className="w-4 h-4 shrink-0" />,
+      group: 'Opérations',
+    },
+    {
       id: 'support',
       label: t('admin.sections.support'),
       icon: <Inbox className="w-4 h-4 shrink-0" />,
@@ -1343,6 +1353,12 @@ export const AdminDashboardPage: React.FC = () => {
       id: 'audit',
       label: t('admin.sections.audit'),
       icon: <Activity className="w-4 h-4 shrink-0" />,
+      group: 'Gouvernance',
+    },
+    {
+      id: 'messaging_supervision',
+      label: 'Supervision messagerie',
+      icon: <ShieldAlert className="w-4 h-4 shrink-0" />,
       group: 'Gouvernance',
     },
     {
@@ -3110,6 +3126,22 @@ export const AdminDashboardPage: React.FC = () => {
                 onFeedback={setFeedback}
                 onRefreshWorkspace={() => loadWorkspace(true)}
                 onNavigateToSection={(target) => navigateToSection(target)}
+              />
+            )}
+
+            {/* 15e. MESSAGERIE INSTANTANÉE */}
+            {activeSection === 'messages' && (
+              <MessagingWorkspace
+                heading="Messages"
+                heightClassName="h-[calc(100dvh-12rem)] min-h-[560px] max-h-[820px]"
+              />
+            )}
+
+            {/* 15f. SUPERVISION MESSAGERIE (SANS ACCÈS AUTOMATIQUE AUX CONVERSATIONS PRIVÉES) */}
+            {activeSection === 'messaging_supervision' && (
+              <MessagingSupervisionSection
+                isAdministrator={isAdministrator}
+                onFeedback={setFeedback}
               />
             )}
 

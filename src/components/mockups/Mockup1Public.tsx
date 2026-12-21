@@ -123,7 +123,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
     },
     {
       q: 'Les consultations remplacent-elles un suivi médical ?',
-      a: 'Non. Le C.I.T.R.A.G. ne formule aucune promesse de guérison et ses consultations ne remplacent jamais un avis ou un traitement médical.',
+      a: 'Non. Le C.I.T.R.A.B. ne formule aucune promesse de guérison et ses consultations ne remplacent jamais un avis ou un traitement médical.',
     },
     {
       q: 'La plateforme propose-t-elle de l’iboga ou des dérivés ?',
@@ -138,7 +138,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
 
   return (
     <div className="bg-[#F8F6F0] text-[#111411] min-h-[720px] flex flex-col relative">
-      {/* En-tête officiel C.I.T.R.A.G. */}
+      {/* En-tête officiel C.I.T.R.A.B. */}
       <header className="border-b border-[#253B2F] bg-[#111411] text-[#F8F6F0] px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4 relative z-20">
         <button
           type="button"
@@ -148,7 +148,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
           <CitragLogo className="w-10 h-10 transition-transform duration-200 group-hover:scale-105" />
           <div className="leading-tight">
             <span className="block font-serif text-base sm:text-lg font-semibold tracking-tight text-[#F8F6F0] whitespace-nowrap">
-              MUNE NDAHU MAHANG · C.I.T.R.A.G.
+              MUNE NDAHU MAHANG · C.I.T.R.A.B.
             </span>
             <span className="block text-[11px] text-[#A68438] whitespace-nowrap">
               Unité - Partager et tradition · Ntoum, Gabon
@@ -317,7 +317,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
                           }}
                           className="text-3xl sm:text-5xl font-serif font-semibold leading-[1.12] text-[#F8F6F0]"
                         >
-                          MUNE NDAHU MAHANG — C.I.T.R.A.G.
+                          MUNE NDAHU MAHANG — C.I.T.R.A.B.
                         </motion.h1>
 
                         <motion.p
@@ -488,7 +488,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
                 <div className={`grid gap-8 items-start ${isMobile ? 'grid-cols-1' : 'grid-cols-12'}`}>
                   <div className={`${isMobile ? '' : 'col-span-7'} bg-[#FFFFFF] border border-[#DFDAD0] rounded-lg p-6 sm:p-8 space-y-5`}>
                     <p className="text-xs uppercase tracking-widest text-[#A68438]">
-                      MUNE NDAHU MAHANG · Institution C.I.T.R.A.G.
+                      MUNE NDAHU MAHANG · Institution C.I.T.R.A.B.
                     </p>
                     <h2 className="text-3xl font-serif font-semibold text-[#111411]">
                       Présentation du temple et de Papa Eli
@@ -500,7 +500,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
                     </p>
                     <div className="p-4 bg-[#EFECE4] rounded-md text-xs text-[#5C4033] space-y-1.5">
                       <p className="font-semibold text-[#111411]">Contenus en attente de remise par Papa Eli :</p>
-                      <p>· Biographie autorisée de Papa Eli · Parcours et responsabilités au sein du C.I.T.R.A.G.</p>
+                      <p>· Biographie autorisée de Papa Eli · Parcours et responsabilités au sein du C.I.T.R.A.B.</p>
                       <p>· Statut juridique enregistré au Gabon · Règles d’accueil à Ntoum.</p>
                     </div>
                   </div>
@@ -705,7 +705,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
               <ScrollReveal>
                 <div className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-lg p-6 sm:p-8 space-y-5">
                   <h2 className="text-3xl font-serif font-semibold text-[#111411]">
-                    Actualités officielles du C.I.T.R.A.G.
+                    Actualités officielles du C.I.T.R.A.B.
                   </h2>
                   <div className="divide-y divide-[#EFECE4] text-sm">
                     <div className="py-4">
@@ -898,7 +898,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
 
       {/* Pied de page sobre */}
       <footer className="border-t border-[#253B2F] bg-[#111411] text-[#F8F6F0]/75 px-5 py-4 flex flex-wrap items-center justify-between gap-4 text-xs">
-        <span>MUNE NDAHU MAHANG · C.I.T.R.A.G. · Ntoum, Estuaire, Gabon</span>
+        <span>MUNE NDAHU MAHANG · C.I.T.R.A.B. · Ntoum, Estuaire, Gabon</span>
         <span>Aucune promesse de guérison · Pas de vente d’iboga · Loi n°025/2023 (APDPVP)</span>
       </footer>
     </div>

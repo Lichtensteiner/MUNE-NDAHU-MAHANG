@@ -107,7 +107,7 @@ export default defineConfig(() => {
           name: 'MUNE NDAHU MAHANG',
           short_name: 'NDAHU MAHANG',
           description:
-            'Plateforme institutionnelle numérique de MUNE NDAHU MAHANG – C.I.T.R.A.G.',
+            'Plateforme institutionnelle numérique de MUNE NDAHU MAHANG – C.I.T.R.A.B.',
           lang: 'fr',
           start_url: '/',
           scope: '/',

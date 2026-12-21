@@ -8,7 +8,7 @@ const ACCUEIL_ASSET = '/assets/aistudio/Accueil_mystique_du_temple_Bwiti_au_Gabo
 const MAQUETTE_ASSET = '/assets/aistudio/Maquette_C.I.T.R.A.B._en_six__crans_aace4f82.png';
 
 /**
- * Affiche le logo officiel C.I.T.R.A.G. extrait sans déformation
+ * Affiche le logo officiel C.I.T.R.A.B. extrait sans déformation
  * directement depuis le visuel de référence fourni.
  */
 export const CitragLogo: React.FC<MediaProps> = ({ className = 'w-12 h-12' }) => {

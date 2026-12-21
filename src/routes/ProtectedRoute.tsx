@@ -117,7 +117,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
             <strong className="text-[#111411] dark:text-[#F8F6F0]">
               {profile?.account_status}
             </strong>
-            . Veuillez contacter l’accueil de MUNE NDAHU MAHANG (C.I.T.R.A.G.) pour toute
+            . Veuillez contacter l’accueil de MUNE NDAHU MAHANG (C.I.T.R.A.B.) pour toute
             vérification administrative.
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
@@ -155,7 +155,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           <p className="text-sm text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed">
             Conformément à la politique de cloisonnement de{' '}
             <strong className="text-[#111411] dark:text-[#F8F6F0]">MUNE NDAHU MAHANG</strong>{' '}
-            (C.I.T.R.A.G.), les espaces{' '}
+            (C.I.T.R.A.B.), les espaces{' '}
             <strong className="text-[#111411] dark:text-[#F8F6F0]">Patient</strong>,{' '}
             <strong className="text-[#111411] dark:text-[#F8F6F0]">Responsable spirituel</strong>,{' '}
             <strong className="text-[#111411] dark:text-[#F8F6F0]">Éditeur</strong> et{' '}

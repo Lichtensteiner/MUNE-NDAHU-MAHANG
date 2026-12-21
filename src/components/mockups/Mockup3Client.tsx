@@ -36,7 +36,7 @@ export const Mockup3Client: React.FC<MockupProps> = ({ isMobile }) => {
 
   return (
     <div className="bg-[#F8F6F0] min-h-[680px] flex flex-col">
-      {/* En-tête C.I.T.R.A.G. */}
+      {/* En-tête C.I.T.R.A.B. */}
       <div className="bg-[#111411] text-[#F8F6F0] border-b border-[#253B2F] px-5 py-3 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <CitragLogo className="w-9 h-9" />
@@ -180,7 +180,7 @@ export const Mockup3Client: React.FC<MockupProps> = ({ isMobile }) => {
                     <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                       <div>
                         <p className="text-sm font-medium text-[#111411]">
-                          Événements publics C.I.T.R.A.G. (programmation soumise à Papa Eli)
+                          Événements publics C.I.T.R.A.B. (programmation soumise à Papa Eli)
                         </p>
                         <p className="text-xs text-[#78655A]">
                           Dates, capacités et montants en FCFA publiés uniquement après validation officielle.

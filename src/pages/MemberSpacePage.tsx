@@ -14,6 +14,7 @@ import {
   Lock,
   LogOut,
   MapPin,
+  MessageCircle,
   Save,
   Settings,
   ShieldCheck,
@@ -23,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import { normalizeLanguageCode } from '../i18n/config';
 import { LanguageSelector } from '../components/LanguageSelector';
 import { MemberAvatar } from '../components/MemberAvatar';
+import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { PasswordSecurityCard } from '../components/PasswordSecurityCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -54,6 +56,7 @@ import {
   markAllCommunityNotificationsRead,
   markCommunityNotificationRead,
 } from '../services/communityService';
+import { fetchUnreadChatCount } from '../services/messagingService';
 import { supabase } from '../services/supabaseClient';
 import type {
   AppNotification,
@@ -73,6 +76,7 @@ import { formatGabonDateTime } from '../utils/formatters';
 type MemberTab =
   | 'apercu'
   | 'profil'
+  | 'messages'
   | 'securite'
   | 'activites'
   | 'notifications'
@@ -83,6 +87,7 @@ type MemberTab =
 
 const TAB_LIST: { id: MemberTab; label: string; icon: React.ReactNode }[] = [
   { id: 'apercu', label: 'Tableau de bord', icon: <LayoutDashboard className="w-4 h-4" /> },
+  { id: 'messages', label: 'Messages', icon: <MessageCircle className="w-4 h-4" /> },
   { id: 'profil', label: 'Ma fiche personnelle', icon: <UserIcon className="w-4 h-4" /> },
   { id: 'securite', label: 'Sécurité & mot de passe', icon: <KeyRound className="w-4 h-4" /> },
   { id: 'notifications', label: 'Mes notifications', icon: <Bell className="w-4 h-4" /> },
@@ -155,6 +160,7 @@ export const MemberSpacePage: React.FC = () => {
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [communityNotifs, setCommunityNotifs] = useState<CommunityUserNotification[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [events, setEvents] = useState<TempleEvent[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
   const [supportRequests, setSupportRequests] = useState<SupportRequest[]>([]);
@@ -173,16 +179,18 @@ export const MemberSpacePage: React.FC = () => {
 
   const loadExtendedMemberData = useCallback(async () => {
     if (!user) return;
-    const [notifRes, commNotifRes, evList, regList, supList, shareList] = await Promise.all([
+    const [notifRes, commNotifRes, evList, regList, supList, shareList, chatUnread] = await Promise.all([
       fetchMyNotifications(),
       fetchMyCommunityNotifications(40),
       fetchPublishedEvents(),
       fetchMyEventRegistrations(user.id),
       fetchMySupportRequests(user.id),
       fetchMyActiveLocationShares(user.id),
+      fetchUnreadChatCount(user.id),
     ]);
     setNotifications(notifRes.items);
     setCommunityNotifs(commNotifRes.items);
+    setUnreadChatCount(chatUnread);
     setEvents(evList);
     setRegistrations(regList);
     setSupportRequests(supList);
@@ -561,6 +569,11 @@ export const MemberSpacePage: React.FC = () => {
                 {tab.id === 'notifications' && unreadCount > 0 && (
                   <span className="font-mono tabular-nums text-[11px] text-[#A68438]">
                     ({unreadCount})
+                  </span>
+                )}
+                {tab.id === 'messages' && unreadChatCount > 0 && (
+                  <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#A68438] text-[#111411] font-mono tabular-nums text-[10px] font-semibold inline-flex items-center justify-center">
+                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
                   </span>
                 )}
               </button>
@@ -1089,6 +1102,13 @@ export const MemberSpacePage: React.FC = () => {
                 </form>
               )}
             </div>
+          )}
+
+          {activeTab === 'messages' && (
+            <MessagingWorkspace
+              heading="Messages"
+              onUnreadCountChange={setUnreadChatCount}
+            />
           )}
 
           {activeTab === 'securite' && <PasswordSecurityCard />}

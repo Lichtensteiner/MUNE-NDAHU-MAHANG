@@ -53,7 +53,7 @@ export const EditorSpacePage: React.FC = () => {
         <div className="space-y-1.5">
           <p className="text-[11px] uppercase tracking-widest text-[#A68438] flex items-center gap-1.5">
             <FileText className="w-3.5 h-3.5" />
-            Espace Éditeur / Communication · MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+            Espace Éditeur / Communication · MUNE NDAHU MAHANG (C.I.T.R.A.B.)
           </p>
           <h1 className="text-2xl sm:text-3xl font-serif font-semibold">
             Rédaction et préparation des publications

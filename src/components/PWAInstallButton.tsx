@@ -51,7 +51,7 @@ export const IOSInstallGuideModal: React.FC<IOSInstallGuideModalProps> = ({ open
                   Installer sur iPhone / iPad
                 </h2>
                 <p className="text-[11px] uppercase tracking-widest text-[#A68438]">
-                  MUNE NDAHU MAHANG · C.I.T.R.A.G.
+                  MUNE NDAHU MAHANG · C.I.T.R.A.B.
                 </p>
               </div>
             </div>

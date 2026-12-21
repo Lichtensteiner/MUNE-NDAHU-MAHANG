@@ -1,7 +1,7 @@
 export const es = {
   common: {
     brandName: 'MUNE NDAHU MAHANG',
-    institution: 'C.I.T.R.A.G.',
+    institution: 'C.I.T.R.A.B.',
     location: 'Ntoum, Zona del Estuario, República Gabonesa',
     loading: 'Cargando…',
     save: 'Guardar',
@@ -123,7 +123,7 @@ export const es = {
       'Sin promesas de curación · Las consultas no sustituyen el consejo médico · Sin venta ni envío de iboga · Cumplimiento Ley n.º 025/2023 (APDPVP Gabón).',
     socialsTitle: 'Redes sociales',
     socialsPending: 'Canales oficiales pendientes de publicación desde administración.',
-    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.G. Todos los derechos reservados.',
+    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.B. Todos los derechos reservados.',
     devCreditPrefix: 'Sitio diseñado y desarrollado por',
     devMotto1: '«Innovar – Desarrollar – Triunfar»',
     devMotto2: '«Inspiración celestial, exigencia profesional.»',
@@ -134,7 +134,7 @@ export const es = {
     badge: 'Centro Iniciático Tradicional «Bwiti» · Ntoum, Gabón',
     title: 'MUNE NDAHU MAHANG',
     subtitle:
-      'Plataforma institucional oficial de C.I.T.R.A.G., bajo la autoridad espiritual de Papa Eli. Un espacio sobrio dedicado a la presentación, actividades públicas y acompañamiento estructurado.',
+      'Plataforma institucional oficial de C.I.T.R.A.B., bajo la autoridad espiritual de Papa Eli. Un espacio sobrio dedicado a la presentación, actividades públicas y acompañamiento estructurado.',
     ctaTemple: 'Descubrir el templo',
     ctaConsult: 'Cómo consultar',
     ctaLogin: 'Acceder a mi espacio',
@@ -145,7 +145,7 @@ export const es = {
       confidentiality: { title: 'Confidencialidad APDPVP', body: 'Separación estricta entre contenido público, cuentas de miembros y expedientes de pacientes.' },
     },
     quote: '«Unidad - Compartir y tradición»',
-    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.G.',
+    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.B.',
     papaEliCardTitle: 'Bajo la autoridad espiritual de Papa Eli',
     papaEliCardBody:
       'Toda solicitud de acompañamiento, publicación oficial y servicio propuesto pasa por una rigurosa validación humana.',
@@ -153,7 +153,7 @@ export const es = {
   },
   publicPages: {
     galleryKicker: 'Mediateca · Galería fotográfica',
-    galleryTitle: 'Galería oficial de C.I.T.R.A.G.',
+    galleryTitle: 'Galería oficial de C.I.T.R.A.B.',
     gallerySubtitle:
       'Haz clic en una fotografía para verla en tamaño completo. No se publica ninguna escena ritual sin autorización.',
     galleryDisabled: 'La galería fotográfica está desactivada temporalmente por la administración.',
@@ -190,7 +190,7 @@ export const es = {
     welcomeBackTitle: 'Acceso a tu espacio',
     welcomeBackSubtitle: 'Nos alegra volver a verte. Inicia sesión para acceder a tu espacio personal.',
     registerTitle: 'Crear una cuenta',
-    registerSubtitle: 'Únete a la plataforma oficial MUNE NDAHU MAHANG – C.I.T.R.A.G.',
+    registerSubtitle: 'Únete a la plataforma oficial MUNE NDAHU MAHANG – C.I.T.R.A.B.',
     recoveryTitle: 'Contraseña olvidada',
     recoverySubtitle: 'Recibe un enlace seguro para restablecer tu contraseña.',
     emailLabel: 'Correo electrónico',
@@ -298,13 +298,13 @@ export const es = {
     },
   },
   seo: {
-    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.G. · Ntoum, Gabón',
+    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.B. · Ntoum, Gabón',
     defaultDescription:
-      'Plataforma oficial de MUNE NDAHU MAHANG (Institution C.I.T.R.A.G.) en Ntoum, Zona del Estuario, República Gabonesa.',
+      'Plataforma oficial de MUNE NDAHU MAHANG (Institution C.I.T.R.A.B.) en Ntoum, Zona del Estuario, República Gabonesa.',
   },
   pwa: {
     installTitle: 'Instalar la aplicación',
-    installBody: 'Accede rápidamente a MUNE NDAHU MAHANG – C.I.T.R.A.G. desde tu pantalla de inicio.',
+    installBody: 'Accede rápidamente a MUNE NDAHU MAHANG – C.I.T.R.A.B. desde tu pantalla de inicio.',
     installBtn: 'Instalar',
     laterBtn: 'Más tarde',
   },

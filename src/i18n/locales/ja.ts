@@ -1,7 +1,7 @@
 export const ja = {
   common: {
     brandName: 'MUNE NDAHU MAHANG',
-    institution: 'C.I.T.R.A.G.',
+    institution: 'C.I.T.R.A.B.',
     location: 'ガボン共和国 エスチュエール州 ントゥーム',
     loading: '読み込み中…',
     save: '保存',
@@ -123,7 +123,7 @@ export const ja = {
       '治癒の保証はありません · 相談は医療診断の代替ではありません · イボガの販売・発送は行いません · ガボン法 n°025/2023（APDPVP）準拠。',
     socialsTitle: 'SNS',
     socialsPending: '公式SNSは管理画面から公開準備中です。',
-    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.G. All rights reserved.',
+    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.B. All rights reserved.',
     devCreditPrefix: 'デザイン・開発：',
     devMotto1: '「革新 – 開発 – 成功」',
     devMotto2: '「崇高な着想と、プロフェッショナルの徹底。」',
@@ -134,7 +134,7 @@ export const ja = {
     badge: '伝統的イニシエーション・センター「Bwiti」 · ガボン ントゥーム',
     title: 'MUNE NDAHU MAHANG',
     subtitle:
-      'Papa Eliの精神的指導下にある C.I.T.R.A.G. の公式プラットフォームです。寺院の紹介、公開活動、節度あるサポートをご案内します。',
+      'Papa Eliの精神的指導下にある C.I.T.R.A.B. の公式プラットフォームです。寺院の紹介、公開活動、節度あるサポートをご案内します。',
     ctaTemple: '寺院を知る',
     ctaConsult: 'ご相談方法',
     ctaLogin: 'マイスペースへ',
@@ -145,7 +145,7 @@ export const ja = {
       confidentiality: { title: 'APDPVP 守秘義務', body: '公開情報・会員情報・患者記録を厳格に分離しています。' },
     },
     quote: '「団結・分かち合い・伝統」',
-    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.G.',
+    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.B.',
     papaEliCardTitle: 'Papa Eli の精神的指導のもとに',
     papaEliCardBody:
       'すべてのご相談依頼、公式発表、認定サービスは厳格な人的確認を経て承認されます。',
@@ -153,7 +153,7 @@ export const ja = {
   },
   publicPages: {
     galleryKicker: 'メディアライブラリ · フォトギャラリー',
-    galleryTitle: 'C.I.T.R.A.G. 公式ギャラリー',
+    galleryTitle: 'C.I.T.R.A.B. 公式ギャラリー',
     gallerySubtitle:
       '写真をクリックすると拡大表示されます。許可のない儀式の様子は公開しません。',
     galleryDisabled: 'フォトギャラリーは現在管理者により一時停止されています。',
@@ -190,7 +190,7 @@ export const ja = {
     welcomeBackTitle: 'マイスペースへのアクセス',
     welcomeBackSubtitle: 'おかえりなさい。個人スペースにアクセスするためログインしてください。',
     registerTitle: 'アカウント作成',
-    registerSubtitle: 'MUNE NDAHU MAHANG – C.I.T.R.A.G. 公式プラットフォームへ登録します。',
+    registerSubtitle: 'MUNE NDAHU MAHANG – C.I.T.R.A.B. 公式プラットフォームへ登録します。',
     recoveryTitle: 'パスワードをお忘れの方',
     recoverySubtitle: 'パスワード再設定用の安全なリンクをメールでお送りします。',
     emailLabel: 'メールアドレス',
@@ -298,13 +298,13 @@ export const ja = {
     },
   },
   seo: {
-    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.G. · ガボン ントゥーム',
+    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.B. · ガボン ントゥーム',
     defaultDescription:
-      'ガボン共和国エスチュエール州ントゥームにある MUNE NDAHU MAHANG（C.I.T.R.A.G.）の公式プラットフォーム。',
+      'ガボン共和国エスチュエール州ントゥームにある MUNE NDAHU MAHANG（C.I.T.R.A.B.）の公式プラットフォーム。',
   },
   pwa: {
     installTitle: 'アプリをインストール',
-    installBody: 'ホーム画面から MUNE NDAHU MAHANG – C.I.T.R.A.G. にすぐアクセスできます。',
+    installBody: 'ホーム画面から MUNE NDAHU MAHANG – C.I.T.R.A.B. にすぐアクセスできます。',
     installBtn: 'インストール',
     laterBtn: '後で',
   },

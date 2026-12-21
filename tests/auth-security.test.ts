@@ -72,6 +72,14 @@ import {
   shouldDispatchLoginAlert,
 } from '../src/services/loginNotificationService';
 import {
+  buildMessageAttachmentPath,
+  canDeleteMessage,
+  computeMessageDeliveryStatus,
+  filterConversationsList,
+  mergeMessageIdempotent,
+  validateMessagingAttachment,
+} from '../src/services/messagingService';
+import {
   computeMissingTranslations,
   resolveTranslatedFields,
 } from '../src/services/translationService';
@@ -737,7 +745,7 @@ function runTests() {
     'Aucune table clinique confidentielle ne doit être publiée sur supabase_realtime'
   );
 
-  // 21. Politique mot de passe 12+, méthodes liées Google/e-mail, liens recovery et identité C.I.T.R.A.G.
+  // 21. Politique mot de passe 12+, méthodes liées Google/e-mail, liens recovery et identité C.I.T.R.A.B.
   assert.equal(isWeakPassword('MonPassword!2026'), true);
   assert.equal(isWeakPassword('Xyz!AAAA2026#9'), true); // répétition AAAA
   assert.equal(isWeakPassword('Ndahu!Mahang2026'), true);
@@ -1193,7 +1201,7 @@ function runTests() {
       'utf8'
     );
     assert.ok(dict.includes('MUNE NDAHU MAHANG'), `MUNE NDAHU MAHANG doit être préservé en ${langCode}`);
-    assert.ok(dict.includes('C.I.T.R.A.G.'), `C.I.T.R.A.G. doit être préservé en ${langCode}`);
+    assert.ok(dict.includes('C.I.T.R.A.B.'), `C.I.T.R.A.B. doit être préservé en ${langCode}`);
   }
 
   // Vérification qu'aucune clé RESEND_API_KEY n'est référencée dans src/
@@ -2074,7 +2082,240 @@ function runTests() {
     'AdminDashboardPage doit intégrer la rubrique Notifications et sécurité'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER & SERVER AUTH ALERTS TESTS PASSED (31/31)');
+  // 32. Messagerie instantanée sécurisée (WhatsApp Web/Mobile) & harmonisation C.I.T.R.A.B.
+  const validPdfHeader = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
+  assert.equal(
+    validateMessagingAttachment({
+      fileName: 'document.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 2048,
+      headerBytes: validPdfHeader,
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateMessagingAttachment({
+      fileName: '../secret.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 100,
+    }).ok,
+    false,
+    'Traversal de chemin refusé'
+  );
+  assert.equal(
+    validateMessagingAttachment({
+      fileName: 'virus.exe',
+      mimeType: 'application/octet-stream',
+      sizeBytes: 100,
+    }).ok,
+    false,
+    'Extension exécutable refusée'
+  );
+  assert.equal(
+    validateMessagingAttachment({
+      fileName: 'faux.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 100,
+      headerBytes: new Uint8Array([0x00, 0x00, 0x00, 0x00]),
+    }).ok,
+    false,
+    'Signature PDF falsifiée refusée'
+  );
+  assert.equal(
+    validateMessagingAttachment({
+      fileName: 'gros.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 16 * 1024 * 1024,
+    }).ok,
+    false,
+    'Fichier > 15 Mo refusé'
+  );
+
+  const attPath = buildMessageAttachmentPath('conv-111', 'user-222', '.pdf');
+  assert.ok(attPath.startsWith('conv-111/user-222/') && attPath.endsWith('.pdf'));
+
+  const msgNowMs = new Date('2026-12-21T12:00:00Z').getTime();
+  assert.equal(
+    canDeleteMessage(
+      { sender_id: 'u1', deleted_at: null, created_at: '2026-12-21T10:00:00Z' },
+      'u1',
+      msgNowMs
+    ),
+    true
+  );
+  assert.equal(
+    canDeleteMessage(
+      { sender_id: 'u2', deleted_at: null, created_at: '2026-12-21T10:00:00Z' },
+      'u1',
+      msgNowMs
+    ),
+    false,
+    'Impossible de supprimer le message d’un autre utilisateur'
+  );
+  assert.equal(
+    canDeleteMessage(
+      { sender_id: 'u1', deleted_at: null, created_at: '2026-12-18T10:00:00Z' },
+      'u1',
+      msgNowMs
+    ),
+    false,
+    'Message de plus de 48h non supprimable'
+  );
+
+  assert.equal(
+    computeMessageDeliveryStatus({ sender_id: 'u1', receipts: [], pending: false }, 'u1'),
+    'sent'
+  );
+  assert.equal(
+    computeMessageDeliveryStatus(
+      {
+        sender_id: 'u1',
+        receipts: [
+          {
+            id: 'r1',
+            message_id: 'm1',
+            conversation_id: 'c1',
+            user_id: 'u2',
+            delivered_at: '2026-12-21T10:00:01Z',
+            read_at: null,
+          },
+        ],
+      },
+      'u1'
+    ),
+    'delivered'
+  );
+  assert.equal(
+    computeMessageDeliveryStatus(
+      {
+        sender_id: 'u1',
+        receipts: [
+          {
+            id: 'r1',
+            message_id: 'm1',
+            conversation_id: 'c1',
+            user_id: 'u2',
+            delivered_at: '2026-12-21T10:00:01Z',
+            read_at: '2026-12-21T10:00:05Z',
+          },
+        ],
+      },
+      'u1'
+    ),
+    'read'
+  );
+
+  // Merge idempotent Realtime (aucun doublon)
+  const msgA = {
+    id: 'm1',
+    conversation_id: 'c1',
+    sender_id: 'u1',
+    reply_to_message_id: null,
+    message_type: 'text' as const,
+    body: 'Bonjour',
+    deleted_at: null,
+    deleted_by: null,
+    created_at: '2026-12-21T10:00:00Z',
+    updated_at: '2026-12-21T10:00:00Z',
+    attachments: [],
+    receipts: [],
+  };
+  assert.equal(mergeMessageIdempotent([msgA], msgA).length, 1);
+  assert.equal(
+    mergeMessageIdempotent([msgA], { ...msgA, deleted_at: '2026-12-21T10:01:00Z', body: '' })[0]
+      .body,
+    ''
+  );
+
+  // Filtres Tous / Non lus / Favoris / Archivées
+  const convFixtures = [
+    {
+      id: 'c1',
+      conversation_type: 'direct' as const,
+      title: null,
+      last_message_at: '2026-12-21T10:00:00Z',
+      last_message_preview: 'Salut',
+      last_message_sender_id: 'u2',
+      is_favorite: true,
+      is_archived: false,
+      is_muted: false,
+      last_read_at: null,
+      unread_count: 2,
+      peer: { id: 'u2', full_name: 'Papa Eli', avatar_url: null, primary_role: 'responsible' },
+      is_blocked_by_me: false,
+    },
+    {
+      id: 'c2',
+      conversation_type: 'direct' as const,
+      title: null,
+      last_message_at: '2026-12-20T10:00:00Z',
+      last_message_preview: 'Merci',
+      last_message_sender_id: 'u1',
+      is_favorite: false,
+      is_archived: true,
+      is_muted: false,
+      last_read_at: null,
+      unread_count: 0,
+      peer: { id: 'u3', full_name: 'Jean', avatar_url: null, primary_role: 'member' },
+      is_blocked_by_me: false,
+    },
+  ];
+  assert.equal(filterConversationsList(convFixtures, 'all', '').length, 1);
+  assert.equal(filterConversationsList(convFixtures, 'unread', '').length, 1);
+  assert.equal(filterConversationsList(convFixtures, 'favorites', '').length, 1);
+  assert.equal(filterConversationsList(convFixtures, 'archived', '').length, 1);
+  assert.equal(filterConversationsList(convFixtures, 'all', 'papa').length, 1);
+
+  // Vérification migration SQL messagerie & confidentialité stricte
+  const msgSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612260001_instant_messaging.sql'),
+    'utf8'
+  );
+  for (const token of [
+    'public.conversations',
+    'public.conversation_participants',
+    'public.messages',
+    'public.message_attachments',
+    'public.message_read_receipts',
+    'public.conversation_notifications',
+    'public.user_blocks',
+    'public.message_reports',
+    'public.message_access_audit_logs',
+    "'message-attachments'",
+    'supabase_realtime',
+    'is_conversation_participant',
+    'get_messaging_supervision_stats',
+    'request_exceptional_message_access',
+    'REVOKE INSERT, UPDATE, DELETE ON public.message_access_audit_logs',
+  ]) {
+    assert.ok(msgSql.includes(token), `Élément manquant dans 202612260001_instant_messaging.sql : ${token}`);
+  }
+  assert.ok(
+    msgSql.includes('CREATE POLICY "messages_select_participant"') &&
+      !msgSql.includes('messages_select_admin'),
+    'Les administrateurs ne doivent jamais avoir d’accès SELECT automatique aux messages privés'
+  );
+
+  // Vérification intégration dans les 3 espaces (Membre, Patient/Client, Admin)
+  const memberPageText = fs.readFileSync(path.join(rootDir, 'src/pages/MemberSpacePage.tsx'), 'utf8');
+  const patientPageText = fs.readFileSync(path.join(rootDir, 'src/pages/PatientSpacePage.tsx'), 'utf8');
+  assert.ok(memberPageText.includes('MessagingWorkspace') && memberPageText.includes("'messages'"));
+  assert.ok(patientPageText.includes('MessagingWorkspace') && patientPageText.includes("'chat'"));
+  assert.ok(
+    adminPageContent.includes('MessagingWorkspace') &&
+      adminPageContent.includes('MessagingSupervisionSection') &&
+      adminPageContent.includes("'messaging_supervision'")
+  );
+
+  // Vérification harmonisation C.I.T.R.A.B. dans les 5 langues
+  for (const langCode of ['fr', 'en', 'ja', 'zh', 'es']) {
+    const dict = fs.readFileSync(path.join(rootDir, `src/i18n/locales/${langCode}.ts`), 'utf8');
+    assert.ok(!dict.includes('C.I.T.R.A.G') && !dict.includes('CITRAG'), `C.I.T.R.A.G restant en ${langCode}`);
+    assert.ok(dict.includes('C.I.T.R.A.B.'), `C.I.T.R.A.B. manquant en ${langCode}`);
+    assert.ok(dict.includes('MUNE NDAHU MAHANG'), `MUNE NDAHU MAHANG doit être préservé en ${langCode}`);
+  }
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS & INSTANT MESSAGING/CITRAB TESTS PASSED (32/32)');
 }
 
 runTests();

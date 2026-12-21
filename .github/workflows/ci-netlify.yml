@@ -1,4 +1,4 @@
-name: CI C.I.T.R.A.G. — Build, Sécurité & Contrôle TypeScript
+name: CI C.I.T.R.A.B. — Build, Sécurité & Contrôle TypeScript
 
 on:
   push:

@@ -107,7 +107,7 @@ export const STATIC_INSTITUTIONAL_PAGES: StaticInstitutionalPage[] = [
   {
     id: 'page-tradition',
     title: 'Histoire et tradition',
-    description: 'Repères historiques, lignée culturelle gabonaise et enseignements traditionnels validés par le C.I.T.R.A.G.',
+    description: 'Repères historiques, lignée culturelle gabonaise et enseignements traditionnels validés par le C.I.T.R.A.B.',
     category: 'Tradition',
     route: '/tradition',
     keywords: ['histoire', 'tradition', 'bwiti', 'lignee', 'harpe', 'ngombi', 'patrimoine', 'culture', 'enseignement'],
@@ -115,7 +115,7 @@ export const STATIC_INSTITUTIONAL_PAGES: StaticInstitutionalPage[] = [
   {
     id: 'page-papa-eli',
     title: 'Responsable spirituel Papa Eli',
-    description: 'Parcours officiel, rôle et autorité spirituelle du responsable de MUNE NDAHU MAHANG – C.I.T.R.A.G.',
+    description: 'Parcours officiel, rôle et autorité spirituelle du responsable de MUNE NDAHU MAHANG – C.I.T.R.A.B.',
     category: 'Autorité spirituelle',
     route: '/papa-eli',
     keywords: ['papa', 'eli', 'responsable', 'spirituel', 'guide', 'autorite', 'parcours'],
@@ -179,7 +179,7 @@ export const STATIC_INSTITUTIONAL_PAGES: StaticInstitutionalPage[] = [
   {
     id: 'page-publications',
     title: 'Publications institutionnelles',
-    description: 'Textes officiels, archives documentaires et publications validées du C.I.T.R.A.G.',
+    description: 'Textes officiels, archives documentaires et publications validées du C.I.T.R.A.B.',
     category: 'Médiathèque',
     route: '/publications',
     keywords: ['publication', 'publications', 'article', 'texte', 'archive', 'archives', 'document'],
@@ -243,7 +243,7 @@ export const STATIC_INSTITUTIONAL_PAGES: StaticInstitutionalPage[] = [
   {
     id: 'page-terms',
     title: 'Conditions d’utilisation',
-    description: 'Règles d’usage de la plateforme numérique MUNE NDAHU MAHANG – C.I.T.R.A.G.',
+    description: 'Règles d’usage de la plateforme numérique MUNE NDAHU MAHANG – C.I.T.R.A.B.',
     category: 'Légal',
     route: '/conditions-utilisation',
     keywords: ['conditions', 'utilisation', 'reglement', 'regles', 'charte'],
@@ -251,7 +251,7 @@ export const STATIC_INSTITUTIONAL_PAGES: StaticInstitutionalPage[] = [
   {
     id: 'page-legal',
     title: 'Mentions légales',
-    description: 'Informations éditoriales et cadre légal de l’institution C.I.T.R.A.G.',
+    description: 'Informations éditoriales et cadre légal de l’institution C.I.T.R.A.B.',
     category: 'Légal',
     route: '/mentions-legales',
     keywords: ['mentions', 'legales', 'legal', 'editeur', 'institution'],

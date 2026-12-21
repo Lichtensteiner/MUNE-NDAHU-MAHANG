@@ -1,7 +1,7 @@
 export const fr = {
   common: {
     brandName: 'MUNE NDAHU MAHANG',
-    institution: 'C.I.T.R.A.G.',
+    institution: 'C.I.T.R.A.B.',
     location: 'Ntoum, Zone d’Estuaire, République Gabonaise',
     loading: 'Chargement…',
     save: 'Enregistrer',
@@ -123,7 +123,7 @@ export const fr = {
       'Aucune promesse de guérison · Les consultations ne remplacent pas un avis médical · Aucune vente ni expédition d’iboga · Conformité Loi n°025/2023 (APDPVP Gabon).',
     socialsTitle: 'Réseaux sociaux',
     socialsPending: 'Canaux officiels en attente de publication depuis l’administration.',
-    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.G. Tous droits réservés.',
+    copyright: '© 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.B. Tous droits réservés.',
     devCreditPrefix: 'Site conçu et développé par',
     devMotto1: '« Innover – Développer – Réussir »',
     devMotto2: '« Inspiration céleste, l’exigence professionnelle. »',
@@ -134,7 +134,7 @@ export const fr = {
     badge: 'Centre Initiatique Traditionnel « Bwiti » · Ntoum, Gabon',
     title: 'MUNE NDAHU MAHANG',
     subtitle:
-      'Plateforme institutionnelle officielle de l’institution C.I.T.R.A.G., sous l’autorité spirituelle de Papa Eli. Un espace sobre dédié à la présentation, aux activités publiques et à l’accompagnement encadré.',
+      'Plateforme institutionnelle officielle de l’institution C.I.T.R.A.B., sous l’autorité spirituelle de Papa Eli. Un espace sobre dédié à la présentation, aux activités publiques et à l’accompagnement encadré.',
     ctaTemple: 'Découvrir le temple',
     ctaConsult: 'Comment consulter',
     ctaLogin: 'Accéder à mon espace',
@@ -145,7 +145,7 @@ export const fr = {
       confidentiality: { title: 'Confidentialité APDPVP', body: 'Séparation stricte entre informations publiques, comptes membres et dossiers patients.' },
     },
     quote: '« Unité - Partager et tradition »',
-    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.G.',
+    quoteAuthor: 'MUNE NDAHU MAHANG · Institution C.I.T.R.A.B.',
     papaEliCardTitle: 'Sous l’autorité spirituelle de Papa Eli',
     papaEliCardBody:
       'Toute demande d’accompagnement, toute publication officielle et tout service proposé font l’objet d’une validation humaine rigoureuse.',
@@ -153,7 +153,7 @@ export const fr = {
   },
   publicPages: {
     galleryKicker: 'Médiathèque · Galerie photographique',
-    galleryTitle: 'Galerie officielle du C.I.T.R.A.G.',
+    galleryTitle: 'Galerie officielle du C.I.T.R.A.B.',
     gallerySubtitle:
       'Cliquez sur une photographie pour l’ouvrir en plein format. Aucune scène rituelle n’est publiée sans autorisation.',
     galleryDisabled: 'La galerie photographique est momentanément désactivée par l’administration.',
@@ -190,7 +190,7 @@ export const fr = {
     welcomeBackTitle: 'Accès à votre espace',
     welcomeBackSubtitle: 'Heureux de vous retrouver. Connectez-vous pour accéder à votre espace personnel.',
     registerTitle: 'Créer un compte',
-    registerSubtitle: 'Rejoignez la plateforme institutionnelle MUNE NDAHU MAHANG – C.I.T.R.A.G.',
+    registerSubtitle: 'Rejoignez la plateforme institutionnelle MUNE NDAHU MAHANG – C.I.T.R.A.B.',
     recoveryTitle: 'Mot de passe oublié',
     recoverySubtitle: 'Recevez un lien sécurisé pour réinitialiser votre mot de passe.',
     emailLabel: 'Adresse e-mail',
@@ -298,13 +298,13 @@ export const fr = {
     },
   },
   seo: {
-    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.G. · Ntoum, Gabon',
+    defaultTitle: 'MUNE NDAHU MAHANG — C.I.T.R.A.B. · Ntoum, Gabon',
     defaultDescription:
-      'Plateforme officielle de MUNE NDAHU MAHANG (Institution C.I.T.R.A.G.) à Ntoum, Zone d’Estuaire, République Gabonaise.',
+      'Plateforme officielle de MUNE NDAHU MAHANG (Institution C.I.T.R.A.B.) à Ntoum, Zone d’Estuaire, République Gabonaise.',
   },
   pwa: {
     installTitle: 'Installer l’application',
-    installBody: 'Accédez rapidement à MUNE NDAHU MAHANG – C.I.T.R.A.G. depuis votre écran d’accueil.',
+    installBody: 'Accédez rapidement à MUNE NDAHU MAHANG – C.I.T.R.A.B. depuis votre écran d’accueil.',
     installBtn: 'Installer',
     laterBtn: 'Plus tard',
   },

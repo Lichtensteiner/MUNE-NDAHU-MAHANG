@@ -204,7 +204,7 @@ function getClientIp(req: IncomingMessage): string {
 
 function buildAdminSystemInstruction(mode: string): string {
   const base =
-    'Tu es l’assistant IA administratif officiel de MUNE NDAHU MAHANG – C.I.T.R.A.G. (Centre Initiatique Traditionnel « Bwiti », Ntoum, Gabon, sous l’autorité spirituelle de Papa Eli). ' +
+    'Tu es l’assistant IA administratif officiel de MUNE NDAHU MAHANG – C.I.T.R.A.B. (Centre Initiatique Traditionnel « Bwiti », Ntoum, Gabon, sous l’autorité spirituelle de Papa Eli). ' +
     'Règles impératives : ' +
     '1. Réponds en français institutionnel, sobre, clair et respectueux. ' +
     '2. N’invente JAMAIS de chiffres, de biographies, de dates, de promesses médicales ni de secrets initiatiques. ' +

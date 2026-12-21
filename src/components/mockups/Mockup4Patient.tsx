@@ -32,7 +32,7 @@ export const Mockup4Patient: React.FC<MockupProps> = ({ isMobile }) => {
   const [notice, setNotice] = useState<string | null>(null);
   const [messages, setMessages] = useState([
     {
-      sender: 'Responsable habilité · C.I.T.R.A.G.',
+      sender: 'Responsable habilité · C.I.T.R.A.B.',
       time: 'Hier, 16:40',
       text: 'Votre demande a bien été transmise. Merci de consulter vos consignes avant l’échange.',
     },
@@ -144,7 +144,7 @@ export const Mockup4Patient: React.FC<MockupProps> = ({ isMobile }) => {
                   <div className="bg-[#EFECE4] border border-[#DFDAD0] rounded-md p-3.5 flex items-start gap-2.5 text-xs text-[#5C4033]">
                     <ShieldAlert className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
                     <span>
-                      Cadre éthique C.I.T.R.A.G. : les consultations relèvent d’un accompagnement traditionnel
+                      Cadre éthique C.I.T.R.A.B. : les consultations relèvent d’un accompagnement traditionnel
                       validé par le temple. Elles ne remplacent jamais un avis médical et ne comportent aucune promesse de guérison.
                     </span>
                   </div>
@@ -172,7 +172,7 @@ export const Mockup4Patient: React.FC<MockupProps> = ({ isMobile }) => {
                     <div className={`${isMobile ? '' : 'col-span-4'} bg-[#111411] border border-[#253B2F] rounded-lg overflow-hidden flex flex-col justify-between`}>
                       <NgombiHarpPhoto className="w-full" />
                       <div className="p-3 text-[11px] text-[#F8F6F0]/80 border-t border-[#253B2F]">
-                        C.I.T.R.A.G. · Espace strictement confidentiel
+                        C.I.T.R.A.B. · Espace strictement confidentiel
                       </div>
                     </div>
                   </div>

@@ -95,7 +95,7 @@ export const PWAInstallPrompt: React.FC = () => {
                 <CitragLogo className="w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-xl ring-1 ring-[#A68438]/40" />
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#A68438]">
-                    Application officielle · C.I.T.R.A.G.
+                    Application officielle · C.I.T.R.A.B.
                   </p>
                   <p className="font-serif text-base font-semibold leading-snug text-[#F8F6F0]">
                     {t('pwa.installTitle')}

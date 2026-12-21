@@ -1,5 +1,5 @@
 -- ==============================================================================
--- ATTRIBUTION DU RÔLE ADMINISTRATEUR — MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+-- ATTRIBUTION DU RÔLE ADMINISTRATEUR — MUNE NDAHU MAHANG (C.I.T.R.A.B.)
 -- Exécuter ce script dans Supabase → SQL Editor APRÈS avoir créé le compte
 -- ludo.consulting3@gmail.com via Authentication → Users → Add user
 -- (avec un mot de passe robuste défini directement dans Supabase Dashboard,

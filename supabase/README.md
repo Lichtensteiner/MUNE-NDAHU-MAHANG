@@ -1,4 +1,4 @@
-# Dossier Backend Supabase — C.I.T.R.A.G. (Ntoum, Gabon)
+# Dossier Backend Supabase — C.I.T.R.A.B. (Ntoum, Gabon)
 
 Ce répertoire est initialisé en **Phase 3** pour accueillir les artefacts **Phase 4** :
 

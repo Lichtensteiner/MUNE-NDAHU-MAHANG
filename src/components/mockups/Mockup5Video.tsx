@@ -30,7 +30,7 @@ export const Mockup5Video: React.FC<MockupProps> = ({ isMobile }) => {
 
   return (
     <div className="bg-[#111411] text-[#F8F6F0] min-h-[680px] flex flex-col justify-between">
-      {/* En-tête C.I.T.R.A.G. visioconférence */}
+      {/* En-tête C.I.T.R.A.B. visioconférence */}
       <div className="border-b border-[#253B2F] px-5 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <CitragLogo className="w-9 h-9" />

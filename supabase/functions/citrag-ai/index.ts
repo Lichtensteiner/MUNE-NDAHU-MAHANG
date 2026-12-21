@@ -1,6 +1,6 @@
 // ==============================================================================
 // SUPABASE EDGE FUNCTION : citrag-ai
-// Projet : MUNE NDAHU MAHANG — C.I.T.R.A.G. (Ntoum, Gabon)
+// Projet : MUNE NDAHU MAHANG — C.I.T.R.A.B. (Ntoum, Gabon)
 // Passerelle IA multi-fournisseurs configurable via SECRETS SUPABASE uniquement :
 //   - AI_PROVIDER : "gemini" | "openai" | "anthropic" (défaut : "gemini")
 //   - GEMINI_API_KEY (pour Gemini)
@@ -207,7 +207,7 @@ Deno.serve(async (request) => {
     if (!message) return jsonResp(request, 400, { error: 'Message vide.' });
 
     const systemInstruction =
-      'Tu es l’assistant IA administratif officiel de MUNE NDAHU MAHANG – C.I.T.R.A.G. (Ntoum, Gabon). ' +
+      'Tu es l’assistant IA administratif officiel de MUNE NDAHU MAHANG – C.I.T.R.A.B. (Ntoum, Gabon). ' +
       'Réponds en français sobre et professionnel. N’invente jamais de chiffres ni de secrets initiatiques. ' +
       'Ne publie jamais automatiquement : toute proposition reste un brouillon à valider.';
 

@@ -73,7 +73,7 @@ export const HOME_DEFAULT_MEDIA_CATALOG: HomeMediaCatalogEntry[] = [
     title: 'Paysage naturel de l’Estuaire à l’aube',
     subtitle: 'Bannière principale de la page d’accueil',
     descriptionHtml:
-      '<h3>Bannière d’accueil</h3><p>Paysage naturel de l’Estuaire à l’aube accompagnant la présentation officielle de <strong>MUNE NDAHU MAHANG (C.I.T.R.A.G.)</strong>.</p>',
+      '<h3>Bannière d’accueil</h3><p>Paysage naturel de l’Estuaire à l’aube accompagnant la présentation officielle de <strong>MUNE NDAHU MAHANG (C.I.T.R.A.B.)</strong>.</p>',
     category: 'vie_temple',
     mediaUrl: '/src/assets/images/gabon_river_mist_hero_1797519133130.jpg',
     altText: 'Paysage naturel gabonais à l’aube dans l’Estuaire',
@@ -137,12 +137,12 @@ export const HOME_DEFAULT_MEDIA_CATALOG: HomeMediaCatalogEntry[] = [
   {
     slot: 'section_ngombi',
     title: 'Harpe sacrée Ngombi',
-    subtitle: 'Patrimoine visuel officiel C.I.T.R.A.G. conservé dans son intégrité originale.',
+    subtitle: 'Patrimoine visuel officiel C.I.T.R.A.B. conservé dans son intégrité originale.',
     descriptionHtml:
       '<h2>LA HARPE SACRÉE</h2><h3>Présentation</h3><p>La harpe sacrée occupe une place importante dans les traditions et les cérémonies du Bwiti.</p><h3>Signification spirituelle</h3><p>Elle accompagne les chants et les moments de communion spirituelle.</p><p>Ses principales dimensions symboliques :</p><ul><li>La transmission des traditions.</li><li>La mémoire ancestrale.</li><li>L’unité et le partage.</li></ul>',
     category: 'culture_traditions',
     mediaUrl: '/assets/aistudio/Accueil_mystique_du_temple_Bwiti_au_Gabon_39c0e28d.png',
-    altText: 'Harpe sacrée Ngombi — visuel officiel C.I.T.R.A.G.',
+    altText: 'Harpe sacrée Ngombi — visuel officiel C.I.T.R.A.B.',
     homeDisplayOrder: 7,
   },
   {

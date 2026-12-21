@@ -8,7 +8,7 @@ Dans le tableau de bord Supabase (**SQL Editor**) ou via Supabase CLI (`supabase
 
 ## 2. Configuration Google Cloud Console (intervention manuelle)
 1. Ouvrez **Google Cloud Console → APIs & Services → OAuth consent screen**.
-   - Configurez le nom de l'application (`MUNE NDAHU MAHANG — C.I.T.R.A.G.`), les domaines autorisés (`supabase.co`, votre domaine Netlify et domaine officiel).
+   - Configurez le nom de l'application (`MUNE NDAHU MAHANG — C.I.T.R.A.B.`), les domaines autorisés (`supabase.co`, votre domaine Netlify et domaine officiel).
 2. Allez dans **Credentials → Create Credentials → OAuth client ID (Web application)**.
 3. Ajoutez l'**Authorized redirect URI** officielle de votre projet Supabase :
    - `https://ocasrgnvtimqytiqegkc.supabase.co/auth/v1/callback`

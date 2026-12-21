@@ -1,6 +1,6 @@
 // ==============================================================================
 // SUPABASE EDGE FUNCTION : notify-admin-login (version simplifiée)
-// Projet : MUNE NDAHU MAHANG — C.I.T.R.A.G. (Ntoum, Gabon)
+// Projet : MUNE NDAHU MAHANG — C.I.T.R.A.B. (Ntoum, Gabon)
 // Envoie automatiquement un e-mail via Resend à l'adresse administrateur
 // (par défaut : ludo.consulting3@gmail.com) lors de :
 //   - une nouvelle inscription (Google ou e-mail)
@@ -177,8 +177,8 @@ function buildEmailHtml(params: {
   const intro = isTest
     ? 'Ce message confirme que les notifications par e-mail de MUNE NDAHU MAHANG fonctionnent correctement.'
     : isSignup
-      ? 'Un nouvel utilisateur vient de créer un compte sur MUNE NDAHU MAHANG – C.I.T.R.A.G.'
-      : 'Une connexion réussie vient d’être enregistrée sur MUNE NDAHU MAHANG – C.I.T.R.A.G.';
+      ? 'Un nouvel utilisateur vient de créer un compte sur MUNE NDAHU MAHANG – C.I.T.R.A.B.'
+      : 'Une connexion réussie vient d’être enregistrée sur MUNE NDAHU MAHANG – C.I.T.R.A.B.';
 
   return `<!doctype html>
 <html lang="fr">
@@ -194,7 +194,7 @@ function buildEmailHtml(params: {
             <tr>
               <td style="background-color:#111411;padding:20px 24px;border-bottom:3px solid ${accentColor};">
                 <p style="margin:0;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#A68438;">
-                  C.I.T.R.A.G. · Ntoum, Gabon
+                  C.I.T.R.A.B. · Ntoum, Gabon
                 </p>
                 <h1 style="margin:5px 0 0;font-size:20px;font-family:Georgia,serif;font-weight:600;color:#F8F6F0;">
                   MUNE NDAHU MAHANG
@@ -249,7 +249,7 @@ function buildEmailHtml(params: {
             </tr>
             <tr>
               <td style="background-color:#111411;padding:14px 24px;font-size:11px;color:#C9C2B2;text-align:center;">
-                © 2026 MUNE NDAHU MAHANG — C.I.T.R.A.G. · Notification automatique
+                © 2026 MUNE NDAHU MAHANG — C.I.T.R.A.B. · Notification automatique
               </td>
             </tr>
           </table>
