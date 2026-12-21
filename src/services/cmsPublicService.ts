@@ -162,10 +162,35 @@ function isMissingColumnError(error: unknown): boolean {
   );
 }
 
+export function filterEligibleHomeFeaturedMedia(
+  items: MediaItem[],
+  nowMs = Date.now()
+): MediaItem[] {
+  return items
+    .filter((item) => {
+      if (item.status !== 'published') return false;
+      if (!item.show_on_home) return false;
+      if (item.published_at) {
+        const pubTime = new Date(item.published_at).getTime();
+        if (Number.isFinite(pubTime) && pubTime > nowMs) return false;
+      }
+      return Boolean(sanitizeMediaOrLocalUrl(item.media_url));
+    })
+    .sort((a, b) => {
+      const orderDiff = (a.home_display_order ?? a.display_order ?? 0) - (b.home_display_order ?? b.display_order ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+      const aTime = new Date(a.published_at ?? a.created_at).getTime();
+      const bTime = new Date(b.published_at ?? b.created_at).getTime();
+      return bTime - aTime;
+    });
+}
+
 export async function fetchPublishedMedia(mediaType?: MediaType): Promise<MediaItem[]> {
   if (!supabase) return [];
 
-  const extendedSelect =
+  const v3Select =
+    'id, title, subtitle, description, description_html, category, media_type, media_url, thumbnail_url, alt_text, status, display_order, show_on_home, home_display_order, home_section_slot, published_at, created_by, updated_by, created_at, updated_at';
+  const v2Select =
     'id, title, subtitle, description, category, media_type, media_url, thumbnail_url, alt_text, status, display_order, published_at, created_by, updated_by, created_at, updated_at';
   const legacySelect =
     'id, title, subtitle, media_type, media_url, thumbnail_url, status, display_order, created_by, updated_by, created_at, updated_at';
@@ -184,15 +209,50 @@ export async function fetchPublishedMedia(mediaType?: MediaType): Promise<MediaI
     return query;
   };
 
-  const extendedRes = await runQuery(extendedSelect);
-  if (!extendedRes.error) {
-    return (extendedRes.data ?? []) as unknown as MediaItem[];
-  }
-  if (!isMissingColumnError(extendedRes.error)) {
+  const v3Res = await runQuery(v3Select);
+  let rows: MediaItem[] = [];
+  if (!v3Res.error) {
+    rows = (v3Res.data ?? []) as unknown as MediaItem[];
+  } else if (isMissingColumnError(v3Res.error)) {
+    const v2Res = await runQuery(v2Select);
+    if (!v2Res.error) {
+      rows = (v2Res.data ?? []) as unknown as MediaItem[];
+    } else if (isMissingColumnError(v2Res.error)) {
+      const fallbackRes = await runQuery(legacySelect);
+      if (fallbackRes.error || !fallbackRes.data) return [];
+      rows = fallbackRes.data as unknown as MediaItem[];
+    } else {
+      return [];
+    }
+  } else {
     return [];
   }
 
-  const fallbackRes = await runQuery(legacySelect);
-  if (fallbackRes.error || !fallbackRes.data) return [];
-  return fallbackRes.data as unknown as MediaItem[];
+  const nowMs = Date.now();
+  return rows.filter((item) => {
+    if (!item.published_at) return true;
+    const t = new Date(item.published_at).getTime();
+    return !Number.isFinite(t) || t <= nowMs;
+  });
+}
+
+export async function fetchHomeFeaturedMedia(): Promise<MediaItem[]> {
+  if (!supabase) return [];
+
+  const selectFields =
+    'id, title, subtitle, description, description_html, category, media_type, media_url, thumbnail_url, alt_text, status, display_order, show_on_home, home_display_order, home_section_slot, published_at, created_by, updated_by, created_at, updated_at';
+
+  const { data, error } = await supabase
+    .from('media_items')
+    .select(selectFields)
+    .eq('status', 'published')
+    .eq('show_on_home', true)
+    .order('home_display_order', { ascending: true })
+    .order('published_at', { ascending: false });
+
+  if (error || !data) {
+    return [];
+  }
+
+  return filterEligibleHomeFeaturedMedia(data as unknown as MediaItem[]);
 }

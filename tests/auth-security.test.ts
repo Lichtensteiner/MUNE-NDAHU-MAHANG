@@ -73,6 +73,16 @@ import {
   resolveTranslatedFields,
 } from '../src/services/translationService';
 import { normalizeLanguageCode } from '../src/i18n/config';
+import {
+  getRichTextPreviewExcerpt,
+  normalizeSafeLinkUrl,
+  parseSafeRichTextAst,
+  plainTextToRichTextHtml,
+  richTextToPlainText,
+  sanitizeRichTextHtml,
+} from '../src/utils/richText';
+import { filterEligibleHomeFeaturedMedia } from '../src/services/cmsPublicService';
+import type { MediaItem } from '../src/types/domain';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1381,7 +1391,200 @@ function runTests() {
   assert.equal(sanitizeRedirectPath('/connexion?recovery=1'), '/espace-client');
   assert.equal(sanitizeRedirectPath('/administration?section=media'), '/administration?section=media');
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA & VERCEL OAUTH TESTS PASSED (27/27)');
+  // 28. Médiathèque centralisée, éditeur de texte riche sécurisé & page d'accueil dynamique
+  const unsafeRichSample =
+    '<h2>LA HARPE SACRÉE</h2><script>alert(1)</script><style>body{display:none}</style><iframe src="https://evil.example"></iframe>' +
+    '<h3 data-align="center" onclick="alert(2)">Présentation</h3>' +
+    '<p data-align="justify">La <b>harpe sacrée</b> occupe une <i>place</i> <u>importante</u> dans le <a href="https://citrag.ga/harpe">Bwiti</a> et <a href="javascript:alert(3)">lien bloqué</a> et <a href="data:text/html,xss">data bloqué</a>.</p>' +
+    '<ul><li>La transmission des traditions.</li><li>La mémoire ancestrale.</li><li>L’unité et le partage.</li></ul>';
+  const cleanedRich = sanitizeRichTextHtml(unsafeRichSample);
+  assert.ok(!cleanedRich.toLowerCase().includes('<script'), 'Les balises script doivent être supprimées');
+  assert.ok(!cleanedRich.toLowerCase().includes('<style'), 'Les balises style doivent être supprimées');
+  assert.ok(!cleanedRich.toLowerCase().includes('<iframe'), 'Les balises iframe doivent être supprimées');
+  assert.ok(!cleanedRich.toLowerCase().includes('onclick'), 'Les attributs événementiels doivent être supprimés');
+  assert.ok(!cleanedRich.toLowerCase().includes('javascript:'), 'Les liens javascript: doivent être bloqués');
+  assert.ok(!cleanedRich.toLowerCase().includes('data:text/html'), 'Les liens data: doivent être bloqués');
+  assert.ok(cleanedRich.includes('<h2>LA HARPE SACRÉE</h2>'), 'Le titre H2 doit être préservé');
+  assert.ok(cleanedRich.includes('<h3 data-align="center">Présentation</h3>'), 'L’alignement H3 doit être préservé');
+  assert.ok(cleanedRich.includes('<strong>harpe sacrée</strong>'), 'b doit être normalisé en strong');
+  assert.ok(cleanedRich.includes('<em>place</em>'), 'i doit être normalisé en em');
+  assert.ok(cleanedRich.includes('<u>importante</u>'), 'u doit être préservé');
+  assert.ok(cleanedRich.includes('<ul><li>La transmission des traditions.</li>'), 'Les listes à puces doivent être préservées');
+  assert.ok(cleanedRich.includes('href="https://citrag.ga/harpe"'), 'Les liens HTTPS valides doivent être préservés');
+
+  const ast = parseSafeRichTextAst(cleanedRich);
+  assert.ok(ast.length >= 4, 'L’AST doit structurer les blocs sans HTML brut');
+
+  const plainExcerpt = richTextToPlainText(cleanedRich);
+  assert.ok(!plainExcerpt.includes('<') && !plainExcerpt.includes('>'), 'La conversion texte brut ne doit contenir aucune balise HTML');
+  const shortExcerpt = getRichTextPreviewExcerpt(cleanedRich, 90);
+  assert.ok(!shortExcerpt.includes('<') && !shortExcerpt.includes('>'), 'L’extrait ne doit contenir aucune balise HTML');
+  assert.ok(shortExcerpt.length <= 91, 'L’extrait doit respecter la longueur maximale');
+
+  const exactHarpeHtml =
+    '<h2>LA HARPE SACRÉE</h2><h3>Présentation</h3><p>La harpe sacrée occupe une place importante dans les traditions et les cérémonies du Bwiti.</p>' +
+    '<h3>Signification spirituelle</h3><p>Elle accompagne les chants et les moments de communion spirituelle.</p>' +
+    '<p>Ses principales dimensions symboliques :</p><ul><li>La transmission des traditions.</li><li>La mémoire ancestrale.</li><li>L’unité et le partage.</li></ul>';
+  assert.equal(sanitizeRichTextHtml(exactHarpeHtml), exactHarpeHtml, 'L’exemple LA HARPE SACRÉE doit être préservé à l’identique');
+  assert.equal(plainTextToRichTextHtml('Premier\n\nDeuxième'), '<p>Premier</p><p>Deuxième</p>');
+  assert.equal(normalizeSafeLinkUrl('javascript:alert(1)'), null);
+  assert.equal(normalizeSafeLinkUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(normalizeSafeLinkUrl('/temple'), '/temple');
+  assert.equal(normalizeSafeLinkUrl('https://citrag.ga/evenements'), 'https://citrag.ga/evenements');
+
+  // Filtrage strict des médias mis en avant sur la page d'accueil
+  const nowMs = Date.parse('2026-12-21T12:00:00Z');
+  const baseMedia = (overrides: Partial<MediaItem> & Pick<MediaItem, 'id' | 'title' | 'media_url' | 'status'>): MediaItem => ({
+    subtitle: null,
+    description: null,
+    category: 'vie_temple',
+    media_type: 'photo',
+    thumbnail_url: null,
+    alt_text: null,
+    display_order: 0,
+    published_at: null,
+    created_by: null,
+    updated_by: null,
+    created_at: '2026-12-19T00:00:00Z',
+    updated_at: '2026-12-19T00:00:00Z',
+    ...overrides,
+  });
+  const sampleHomeItems: MediaItem[] = [
+    baseMedia({
+      id: 'h-second',
+      title: 'Deuxième',
+      media_url: 'https://cdn.example.com/2.jpg',
+      status: 'published',
+      show_on_home: true,
+      home_display_order: 2,
+      published_at: '2026-12-20T00:00:00Z',
+    }),
+    baseMedia({
+      id: 'h-first',
+      title: 'Premier',
+      media_url: '/src/assets/images/ntoum_sanctuary_pavilion_1797515991533.jpg',
+      status: 'published',
+      show_on_home: true,
+      home_display_order: 1,
+      published_at: '2026-12-19T00:00:00Z',
+    }),
+    baseMedia({
+      id: 'h-draft',
+      title: 'Brouillon',
+      media_url: 'https://cdn.example.com/draft.jpg',
+      status: 'draft',
+      show_on_home: true,
+      home_display_order: 0,
+    }),
+    baseMedia({
+      id: 'h-pending',
+      title: 'En attente',
+      media_url: 'https://cdn.example.com/pending.jpg',
+      status: 'pending_validation',
+      show_on_home: true,
+      home_display_order: 0,
+    }),
+    baseMedia({
+      id: 'h-hidden',
+      title: 'Masqué accueil',
+      media_url: 'https://cdn.example.com/hidden.jpg',
+      status: 'published',
+      show_on_home: false,
+      home_display_order: 0,
+    }),
+    baseMedia({
+      id: 'h-future',
+      title: 'Futur',
+      media_url: 'https://cdn.example.com/future.jpg',
+      status: 'published',
+      show_on_home: true,
+      home_display_order: 0,
+      published_at: '2027-01-01T00:00:00Z',
+    }),
+    baseMedia({
+      id: 'h-xss',
+      title: 'URL dangereuse',
+      media_url: 'javascript:alert(1)',
+      status: 'published',
+      show_on_home: true,
+      home_display_order: 0,
+    }),
+  ];
+  const eligibleHome = filterEligibleHomeFeaturedMedia(sampleHomeItems, nowMs);
+  assert.deepEqual(
+    eligibleHome.map((item) => item.id),
+    ['h-first', 'h-second'],
+    'Seuls les médias publiés, non futurs, sûrs et show_on_home=true doivent apparaître dans l’ordre'
+  );
+
+  // Vérification de la migration SQL 202612220001 (schéma, RLS sans DELETE éditeur, 8 slots accueil)
+  const mediaHomeMigration = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612220001_media_home_featured_and_richtext.sql'),
+    'utf8'
+  );
+  for (const col of ['description_html', 'show_on_home', 'home_display_order', 'home_section_slot', '/src/assets/%']) {
+    assert.ok(mediaHomeMigration.includes(col), `Élément manquant dans la migration 202612220001 : ${col}`);
+  }
+  const mediaDeleteBlock = mediaHomeMigration.match(
+    /CREATE POLICY "media_items_delete_admin_responsible"[\s\S]*?;/
+  )?.[0];
+  assert.ok(mediaDeleteBlock, 'Politique media_items_delete_admin_responsible manquante');
+  assert.ok(!mediaDeleteBlock.includes('editor'), 'Le rôle editor ne doit pas pouvoir supprimer dans media_items');
+  const storageDeleteBlock = mediaHomeMigration.match(
+    /CREATE POLICY "public_media_delete_admin_responsible"[\s\S]*?;/
+  )?.[0];
+  assert.ok(storageDeleteBlock, 'Politique public_media_delete_admin_responsible manquante');
+  assert.ok(!storageDeleteBlock.includes('editor'), 'Le rôle editor ne doit pas pouvoir supprimer dans storage.objects');
+  for (const slot of [
+    'hero_banner',
+    'hero_papa_eli',
+    'card_temple',
+    'card_tradition',
+    'card_activites',
+    'card_evenements',
+    'section_ngombi',
+    'section_mission',
+  ]) {
+    assert.ok(mediaHomeMigration.includes(`'${slot}'`), `Slot d’accueil manquant dans la migration : ${slot}`);
+  }
+
+  // Vérification du rendu sans dangerouslySetInnerHTML et du câblage UI
+  const richRendererContent = fs.readFileSync(
+    path.join(rootDir, 'src/components/RichTextRenderer.tsx'),
+    'utf8'
+  );
+  const richRendererCodeOnly = richRendererContent
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\/\/.*$/gm, '');
+  assert.ok(
+    !richRendererCodeOnly.includes('dangerouslySetInnerHTML'),
+    'RichTextRenderer ne doit jamais utiliser dangerouslySetInnerHTML'
+  );
+  const mediaManagerUiContent = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/MediaManagerSection.tsx'),
+    'utf8'
+  );
+  assert.ok(mediaManagerUiContent.includes('RichTextEditor'), 'MediaManagerSection doit intégrer RichTextEditor');
+  assert.ok(
+    mediaManagerUiContent.includes('Afficher cette publication sur la page d’accueil'),
+    'MediaManagerSection doit proposer la case Afficher cette publication sur la page d’accueil'
+  );
+  assert.ok(
+    mediaManagerUiContent.includes('Centraliser les images de l’accueil'),
+    'MediaManagerSection doit proposer la centralisation des images de l’accueil'
+  );
+  const publicPageShellHomeContent = fs.readFileSync(
+    path.join(rootDir, 'src/pages/PublicPageShell.tsx'),
+    'utf8'
+  );
+  assert.ok(publicPageShellHomeContent.includes('fetchHomeFeaturedMedia'), 'PublicPageShell doit charger les médias mis en avant');
+  assert.ok(publicPageShellHomeContent.includes('RichTextRenderer'), 'PublicPageShell doit utiliser RichTextRenderer');
+  assert.ok(
+    publicPageShellHomeContent.includes("page === 'accueil'") && publicPageShellHomeContent.includes("table: 'media_items'"),
+    'PublicPageShell doit synchroniser l’accueil en temps réel avec media_items'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH & MEDIA HOME/RICH TEXT TESTS PASSED (28/28)');
 }
 
 runTests();

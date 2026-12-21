@@ -23,11 +23,13 @@ import {
 import { GoogleAuthButton } from '../components/GoogleAuthButton';
 import { ParallaxFrame, ScrollReveal, TEMPLE_EASE } from '../components/MotionPrimitives';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { RichTextRenderer } from '../components/RichTextRenderer';
 import { TempleMapSection } from '../components/TempleMapSection';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { normalizeLanguageCode } from '../i18n/config';
 import {
+  fetchHomeFeaturedMedia,
   fetchPublishedContents,
   fetchPublishedEvents,
   fetchPublishedMedia,
@@ -42,12 +44,14 @@ import {
 } from '../services/translationService';
 import type {
   ContentTranslation,
+  HomeSectionSlot,
   MediaCategory,
   MediaItem,
   SiteContentItem,
   TempleEvent,
 } from '../types/domain';
 import { formatGabonDateTime } from '../utils/formatters';
+import { getRichTextPreviewExcerpt } from '../utils/richText';
 
 export type PublicPageKey =
   | 'accueil'
@@ -106,14 +110,19 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
   const [lightboxItem, setLightboxItem] = useState<{
     title: string;
     subtitle: string;
+    descriptionHtml?: string | null;
     type: 'papa' | 'ngombi' | 'img';
     src?: string;
     altText?: string;
     categoryLabel?: string;
     publishedAt?: string;
   } | null>(null);
+  const [selectedHomePublication, setSelectedHomePublication] = useState<MediaItem | null>(null);
 
   const loadPublishedMediaForPage = useCallback(async () => {
+    if (page === 'accueil') {
+      return fetchHomeFeaturedMedia();
+    }
     if (page !== 'galerie' && page !== 'videos') return [];
     return fetchPublishedMedia(page === 'videos' ? 'video' : 'photo');
   }, [page]);
@@ -145,7 +154,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     }
 
     let mediaChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
-    if (page === 'galerie' || page === 'videos') {
+    if (page === 'accueil' || page === 'galerie' || page === 'videos') {
       void loadPublishedMediaForPage().then((rows) => {
         if (active) setDynamicMedia(rows);
       });
@@ -207,14 +216,43 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
   }, [activeLang, dynamicContents.length, dynamicEvents.length, dynamicMedia.length]);
 
   if (page === 'accueil') {
+    const slotMap = new Map<HomeSectionSlot, MediaItem>();
+    for (const item of dynamicMedia) {
+      if (item.home_section_slot && item.home_section_slot !== 'featured_gallery') {
+        if (!slotMap.has(item.home_section_slot)) {
+          slotMap.set(item.home_section_slot, item);
+        }
+      }
+    }
+
+    const getSlotImage = (slot: HomeSectionSlot, fallbackUrl: string) => {
+      const record = slotMap.get(slot);
+      return sanitizeMediaOrLocalUrl(record?.media_url) ?? fallbackUrl;
+    };
+
+    const getSlotAlt = (slot: HomeSectionSlot, fallbackAlt: string) =>
+      slotMap.get(slot)?.alt_text?.trim() || fallbackAlt;
+
+    const heroPapaRecord = slotMap.get('hero_papa_eli');
+    const heroPapaUrl = sanitizeMediaOrLocalUrl(heroPapaRecord?.media_url);
+    const useCustomHeroPapa = Boolean(heroPapaUrl && heroPapaUrl !== OFFICIAL_ASSETS.accueilRef);
+
+    const ngombiRecord = slotMap.get('section_ngombi');
+    const ngombiUrl = sanitizeMediaOrLocalUrl(ngombiRecord?.media_url);
+    const useCustomNgombi = Boolean(ngombiUrl && ngombiUrl !== OFFICIAL_ASSETS.accueilRef);
+
+    const featuredPublications = dynamicMedia.filter(
+      (item) => !item.home_section_slot || item.home_section_slot === 'featured_gallery'
+    );
+
     return (
       <div>
         {/* Bannière d'accueil immersive avec paysage gabonais en parallaxe et intro progressive */}
         <section className="relative bg-[#111411] text-[#F8F6F0] overflow-hidden border-b border-[#253B2F]">
           <ParallaxFrame className="absolute inset-0 opacity-35">
             <img
-              src={SECTION_IMAGES.accueilHero}
-              alt="Paysage naturel gabonais à l’aube dans l’Estuaire"
+              src={getSlotImage('hero_banner', SECTION_IMAGES.accueilHero)}
+              alt={getSlotAlt('hero_banner', 'Paysage naturel gabonais à l’aube dans l’Estuaire')}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
             />
@@ -365,9 +403,20 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                 className="lg:col-span-5"
               >
                 <div className="rounded-xl overflow-hidden border border-[#A68438]/40 bg-[#161B16] shadow-xl">
-                  <PapaEliOriginalPhoto className="w-full" />
+                  {useCustomHeroPapa && heroPapaUrl ? (
+                    <div className="aspect-[5/4] overflow-hidden bg-[#111411]">
+                      <img
+                        src={heroPapaUrl}
+                        alt={getSlotAlt('hero_papa_eli', 'Photographie officielle avec Papa Eli')}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <PapaEliOriginalPhoto className="w-full" />
+                  )}
                   <div className="p-4 border-t border-[#253B2F] flex flex-wrap items-center justify-between gap-2 text-xs text-[#F8F6F0]/80">
-                    <span>Photographie officielle avec Papa Eli</span>
+                    <span>{heroPapaRecord?.title ?? 'Photographie officielle avec Papa Eli'}</span>
                     <Link to="/papa-eli" className="text-[#A68438] hover:underline whitespace-nowrap">
                       Parcours officiel →
                     </Link>
@@ -400,28 +449,60 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                 {[
                   {
-                    title: 'Le Temple à Ntoum',
-                    desc: 'Architecture d’accueil et cadre naturel au cœur de l’Estuaire.',
+                    slot: 'card_temple' as HomeSectionSlot,
+                    title: slotMap.get('card_temple')?.title ?? 'Le Temple à Ntoum',
+                    desc:
+                      getRichTextPreviewExcerpt(
+                        slotMap.get('card_temple')?.description_html ||
+                          slotMap.get('card_temple')?.subtitle ||
+                          slotMap.get('card_temple')?.description,
+                        110
+                      ) || 'Architecture d’accueil et cadre naturel au cœur de l’Estuaire.',
                     to: '/temple',
-                    img: SECTION_IMAGES.temple,
+                    img: getSlotImage('card_temple', SECTION_IMAGES.temple),
+                    alt: getSlotAlt('card_temple', 'Le Temple à Ntoum'),
                   },
                   {
-                    title: 'Histoire & Tradition',
-                    desc: 'Transmission culturelle et repères publics validés.',
+                    slot: 'card_tradition' as HomeSectionSlot,
+                    title: slotMap.get('card_tradition')?.title ?? 'Histoire & Tradition',
+                    desc:
+                      getRichTextPreviewExcerpt(
+                        slotMap.get('card_tradition')?.description_html ||
+                          slotMap.get('card_tradition')?.subtitle ||
+                          slotMap.get('card_tradition')?.description,
+                        110
+                      ) || 'Transmission culturelle et repères publics validés.',
                     to: '/tradition',
-                    img: SECTION_IMAGES.tradition,
+                    img: getSlotImage('card_tradition', SECTION_IMAGES.tradition),
+                    alt: getSlotAlt('card_tradition', 'Histoire & Tradition'),
                   },
                   {
-                    title: 'Activités & Services',
-                    desc: 'Rencontres ouvertes et modalités d’accompagnement.',
+                    slot: 'card_activites' as HomeSectionSlot,
+                    title: slotMap.get('card_activites')?.title ?? 'Activités & Services',
+                    desc:
+                      getRichTextPreviewExcerpt(
+                        slotMap.get('card_activites')?.description_html ||
+                          slotMap.get('card_activites')?.subtitle ||
+                          slotMap.get('card_activites')?.description,
+                        110
+                      ) || 'Rencontres ouvertes et modalités d’accompagnement.',
                     to: '/activites',
-                    img: SECTION_IMAGES.activites,
+                    img: getSlotImage('card_activites', SECTION_IMAGES.activites),
+                    alt: getSlotAlt('card_activites', 'Activités & Services'),
                   },
                   {
-                    title: 'Événements & Annonces',
-                    desc: 'Calendrier officiel et actualités du sanctuaire.',
+                    slot: 'card_evenements' as HomeSectionSlot,
+                    title: slotMap.get('card_evenements')?.title ?? 'Événements & Annonces',
+                    desc:
+                      getRichTextPreviewExcerpt(
+                        slotMap.get('card_evenements')?.description_html ||
+                          slotMap.get('card_evenements')?.subtitle ||
+                          slotMap.get('card_evenements')?.description,
+                        110
+                      ) || 'Calendrier officiel et actualités du sanctuaire.',
                     to: '/evenements',
-                    img: SECTION_IMAGES.evenements,
+                    img: getSlotImage('card_evenements', SECTION_IMAGES.evenements),
+                    alt: getSlotAlt('card_evenements', 'Événements & Annonces'),
                   },
                 ].map((card) => (
                   <Link
@@ -432,7 +513,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                     <div className="aspect-[16/10] overflow-hidden bg-[#111411]">
                       <img
                         src={card.img}
-                        alt={card.title}
+                        alt={card.alt}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-105"
                       />
@@ -460,14 +541,37 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           <ScrollReveal>
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
               <div className="lg:col-span-4 bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl overflow-hidden flex flex-col justify-between">
-                <NgombiHarpPhoto className="w-full" />
-                <div className="p-5 border-t border-[#253B2F] space-y-1">
+                {useCustomNgombi && ngombiUrl ? (
+                  <div className="aspect-[4/5] overflow-hidden bg-[#111411]">
+                    <img
+                      src={ngombiUrl}
+                      alt={getSlotAlt('section_ngombi', 'Harpe sacrée Ngombi')}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <NgombiHarpPhoto className="w-full" />
+                )}
+                <div className="p-5 border-t border-[#253B2F] space-y-2">
                   <p className="text-sm font-serif font-semibold text-[#A68438]">
-                    Harpe sacrée Ngombi
+                    {ngombiRecord?.title ?? 'Harpe sacrée Ngombi'}
                   </p>
-                  <p className="text-xs text-[#F8F6F0]/75">
-                    Patrimoine visuel officiel C.I.T.R.A.G. conservé dans son intégrité originale.
+                  <p className="text-xs text-[#F8F6F0]/75 leading-relaxed">
+                    {getRichTextPreviewExcerpt(
+                      ngombiRecord?.subtitle || ngombiRecord?.description_html || ngombiRecord?.description,
+                      120
+                    ) || 'Patrimoine visuel officiel C.I.T.R.A.G. conservé dans son intégrité originale.'}
                   </p>
+                  {ngombiRecord && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedHomePublication(ngombiRecord)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A68438] hover:underline cursor-pointer pt-1"
+                    >
+                      Lire la présentation <ArrowRight className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -475,8 +579,8 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                 <div className="md:col-span-5 h-60 md:h-auto overflow-hidden">
                   <ParallaxFrame className="w-full h-full">
                     <img
-                      src={SECTION_IMAGES.mission}
-                      alt="Cour ombragée et botanique naturelle du temple"
+                      src={getSlotImage('section_mission', SECTION_IMAGES.mission)}
+                      alt={getSlotAlt('section_mission', 'Cour ombragée et botanique naturelle du temple')}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
@@ -514,7 +618,187 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               </div>
             </div>
           </ScrollReveal>
+
+          {/* Section dynamique : Publications & Médias mis en avant sur l'accueil */}
+          {featuredPublications.length > 0 && (
+            <ScrollReveal>
+              <section className="space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div>
+                    <p className="text-xs uppercase tracking-widest text-[#A68438]">
+                      Sélection officielle
+                    </p>
+                    <h2 className="mt-1 text-3xl font-serif font-semibold text-[#111411]">
+                      À la une &amp; Médiathèque
+                    </h2>
+                  </div>
+                  <Link
+                    to="/galerie"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B4332] hover:text-[#A68438] transition-colors"
+                  >
+                    Voir toute la galerie <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {featuredPublications.map((pub) => {
+                    const safeUrl = sanitizeMediaOrLocalUrl(pub.media_url);
+                    const catKey = pub.category as MediaCategory | null | undefined;
+                    const resolved = resolveTranslatedFields(
+                      {
+                        id: pub.id,
+                        title: pub.title,
+                        subtitle: pub.subtitle,
+                        body: pub.description ?? null,
+                      },
+                      'media_item',
+                      mediaTranslations,
+                      activeLang
+                    );
+                    const excerpt = getRichTextPreviewExcerpt(
+                      activeLang === 'fr'
+                        ? pub.description_html || pub.description || pub.subtitle
+                        : resolved.body || resolved.subtitle,
+                      150
+                    );
+                    return (
+                      <article
+                        key={pub.id}
+                        className="group bg-[#FFFFFF] border border-[#DFDAD0] hover:border-[#A68438] rounded-xl overflow-hidden flex flex-col transition-colors"
+                      >
+                        <div className="aspect-[16/10] bg-[#111411] overflow-hidden relative">
+                          {pub.media_type === 'photo' && safeUrl ? (
+                            <img
+                              src={safeUrl}
+                              alt={pub.alt_text?.trim() || resolved.title}
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          ) : pub.media_type === 'video' && safeUrl ? (
+                            <video
+                              src={safeUrl}
+                              poster={sanitizeMediaOrLocalUrl(pub.thumbnail_url) ?? undefined}
+                              controls
+                              preload="metadata"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[#A68438] text-xs uppercase tracking-wider">
+                              Document officiel
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A68438]">
+                              <span>{catKey ? MEDIA_CATEGORY_LABELS[catKey] : 'Médiathèque'}</span>
+                              <span className="text-[#78655A] tabular-nums">
+                                {formatGabonDateTime(pub.published_at ?? pub.created_at)}
+                              </span>
+                            </div>
+                            <h3 className="text-xl font-serif font-semibold text-[#111411]">
+                              {resolved.title}
+                            </h3>
+                            {excerpt && (
+                              <p className="text-xs text-[#5C4033] leading-relaxed line-clamp-3">
+                                {excerpt}
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedHomePublication(pub)}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B4332] hover:text-[#A68438] transition-colors cursor-pointer w-fit"
+                          >
+                            Lire la publication <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            </ScrollReveal>
+          )}
         </div>
+
+        {/* Modale de lecture complète d'une publication mise en avant sur l'accueil */}
+        <AnimatePresence>
+          {selectedHomePublication && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSelectedHomePublication(null)}
+              className="fixed inset-0 z-50 bg-[#111411]/80 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 safe-top safe-bottom safe-x"
+            >
+              <motion.article
+                role="dialog"
+                aria-modal="true"
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.22, ease: TEMPLE_EASE }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-3xl max-h-[90dvh] overflow-y-auto bg-[#FFFFFF] border border-[#A68438]/50 rounded-2xl shadow-2xl"
+              >
+                <div className="px-6 py-4 border-b border-[#EFECE4] flex items-start justify-between gap-4">
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
+                      {selectedHomePublication.category
+                        ? MEDIA_CATEGORY_LABELS[selectedHomePublication.category as MediaCategory]
+                        : 'Médiathèque'}{' '}
+                      · {formatGabonDateTime(selectedHomePublication.published_at ?? selectedHomePublication.created_at)}
+                    </p>
+                    <h3 className="text-2xl font-serif font-semibold text-[#111411]">
+                      {selectedHomePublication.title}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedHomePublication(null)}
+                    aria-label="Fermer la publication"
+                    className="p-2 rounded-md hover:bg-[#EFECE4] text-[#111411] cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {sanitizeMediaOrLocalUrl(selectedHomePublication.media_url) && (
+                  <div className="bg-[#111411] flex justify-center p-4">
+                    {selectedHomePublication.home_section_slot === 'section_ngombi' &&
+                    selectedHomePublication.media_url === OFFICIAL_ASSETS.accueilRef ? (
+                      <NgombiHarpPhoto className="w-full max-w-xs rounded-lg" />
+                    ) : selectedHomePublication.media_type === 'photo' ? (
+                      <img
+                        src={sanitizeMediaOrLocalUrl(selectedHomePublication.media_url) ?? ''}
+                        alt={selectedHomePublication.alt_text ?? selectedHomePublication.title}
+                        referrerPolicy="no-referrer"
+                        className="max-h-[50vh] w-auto object-contain rounded-lg"
+                      />
+                    ) : selectedHomePublication.media_type === 'video' ? (
+                      <video
+                        src={sanitizeMediaOrLocalUrl(selectedHomePublication.media_url) ?? ''}
+                        poster={sanitizeMediaOrLocalUrl(selectedHomePublication.thumbnail_url) ?? undefined}
+                        controls
+                        preload="metadata"
+                        className="w-full max-h-[50vh] rounded-lg"
+                      />
+                    ) : null}
+                  </div>
+                )}
+
+                <div className="p-6 sm:p-8">
+                  <RichTextRenderer
+                    html={selectedHomePublication.description_html}
+                    fallbackText={selectedHomePublication.description ?? selectedHomePublication.subtitle}
+                  />
+                </div>
+              </motion.article>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     );
   }
@@ -577,55 +861,66 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       id: string;
       title: string;
       subtitle: string;
+      descriptionHtml?: string | null;
       type: 'papa' | 'ngombi' | 'img';
       src?: string;
       altText?: string;
       categoryLabel?: string;
       publishedAt?: string;
+      slot?: HomeSectionSlot | null;
     };
+
+    const existingSlots = new Set(
+      dynamicMedia.map((m) => m.home_section_slot).filter((s): s is HomeSectionSlot => Boolean(s))
+    );
 
     const baseItems: GalleryCardItem[] = [
       {
         id: '1',
+        slot: 'hero_papa_eli' as HomeSectionSlot,
         title: 'Photographie officielle avec Papa Eli',
         subtitle: 'Visages originaux préservés sans retouche',
-        type: 'papa',
+        type: 'papa' as const,
       },
       {
         id: '2',
+        slot: 'section_ngombi' as HomeSectionSlot,
         title: 'Harpe sacrée Ngombi',
         subtitle: 'Visuel officiel C.I.T.R.A.G.',
-        type: 'ngombi',
+        type: 'ngombi' as const,
       },
       {
         id: '3',
+        slot: 'hero_banner' as HomeSectionSlot,
         title: 'Paysage naturel de l’Estuaire à l’aube',
         subtitle: 'Environnement gabonais',
-        type: 'img',
+        type: 'img' as const,
         src: SECTION_IMAGES.accueilHero,
       },
       {
         id: '4',
+        slot: 'card_temple' as HomeSectionSlot,
         title: 'Sanctuaire architectural en bois',
         subtitle: 'Illustration sobre de présentation',
-        type: 'img',
+        type: 'img' as const,
         src: SECTION_IMAGES.temple,
       },
       {
         id: '5',
+        slot: 'card_activites' as HomeSectionSlot,
         title: 'Espace d’accueil et de rencontre',
         subtitle: 'Pavillon naturel',
-        type: 'img',
+        type: 'img' as const,
         src: SECTION_IMAGES.activites,
       },
       {
         id: '6',
         title: 'Planche officielle C.I.T.R.A.G.',
         subtitle: 'Référence institutionnelle complète',
-        type: 'img',
+        type: 'img' as const,
         src: OFFICIAL_ASSETS.accueilRef,
       },
-    ];
+    ].filter((b) => !b.slot || !existingSlots.has(b.slot));
 
     const adminPhotoItems: GalleryCardItem[] = dynamicMedia
       .map((m): GalleryCardItem | null => {
@@ -643,14 +938,28 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           mediaTranslations,
           activeLang
         );
+        const isOriginalPapa =
+          m.home_section_slot === 'hero_papa_eli' && safeUrl === OFFICIAL_ASSETS.accueilRef;
+        const isOriginalNgombi =
+          m.home_section_slot === 'section_ngombi' && safeUrl === OFFICIAL_ASSETS.accueilRef;
         return {
           id: m.id,
           title: resolved.title,
-          subtitle: resolved.body ?? resolved.subtitle ?? t('publicPages.galleryAdminFallback'),
+          subtitle:
+            getRichTextPreviewExcerpt(
+              activeLang === 'fr'
+                ? m.description_html || m.description || m.subtitle
+                : resolved.body || resolved.subtitle,
+              140
+            ) || t('publicPages.galleryAdminFallback'),
+          descriptionHtml:
+            activeLang === 'fr'
+              ? m.description_html ?? m.description ?? m.subtitle
+              : resolved.body ?? resolved.subtitle,
           altText: m.alt_text?.trim() || resolved.title,
           categoryLabel: catKey ? MEDIA_CATEGORY_LABELS[catKey] : undefined,
           publishedAt: m.published_at ?? m.created_at,
-          type: 'img',
+          type: isOriginalPapa ? 'papa' : isOriginalNgombi ? 'ngombi' : 'img',
           src: safeUrl,
         };
       })
@@ -753,7 +1062,6 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                       </p>
                     )}
                     <p className="text-sm font-serif font-semibold">{lightboxItem.title}</p>
-                    <p className="text-xs text-[#F8F6F0]/70">{lightboxItem.subtitle}</p>
                   </div>
                   <button
                     type="button"
@@ -772,9 +1080,16 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                       src={lightboxItem.src}
                       alt={lightboxItem.altText ?? lightboxItem.title}
                       referrerPolicy="no-referrer"
-                      className="max-h-[70vh] w-auto object-contain rounded"
+                      className="max-h-[65vh] w-auto object-contain rounded"
                     />
                   )}
+                </div>
+                <div className="px-6 py-4 border-t border-[#2C3F33]">
+                  <RichTextRenderer
+                    html={lightboxItem.descriptionHtml}
+                    fallbackText={lightboxItem.subtitle}
+                    variant="light"
+                  />
                 </div>
               </motion.div>
             </motion.div>
@@ -1281,9 +1596,13 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                 >
                   <source src={safeVideoUrl} />
                 </video>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <h3 className="text-lg font-serif font-semibold text-[#111411]">{m.title}</h3>
-                  {desc && <p className="text-xs text-[#5C4033]">{desc}</p>}
+                  <RichTextRenderer
+                    html={m.description_html}
+                    fallbackText={desc}
+                    variant="compact"
+                  />
                 </div>
               </div>
             );

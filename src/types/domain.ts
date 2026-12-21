@@ -190,11 +190,23 @@ export type MediaCategory =
   | 'galerie_photo'
   | 'archives';
 
+export type HomeSectionSlot =
+  | 'hero_banner'
+  | 'hero_papa_eli'
+  | 'card_temple'
+  | 'card_tradition'
+  | 'card_activites'
+  | 'card_evenements'
+  | 'section_ngombi'
+  | 'section_mission'
+  | 'featured_gallery';
+
 export interface MediaItem {
   id: string;
   title: string;
   subtitle: string | null;
   description?: string | null;
+  description_html?: string | null;
   category?: MediaCategory | null;
   media_type: MediaType;
   media_url: string;
@@ -208,6 +220,9 @@ export interface MediaItem {
   alt_text?: string | null;
   status: EditorialValidationStatus;
   display_order: number;
+  show_on_home?: boolean;
+  home_display_order?: number;
+  home_section_slot?: HomeSectionSlot | null;
   published_at?: string | null;
   created_by: string | null;
   updated_by: string | null;

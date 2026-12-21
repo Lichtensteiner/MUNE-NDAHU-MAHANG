@@ -6,8 +6,10 @@ import {
   inferMediaKindFromMime,
   validateBrowserFileForUpload,
 } from '../utils/fileValidation';
+import { richTextToPlainText, sanitizeRichTextHtml } from '../utils/richText';
 import type {
   EditorialValidationStatus,
+  HomeSectionSlot,
   MediaCategory,
   MediaItem,
   MediaType,
@@ -32,6 +34,129 @@ export const MEDIA_CATEGORY_LABELS: Record<MediaCategory, string> = MEDIA_CATEGO
   },
   {} as Record<MediaCategory, string>
 );
+
+export const HOME_SECTION_SLOT_OPTIONS: { value: HomeSectionSlot; label: string }[] = [
+  { value: 'featured_gallery', label: 'Publication mise en avant (À la une)' },
+  { value: 'hero_banner', label: 'Bannière principale (Haut de page)' },
+  { value: 'hero_papa_eli', label: 'Portrait officiel Papa Eli (Accueil)' },
+  { value: 'card_temple', label: 'Carte découverte — Le Temple à Ntoum' },
+  { value: 'card_tradition', label: 'Carte découverte — Histoire & Tradition' },
+  { value: 'card_activites', label: 'Carte découverte — Activités & Services' },
+  { value: 'card_evenements', label: 'Carte découverte — Événements & Annonces' },
+  { value: 'section_ngombi', label: 'Section Harpe sacrée Ngombi' },
+  { value: 'section_mission', label: 'Section Notre mission et nos valeurs' },
+];
+
+export const HOME_SECTION_SLOT_LABELS: Record<HomeSectionSlot, string> =
+  HOME_SECTION_SLOT_OPTIONS.reduce(
+    (acc, item) => {
+      acc[item.value] = item.label;
+      return acc;
+    },
+    {} as Record<HomeSectionSlot, string>
+  );
+
+export interface HomeMediaCatalogEntry {
+  slot: Exclude<HomeSectionSlot, 'featured_gallery'>;
+  title: string;
+  subtitle: string;
+  descriptionHtml: string;
+  category: MediaCategory;
+  mediaUrl: string;
+  altText: string;
+  homeDisplayOrder: number;
+}
+
+export const HOME_DEFAULT_MEDIA_CATALOG: HomeMediaCatalogEntry[] = [
+  {
+    slot: 'hero_banner',
+    title: 'Paysage naturel de l’Estuaire à l’aube',
+    subtitle: 'Bannière principale de la page d’accueil',
+    descriptionHtml:
+      '<h3>Bannière d’accueil</h3><p>Paysage naturel de l’Estuaire à l’aube accompagnant la présentation officielle de <strong>MUNE NDAHU MAHANG (C.I.T.R.A.G.)</strong>.</p>',
+    category: 'vie_temple',
+    mediaUrl: '/src/assets/images/gabon_river_mist_hero_1797519133130.jpg',
+    altText: 'Paysage naturel gabonais à l’aube dans l’Estuaire',
+    homeDisplayOrder: 1,
+  },
+  {
+    slot: 'hero_papa_eli',
+    title: 'Photographie officielle avec Papa Eli',
+    subtitle: 'Visuel principal de présentation',
+    descriptionHtml:
+      '<h3>Papa Eli</h3><p>Photographie officielle conservée dans son intégrité d’origine pour l’accueil et la page dédiée à <strong>Papa Eli</strong>.</p>',
+    category: 'culture_traditions',
+    mediaUrl: '/assets/aistudio/Accueil_mystique_du_temple_Bwiti_au_Gabon_39c0e28d.png',
+    altText: 'Photographie officielle avec Papa Eli',
+    homeDisplayOrder: 2,
+  },
+  {
+    slot: 'card_temple',
+    title: 'Le Temple à Ntoum',
+    subtitle: 'Architecture d’accueil et cadre naturel au cœur de l’Estuaire.',
+    descriptionHtml:
+      '<h3>Le Temple à Ntoum</h3><p>Architecture d’accueil et cadre naturel au cœur de l’Estuaire.</p><p>Ce visuel illustre la carte découverte dédiée au sanctuaire sur la page d’accueil.</p>',
+    category: 'vie_temple',
+    mediaUrl: '/src/assets/images/ntoum_sanctuary_pavilion_1797515991533.jpg',
+    altText: 'Pavillon architectural en bois entouré de forêt à Ntoum',
+    homeDisplayOrder: 3,
+  },
+  {
+    slot: 'card_tradition',
+    title: 'Histoire & Tradition',
+    subtitle: 'Transmission culturelle et repères publics validés.',
+    descriptionHtml:
+      '<h3>Histoire &amp; Tradition</h3><p>Transmission culturelle et repères publics validés sous l’autorité de <strong>Papa Eli</strong>.</p>',
+    category: 'culture_traditions',
+    mediaUrl: '/src/assets/images/culture_transmission_editorial_1797519133530.jpg',
+    altText: 'Table de travail en bois sombre et ouvrages d’archives',
+    homeDisplayOrder: 4,
+  },
+  {
+    slot: 'card_activites',
+    title: 'Activités & Services',
+    subtitle: 'Rencontres ouvertes et modalités d’accompagnement.',
+    descriptionHtml:
+      '<h3>Activités &amp; Services</h3><p>Rencontres ouvertes et modalités d’accompagnement du sanctuaire.</p>',
+    category: 'activites_communautaires',
+    mediaUrl: '/src/assets/images/community_gathering_pavilion_1797519134167.jpg',
+    altText: 'Pavillon ouvert en bois naturel pour l’accueil des rencontres',
+    homeDisplayOrder: 5,
+  },
+  {
+    slot: 'card_evenements',
+    title: 'Événements & Annonces',
+    subtitle: 'Calendrier officiel et actualités du sanctuaire.',
+    descriptionHtml:
+      '<h3>Événements &amp; Annonces</h3><p>Calendrier officiel et actualités publiés après validation du responsable.</p>',
+    category: 'ceremonies_evenements',
+    mediaUrl: '/src/assets/images/ntoum_calendar_events_banner_1797519134086.jpg',
+    altText: 'Cour en pierre et bois du temple en fin d’après-midi',
+    homeDisplayOrder: 6,
+  },
+  {
+    slot: 'section_ngombi',
+    title: 'Harpe sacrée Ngombi',
+    subtitle: 'Patrimoine visuel officiel C.I.T.R.A.G. conservé dans son intégrité originale.',
+    descriptionHtml:
+      '<h2>LA HARPE SACRÉE</h2><h3>Présentation</h3><p>La harpe sacrée occupe une place importante dans les traditions et les cérémonies du Bwiti.</p><h3>Signification spirituelle</h3><p>Elle accompagne les chants et les moments de communion spirituelle.</p><p>Ses principales dimensions symboliques :</p><ul><li>La transmission des traditions.</li><li>La mémoire ancestrale.</li><li>L’unité et le partage.</li></ul>',
+    category: 'culture_traditions',
+    mediaUrl: '/assets/aistudio/Accueil_mystique_du_temple_Bwiti_au_Gabon_39c0e28d.png',
+    altText: 'Harpe sacrée Ngombi — visuel officiel C.I.T.R.A.G.',
+    homeDisplayOrder: 7,
+  },
+  {
+    slot: 'section_mission',
+    title: 'Notre mission et nos valeurs',
+    subtitle: 'Cour ombragée et botanique naturelle du temple.',
+    descriptionHtml:
+      '<h3>Notre mission et nos valeurs</h3><p>Unité, partage, confidentialité et respect strict des personnes dans un cadre transparent conforme à la législation gabonaise (Loi n°025/2023).</p>',
+    category: 'vie_temple',
+    mediaUrl: '/src/assets/images/estuaire_courtyard_nature_1797515992935.jpg',
+    altText: 'Cour ombragée et botanique naturelle du temple',
+    homeDisplayOrder: 8,
+  },
+];
 
 export interface StorageUsageSnapshot {
   available: boolean;
@@ -321,12 +446,16 @@ export interface SaveUploadedMediaInput {
   existingItem?: MediaItem | null;
   title: string;
   description?: string | null;
+  descriptionHtml?: string | null;
   category: MediaCategory;
   mediaType: MediaType;
   status: EditorialValidationStatus;
   publishedAt?: string | null;
   altText?: string | null;
   displayOrder?: number;
+  showOnHome?: boolean;
+  homeDisplayOrder?: number;
+  homeSectionSlot?: HomeSectionSlot | null;
   uploadedFile?: {
     bucket: typeof PUBLIC_MEDIA_BUCKET;
     storagePath: string;
@@ -347,7 +476,7 @@ export interface SaveUploadedMediaInput {
  */
 export async function saveUploadedMediaRecord(
   input: SaveUploadedMediaInput
-): Promise<{ item: MediaItem; usedExtendedSchema: boolean }> {
+): Promise<{ item: MediaItem; usedExtendedSchema: boolean; schemaLevel: 'v3' | 'v2' | 'legacy' }> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
 
   const cleanTitle = sanitizeTextField(input.title, 160);
@@ -361,8 +490,16 @@ export async function saveUploadedMediaRecord(
     throw new Error('Veuillez sélectionner un fichier à téléverser depuis votre appareil.');
   }
 
-  const cleanDesc = sanitizeTextField(input.description, 4000);
-  const cleanSubtitle = cleanDesc ? cleanDesc.slice(0, 280) : existing?.subtitle ?? null;
+  const cleanDescHtml = input.descriptionHtml
+    ? sanitizeRichTextHtml(input.descriptionHtml, 24000) || null
+    : input.description
+      ? sanitizeRichTextHtml(input.description, 24000) || null
+      : null;
+  const plainFromHtml = cleanDescHtml ? richTextToPlainText(cleanDescHtml, 8000) : '';
+  const cleanDesc = sanitizeTextField(plainFromHtml || input.description, 8000);
+  const cleanSubtitle = cleanDesc
+    ? cleanDesc.replace(/\s+/g, ' ').trim().slice(0, 280)
+    : existing?.subtitle ?? null;
   const cleanAlt = sanitizeTextField(input.altText, 400);
   const thumbnailUrl = input.uploadedCover?.publicUrl ?? existing?.thumbnail_url ?? null;
   const publishedAtIso =
@@ -374,10 +511,17 @@ export async function saveUploadedMediaRecord(
         ? new Date(input.publishedAt).toISOString()
         : null;
 
-  const extendedPayload = {
+  const baseOrder = Number.isFinite(input.displayOrder) ? Math.trunc(Number(input.displayOrder)) : 0;
+  const showOnHome = Boolean(input.showOnHome);
+  const homeDisplayOrder = Number.isFinite(input.homeDisplayOrder)
+    ? Math.trunc(Number(input.homeDisplayOrder))
+    : baseOrder;
+  const homeSectionSlot = showOnHome ? input.homeSectionSlot ?? 'featured_gallery' : null;
+
+  const v2Payload = {
     title: cleanTitle,
     subtitle: cleanSubtitle,
-    description: cleanDesc,
+    description: cleanDesc ? cleanDesc.slice(0, 4000) : null,
     category: input.category,
     media_type: input.mediaType,
     media_url: mediaUrl,
@@ -391,79 +535,67 @@ export async function saveUploadedMediaRecord(
     file_size_bytes: input.uploadedFile?.sizeBytes ?? existing?.file_size_bytes ?? null,
     alt_text: cleanAlt,
     status: input.status,
-    display_order: Number.isFinite(input.displayOrder) ? Math.trunc(Number(input.displayOrder)) : 0,
+    display_order: baseOrder,
     published_at: publishedAtIso,
     updated_by: input.adminId,
   };
 
-  let usedExtendedSchema = true;
+  const v3Payload = {
+    ...v2Payload,
+    description: cleanDesc,
+    description_html: cleanDescHtml,
+    show_on_home: showOnHome,
+    home_display_order: homeDisplayOrder,
+    home_section_slot: homeSectionSlot,
+  };
+
+  const legacyPayload = {
+    title: cleanTitle,
+    subtitle: cleanSubtitle,
+    media_type: input.mediaType === 'document' ? 'photo' : input.mediaType,
+    media_url: mediaUrl,
+    thumbnail_url: thumbnailUrl,
+    status: input.status,
+    display_order: baseOrder,
+    updated_by: input.adminId,
+  };
+
+  let schemaLevel: 'v3' | 'v2' | 'legacy' = 'v3';
   let savedRow: MediaItem | null = null;
   let dbError: unknown = null;
 
-  if (existing) {
-    const res = await supabase
+  const runWrite = async (payload: Record<string, unknown>) => {
+    if (existing) {
+      return supabase!.from('media_items').update(payload).eq('id', existing.id).select('*').single();
+    }
+    return supabase!
       .from('media_items')
-      .update(extendedPayload)
-      .eq('id', existing.id)
+      .insert({ ...payload, created_by: input.adminId })
       .select('*')
       .single();
-    if (!res.error) {
-      savedRow = res.data as MediaItem;
-    } else if (isMissingColumnOrFunctionError(res.error)) {
-      usedExtendedSchema = false;
-      const legacyPayload = {
-        title: cleanTitle,
-        subtitle: cleanSubtitle,
-        media_type: input.mediaType === 'document' ? 'photo' : input.mediaType,
-        media_url: mediaUrl,
-        thumbnail_url: thumbnailUrl,
-        status: input.status,
-        display_order: extendedPayload.display_order,
-        updated_by: input.adminId,
-      };
-      const fallback = await supabase
-        .from('media_items')
-        .update(legacyPayload)
-        .eq('id', existing.id)
-        .select('*')
-        .single();
-      if (fallback.error) dbError = fallback.error;
-      else savedRow = fallback.data as MediaItem;
+  };
+
+  const v3Res = await runWrite(v3Payload);
+  if (!v3Res.error) {
+    savedRow = v3Res.data as MediaItem;
+  } else if (isMissingColumnOrFunctionError(v3Res.error)) {
+    schemaLevel = 'v2';
+    const v2Res = await runWrite(v2Payload);
+    if (!v2Res.error) {
+      savedRow = v2Res.data as MediaItem;
+    } else if (isMissingColumnOrFunctionError(v2Res.error)) {
+      schemaLevel = 'legacy';
+      const legRes = await runWrite(legacyPayload);
+      if (legRes.error) dbError = legRes.error;
+      else savedRow = legRes.data as MediaItem;
     } else {
-      dbError = res.error;
+      dbError = v2Res.error;
     }
   } else {
-    const res = await supabase
-      .from('media_items')
-      .insert({ ...extendedPayload, created_by: input.adminId })
-      .select('*')
-      .single();
-    if (!res.error) {
-      savedRow = res.data as MediaItem;
-    } else if (isMissingColumnOrFunctionError(res.error)) {
-      usedExtendedSchema = false;
-      const legacyPayload = {
-        title: cleanTitle,
-        subtitle: cleanSubtitle,
-        media_type: input.mediaType === 'document' ? 'photo' : input.mediaType,
-        media_url: mediaUrl,
-        thumbnail_url: thumbnailUrl,
-        status: input.status,
-        display_order: extendedPayload.display_order,
-        created_by: input.adminId,
-        updated_by: input.adminId,
-      };
-      const fallback = await supabase
-        .from('media_items')
-        .insert(legacyPayload)
-        .select('*')
-        .single();
-      if (fallback.error) dbError = fallback.error;
-      else savedRow = fallback.data as MediaItem;
-    } else {
-      dbError = res.error;
-    }
+    dbError = v3Res.error;
   }
+
+  const usedExtendedSchema = schemaLevel === 'v3';
 
   if (dbError || !savedRow) {
     // Rollback des fichiers nouvellement téléversés pour éviter les orphelins Storage
@@ -512,7 +644,7 @@ export async function saveUploadedMediaRecord(
     `${existing ? 'Média mis à jour' : 'Média téléversé'} : ${cleanTitle}`
   );
 
-  return { item: savedRow, usedExtendedSchema };
+  return { item: savedRow, usedExtendedSchema, schemaLevel };
 }
 
 export async function toggleMediaPublishStatus(
@@ -603,3 +735,104 @@ export async function deleteMediaItemsWithStorage(
 
   return { deletedIds, storageWarning, skippedSharedFiles };
 }
+
+export async function updateMediaHomeVisibilityAndOrder(
+  adminId: string,
+  item: MediaItem,
+  updates: {
+    showOnHome?: boolean;
+    homeDisplayOrder?: number;
+    homeSectionSlot?: HomeSectionSlot | null;
+  }
+): Promise<MediaItem> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const payload: Record<string, unknown> = { updated_by: adminId };
+  if (typeof updates.showOnHome === 'boolean') {
+    payload.show_on_home = updates.showOnHome;
+    if (updates.showOnHome && !item.home_section_slot && !updates.homeSectionSlot) {
+      payload.home_section_slot = 'featured_gallery';
+    }
+  }
+  if (typeof updates.homeDisplayOrder === 'number' && Number.isFinite(updates.homeDisplayOrder)) {
+    payload.home_display_order = Math.trunc(updates.homeDisplayOrder);
+  }
+  if (updates.homeSectionSlot !== undefined) {
+    payload.home_section_slot = updates.homeSectionSlot;
+  }
+
+  const { data, error } = await supabase
+    .from('media_items')
+    .update(payload)
+    .eq('id', item.id)
+    .select('*')
+    .single();
+  if (error) {
+    if (isMissingColumnOrFunctionError(error)) {
+      throw new Error(
+        'Exécutez la migration SQL 202612220001 dans Supabase pour activer la mise en avant sur la page d’accueil.'
+      );
+    }
+    throw new Error(error.message);
+  }
+  await logSafeActivity(
+    adminId,
+    'admin_media_home_updated',
+    `Paramètres d’accueil mis à jour : ${item.title}`
+  );
+  return data as MediaItem;
+}
+
+/**
+ * Centralise dans public.media_items les images éditoriales de la page d'accueil
+ * qui ne sont pas encore enregistrées en base (aucun doublon, aucune suppression).
+ */
+export async function seedMissingHomepageMedia(
+  adminId: string,
+  existingMedia: MediaItem[]
+): Promise<{ insertedCount: number }> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const existingSlots = new Set(
+    existingMedia.map((m) => m.home_section_slot).filter((s): s is HomeSectionSlot => Boolean(s))
+  );
+  const missing = HOME_DEFAULT_MEDIA_CATALOG.filter((entry) => !existingSlots.has(entry.slot));
+  if (missing.length === 0) return { insertedCount: 0 };
+
+  const nowIso = new Date().toISOString();
+  const rows = missing.map((entry) => ({
+    title: entry.title,
+    subtitle: entry.subtitle,
+    description: richTextToPlainText(entry.descriptionHtml, 8000),
+    description_html: sanitizeRichTextHtml(entry.descriptionHtml, 24000),
+    category: entry.category,
+    media_type: 'photo',
+    media_url: entry.mediaUrl,
+    alt_text: entry.altText,
+    status: 'published',
+    show_on_home: true,
+    home_display_order: entry.homeDisplayOrder,
+    home_section_slot: entry.slot,
+    display_order: entry.homeDisplayOrder,
+    published_at: nowIso,
+    created_by: adminId,
+    updated_by: adminId,
+  }));
+
+  const { data, error } = await supabase.from('media_items').insert(rows).select('id');
+  if (error) {
+    if (isMissingColumnOrFunctionError(error)) {
+      throw new Error(
+        'La migration SQL 202612220001 doit être exécutée dans Supabase SQL Editor avant de centraliser les images de l’accueil.'
+      );
+    }
+    throw new Error(error.message);
+  }
+
+  const insertedCount = data?.length ?? rows.length;
+  await logSafeActivity(
+    adminId,
+    'admin_media_home_seeded',
+    `${insertedCount} image(s) éditoriale(s) de la page d’accueil centralisée(s) dans la médiathèque.`
+  );
+  return { insertedCount };
+}
+

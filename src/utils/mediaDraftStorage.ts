@@ -1,4 +1,9 @@
-import type { EditorialValidationStatus, MediaCategory, MediaType } from '../types/domain';
+import type {
+  EditorialValidationStatus,
+  HomeSectionSlot,
+  MediaCategory,
+  MediaType,
+} from '../types/domain';
 
 export const MEDIA_DRAFT_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const DRAFT_KEY_PREFIX = 'mnm_media_form_draft:';
@@ -9,12 +14,16 @@ export interface MediaFormDraft {
   editingItemId: string | null;
   title: string;
   description: string;
+  descriptionHtml?: string;
   category: MediaCategory;
   mediaType: MediaType;
   publishedAt: string;
   status: EditorialValidationStatus;
   altText: string;
   displayOrder: string;
+  showOnHome?: boolean;
+  homeDisplayOrder?: string;
+  homeSectionSlot?: HomeSectionSlot | '';
   lastSelectedFileName: string | null;
   lastSelectedFileSize: number | null;
   updatedAt: number;
@@ -65,9 +74,11 @@ export function saveMediaFormDraft(adminId: string, draft: Omit<MediaFormDraft, 
     const payload: MediaFormDraft = {
       ...draft,
       title: draft.title.slice(0, 160),
-      description: draft.description.slice(0, 4000),
+      description: draft.description.slice(0, 8000),
+      descriptionHtml: draft.descriptionHtml ? draft.descriptionHtml.slice(0, 24000) : '',
       altText: draft.altText.slice(0, 400),
       displayOrder: draft.displayOrder.slice(0, 10),
+      homeDisplayOrder: draft.homeDisplayOrder ? draft.homeDisplayOrder.slice(0, 10) : '0',
       lastSelectedFileName: draft.lastSelectedFileName
         ? draft.lastSelectedFileName.slice(0, 200)
         : null,
