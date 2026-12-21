@@ -435,7 +435,17 @@ export interface AdminMemberSummary {
 }
 
 export type LoginNotificationStatus = 'pending' | 'sent' | 'skipped' | 'failed';
-export type LoginEventType = 'login' | 'signup_login' | 'oauth_login' | 'test_alert';
+export type LoginEventType =
+  | 'signup_email'
+  | 'signup_google'
+  | 'login_email'
+  | 'login_google'
+  | 'login'
+  | 'signup_login'
+  | 'oauth_login'
+  | 'test_alert';
+export type LoginEventCategory = 'signup' | 'login' | 'test';
+export type LoginEventSource = 'server_trigger' | 'server_verified' | 'admin_test';
 
 export interface LoginNotificationEvent {
   id: string;
@@ -444,6 +454,9 @@ export interface LoginNotificationEvent {
   user_email: string | null;
   auth_provider: string;
   event_type: LoginEventType;
+  event_category?: LoginEventCategory;
+  event_source?: LoginEventSource;
+  event_status?: string;
   is_admin_login: boolean;
   dedup_key: string;
   recipient_email: string | null;
@@ -456,12 +469,18 @@ export interface LoginNotificationEvent {
   created_at: string;
 }
 
+export interface AuthNotificationStats {
+  total_signups: number;
+  total_logins: number;
+}
+
 export interface LoginAlertServiceStatus {
   available: boolean;
   provider: string;
   apiKeyConfigured: boolean;
   fromConfigured: boolean;
   dashboardUrlConfigured: boolean;
+  webhookSecretConfigured?: boolean;
   diagnostic?: string;
 }
 

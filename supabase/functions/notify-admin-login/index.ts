@@ -1,25 +1,70 @@
 // ==============================================================================
-// SUPABASE EDGE FUNCTION : notify-admin-login
+// SUPABASE EDGE FUNCTION : notify-admin-login (version simplifiée)
 // Projet : MUNE NDAHU MAHANG — C.I.T.R.A.G. (Ntoum, Gabon)
-// Envoie une notification e-mail HTML institutionnelle à l'administrateur
-// via Resend après authentification réussie (e-mail ou Google OAuth).
+// Envoie automatiquement un e-mail via Resend à l'adresse administrateur
+// (par défaut : ludo.consulting3@gmail.com) lors de :
+//   - une nouvelle inscription (Google ou e-mail)
+//   - une nouvelle connexion (Google ou e-mail/mot de passe)
+//
+// Sécurité :
+// - Déclenchée par trigger PostgreSQL (pg_net + x-webhook-secret) OU relais
+//   serveur authentifié via JWT Supabase (auth.getUser).
+// - Ignore toute donnée falsifiable (aucun eventType / dedupKey client lu).
+// - Aucun mot de passe, access token, refresh token ni clé API envoyé.
+// - Déduplication stricte côté serveur (inscription unique + cooldown 120 s).
 //
 // Secrets Supabase requis (NE JAMAIS mettre côté frontend) :
 //   - RESEND_API_KEY
-//   - RESEND_FROM_EMAIL (ex: "MUNE NDAHU MAHANG <notifications@votre-domaine.org>")
-//   - ADMIN_DASHBOARD_URL (ex: "https://votre-site.netlify.app/administration")
+//   - RESEND_FROM_EMAIL (adresse expéditrice vérifiée chez Resend)
+//   - AUTH_NOTIFY_WEBHOOK_SECRET (secret partagé avec Vault pour pg_net)
+//   - ADMIN_DASHBOARD_URL (lien vers Administration → Notifications et sécurité)
 //   - ALLOWED_ORIGINS (optionnel, CSV d'origines autorisées)
-//   - SUPABASE_URL (injecté automatiquement par Supabase)
-//   - SUPABASE_SERVICE_ROLE_KEY (injecté automatiquement par Supabase)
+//   - SUPABASE_URL (injecté automatiquement)
+//   - SUPABASE_SERVICE_ROLE_KEY (injecté automatiquement)
 // ==============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
 const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   'http://localhost:5173',
 ];
+
+const DEFAULT_ADMIN_RECIPIENT = 'ludo.consulting3@gmail.com';
+const COOLDOWN_SECONDS = 120;
+const SIGNUP_WINDOW_MS = 90_000;
+
+interface NotificationEventRow {
+  id: string;
+  user_id: string;
+  user_name: string | null;
+  user_email: string | null;
+  auth_provider: string;
+  event_type: string;
+  event_category: string;
+  event_source: string;
+  event_status: string;
+  is_admin_login: boolean;
+  dedup_key: string;
+  recipient_email: string | null;
+  notification_status: string;
+  occurred_at: string;
+}
+
+interface SimpleAlertConfig {
+  alertsEnabled: boolean;
+  recipientEmail: string;
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
 
 function getAllowedOrigin(request: Request): string {
   const origin = request.headers.get('origin') ?? '';
@@ -38,10 +83,9 @@ function getAllowedOrigin(request: Request): string {
   if (origin && allowlist.has(origin)) {
     return origin;
   }
-  // Autorise uniquement les déploiements Netlify / AI Studio si aucune liste stricte n'est définie
   if (
     configured.length === 0 &&
-    (origin.endsWith('.netlify.app') || origin.endsWith('.run.app'))
+    (origin.endsWith('.vercel.app') || origin.endsWith('.netlify.app') || origin.endsWith('.run.app'))
   ) {
     return origin;
   }
@@ -51,9 +95,9 @@ function getAllowedOrigin(request: Request): string {
 function buildCorsHeaders(request: Request): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': getAllowedOrigin(request),
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-webhook-secret',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Vary': 'Origin',
+    Vary: 'Origin',
   };
 }
 
@@ -72,94 +116,103 @@ function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed);
 }
 
-function formatGabonDate(iso: string): string {
+function formatGabonDateTime(iso: string): string {
   try {
-    return new Intl.DateTimeFormat('fr-FR', {
+    const dt = new Date(iso);
+    const formatted = new Intl.DateTimeFormat('fr-FR', {
       dateStyle: 'full',
       timeStyle: 'medium',
       timeZone: 'Africa/Libreville',
-    }).format(new Date(iso));
+    }).format(dt);
+    return `${formatted} (Africa/Libreville)`;
   } catch {
-    return iso;
+    return `${iso} (Africa/Libreville)`;
   }
 }
 
-function providerLabel(provider: string): string {
-  const lower = provider.toLowerCase();
-  if (lower === 'google') return 'Google OAuth';
-  if (lower === 'email') return 'E-mail et mot de passe';
-  return provider;
+function formatMethodLabel(provider: string, category: string): string {
+  const lower = provider.trim().toLowerCase();
+  if (lower === 'google') return 'Google';
+  if (category === 'signup') return 'e-mail';
+  return 'e-mail/mot de passe';
 }
 
-function eventLabel(eventType: string): string {
-  switch (eventType) {
-    case 'oauth_login':
-      return 'Connexion via Google';
-    case 'signup_login':
-      return 'Première connexion après inscription';
-    case 'test_alert':
-      return 'Test de notification administrateur';
-    default:
-      return 'Connexion utilisateur';
-  }
+function buildEmailSubject(category: string): string {
+  if (category === 'test') return 'Test de notification – MUNE NDAHU MAHANG';
+  if (category === 'signup') return 'Nouvelle inscription – MUNE NDAHU MAHANG';
+  return 'Nouvelle connexion – MUNE NDAHU MAHANG';
 }
 
 function buildEmailHtml(params: {
+  userId: string;
   userName: string | null;
   userEmail: string;
   occurredAt: string;
   authProvider: string;
-  eventType: string;
-  isAdminLogin: boolean;
+  eventCategory: string;
   dashboardUrl: string;
 }): string {
-  const safeName = escapeHtml(params.userName || 'Non renseigné');
+  const isSignup = params.eventCategory === 'signup';
+  const isTest = params.eventCategory === 'test';
+
+  const safeId = escapeHtml(params.userId);
+  const safeName = escapeHtml(params.userName?.trim() || 'Non renseigné');
   const safeEmail = escapeHtml(params.userEmail);
-  const safeDate = escapeHtml(formatGabonDate(params.occurredAt));
-  const safeProvider = escapeHtml(providerLabel(params.authProvider));
-  const safeEvent = escapeHtml(eventLabel(params.eventType));
-  const safeRoleNote = params.isAdminLogin
-    ? 'Compte disposant de droits administrateur'
-    : 'Compte utilisateur standard';
+  const safeMethod = escapeHtml(formatMethodLabel(params.authProvider, params.eventCategory));
+  const safeDateTime = escapeHtml(formatGabonDateTime(params.occurredAt));
   const safeUrl = escapeHtml(params.dashboardUrl);
+
+  const methodHeading = isSignup ? 'Méthode d’inscription' : 'Méthode de connexion';
+  const statusLabel = isTest
+    ? 'Test administrateur'
+    : isSignup
+      ? 'Nouvelle inscription'
+      : 'Connexion réussie';
+  const title = isTest
+    ? 'Test de notification'
+    : isSignup
+      ? 'Nouvelle inscription'
+      : 'Nouvelle connexion';
+  const accentColor = isSignup ? '#1B4332' : '#A68438';
+  const intro = isTest
+    ? 'Ce message confirme que les notifications par e-mail de MUNE NDAHU MAHANG fonctionnent correctement.'
+    : isSignup
+      ? 'Un nouvel utilisateur vient de créer un compte sur MUNE NDAHU MAHANG – C.I.T.R.A.G.'
+      : 'Une connexion réussie vient d’être enregistrée sur MUNE NDAHU MAHANG – C.I.T.R.A.G.';
 
   return `<!doctype html>
 <html lang="fr">
   <head>
     <meta charset="UTF-8" />
-    <title>Nouvelle connexion détectée – MUNE NDAHU MAHANG</title>
+    <title>${escapeHtml(title)} – MUNE NDAHU MAHANG</title>
   </head>
   <body style="margin:0;padding:0;background-color:#F8F6F0;font-family:'Plus Jakarta Sans',Arial,sans-serif;color:#111411;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F8F6F0;padding:32px 16px;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F8F6F0;padding:28px 16px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #DFDAD0;border-radius:12px;overflow:hidden;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background-color:#FFFFFF;border:1px solid #DFDAD0;border-radius:10px;overflow:hidden;">
             <tr>
-              <td style="background-color:#111411;padding:24px 28px;border-bottom:3px solid #A68438;">
-                <p style="margin:0;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#A68438;">
-                  Institution C.I.T.R.A.G. · Ntoum, Gabon
+              <td style="background-color:#111411;padding:20px 24px;border-bottom:3px solid ${accentColor};">
+                <p style="margin:0;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;color:#A68438;">
+                  C.I.T.R.A.G. · Ntoum, Gabon
                 </p>
-                <h1 style="margin:6px 0 0;font-size:22px;font-family:Georgia,serif;font-weight:600;color:#F8F6F0;">
+                <h1 style="margin:5px 0 0;font-size:20px;font-family:Georgia,serif;font-weight:600;color:#F8F6F0;">
                   MUNE NDAHU MAHANG
                 </h1>
               </td>
             </tr>
             <tr>
-              <td style="padding:28px;">
-                <p style="margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:0.12em;color:#1B4332;font-weight:600;">
-                  Alerte de sécurité
-                </p>
-                <h2 style="margin:0 0 16px;font-size:20px;font-family:Georgia,serif;color:#111411;">
-                  Nouvelle connexion détectée
+              <td style="padding:24px;">
+                <h2 style="margin:0 0 10px;font-size:19px;font-family:Georgia,serif;color:#111411;">
+                  ${escapeHtml(title)}
                 </h2>
-                <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#5C4033;">
-                  Une authentification réussie vient d’être enregistrée sur la plateforme officielle
-                  <strong>MUNE NDAHU MAHANG – C.I.T.R.A.G.</strong>
+                <p style="margin:0 0 18px;font-size:13px;line-height:1.6;color:#5C4033;">
+                  ${escapeHtml(intro)}
                 </p>
 
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F8F6F0;border:1px solid #DFDAD0;border-radius:8px;padding:16px 18px;font-size:13px;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#F8F6F0;border:1px solid #DFDAD0;border-radius:8px;padding:14px 16px;font-size:13px;">
                   <tr>
-                    <td style="padding:6px 0;color:#78655A;width:42%;">Utilisateur</td>
+                    <td style="padding:6px 0;color:#78655A;width:44%;">Nom</td>
                     <td style="padding:6px 0;color:#111411;font-weight:600;">${safeName}</td>
                   </tr>
                   <tr>
@@ -167,36 +220,36 @@ function buildEmailHtml(params: {
                     <td style="padding:6px 0;color:#111411;border-top:1px solid #EFECE4;">${safeEmail}</td>
                   </tr>
                   <tr>
-                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">Date et heure (Gabon)</td>
-                    <td style="padding:6px 0;color:#111411;border-top:1px solid #EFECE4;">${safeDate}</td>
+                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">Identifiant Supabase</td>
+                    <td style="padding:6px 0;color:#111411;font-family:monospace;font-size:12px;border-top:1px solid #EFECE4;">${safeId}</td>
                   </tr>
                   <tr>
-                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">Authentification</td>
-                    <td style="padding:6px 0;color:#111411;border-top:1px solid #EFECE4;">${safeProvider}</td>
+                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">${escapeHtml(methodHeading)}</td>
+                    <td style="padding:6px 0;color:#111411;font-weight:600;border-top:1px solid #EFECE4;">${safeMethod}</td>
                   </tr>
                   <tr>
-                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">Type d’événement</td>
-                    <td style="padding:6px 0;color:#111411;border-top:1px solid #EFECE4;">${safeEvent}</td>
+                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">Date et heure</td>
+                    <td style="padding:6px 0;color:#111411;border-top:1px solid #EFECE4;">${safeDateTime}</td>
                   </tr>
                   <tr>
-                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">Profil</td>
-                    <td style="padding:6px 0;color:#1B4332;font-weight:600;border-top:1px solid #EFECE4;">${safeRoleNote}</td>
+                    <td style="padding:6px 0;color:#78655A;border-top:1px solid #EFECE4;">Statut</td>
+                    <td style="padding:6px 0;color:#1B4332;font-weight:700;border-top:1px solid #EFECE4;">${escapeHtml(statusLabel)}</td>
                   </tr>
                 </table>
 
-                <div style="margin:24px 0 8px;">
-                  <a href="${safeUrl}" style="display:inline-block;background-color:#1B4332;color:#F8F6F0;text-decoration:none;font-size:13px;font-weight:600;padding:12px 22px;border-radius:6px;border:1px solid #A68438;">
-                    Ouvrir le tableau de bord administrateur
+                <div style="margin:22px 0 6px;">
+                  <a href="${safeUrl}" style="display:inline-block;background-color:#1B4332;color:#F8F6F0;text-decoration:none;font-size:12px;font-weight:600;padding:10px 18px;border-radius:6px;border:1px solid #A68438;">
+                    Ouvrir Notifications et sécurité
                   </a>
                 </div>
-                <p style="margin:14px 0 0;font-size:11px;line-height:1.5;color:#78655A;">
-                  Aucun mot de passe, jeton de session ni secret d’authentification n’est transmis dans ce message.
+                <p style="margin:12px 0 0;font-size:11px;line-height:1.5;color:#78655A;">
+                  Aucun mot de passe, jeton d’accès ni donnée confidentielle n’est inclus dans cet e-mail.
                 </p>
               </td>
             </tr>
             <tr>
-              <td style="background-color:#111411;padding:16px 28px;font-size:11px;color:#C9C2B2;text-align:center;">
-                © 2026 MUNE NDAHU MAHANG — Institution C.I.T.R.A.G. · Notification système automatique
+              <td style="background-color:#111411;padding:14px 24px;font-size:11px;color:#C9C2B2;text-align:center;">
+                © 2026 MUNE NDAHU MAHANG — C.I.T.R.A.G. · Notification automatique
               </td>
             </tr>
           </table>
@@ -214,30 +267,145 @@ async function sendViaResend(params: {
   subject: string;
   html: string;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${params.apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      from: params.from,
-      to: [params.to],
-      subject: params.subject,
-      html: params.html,
-    }),
-  });
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: params.from,
+        to: [params.to],
+        subject: params.subject,
+        html: params.html,
+      }),
+    });
 
-  if (!response.ok) {
-    const bodyText = await response.text().catch(() => '');
+    if (!response.ok) {
+      const bodyText = await response.text().catch(() => '');
+      return {
+        ok: false,
+        error: `HTTP ${response.status}: ${bodyText.slice(0, 260)}`,
+      };
+    }
+
+    const json = (await response.json().catch(() => ({}))) as { id?: string };
+    return { ok: true, id: json.id };
+  } catch (err) {
     return {
       ok: false,
-      error: `HTTP ${response.status}: ${bodyText.slice(0, 260)}`,
+      error: err instanceof Error ? err.message.slice(0, 260) : 'Erreur réseau Resend.',
     };
   }
+}
 
-  const json = (await response.json().catch(() => ({}))) as { id?: string };
-  return { ok: true, id: json.id };
+async function loadAlertConfig(admin: SupabaseClient): Promise<SimpleAlertConfig> {
+  const { data: rows } = await admin
+    .from('site_settings')
+    .select('key, value')
+    .in('key', ['login_alerts_enabled', 'login_alerts_recipient_email']);
+
+  const map = new Map<string, string>();
+  for (const r of (rows ?? []) as Array<{ key: string; value: string }>) {
+    map.set(r.key, String(r.value ?? '').trim());
+  }
+
+  return {
+    alertsEnabled: (map.get('login_alerts_enabled') ?? 'true').toLowerCase() === 'true',
+    recipientEmail: map.has('login_alerts_recipient_email')
+      ? (map.get('login_alerts_recipient_email') ?? '')
+      : DEFAULT_ADMIN_RECIPIENT,
+  };
+}
+
+async function deliverRecordedEvent(params: {
+  admin: SupabaseClient;
+  row: NotificationEventRow;
+  resendApiKey: string;
+  resendFrom: string;
+  dashboardUrl: string;
+  recipientEmail: string;
+}): Promise<{ ok: boolean; status: string; reason?: string; error?: string }> {
+  const { admin, row, resendApiKey, resendFrom, dashboardUrl } = params;
+  const recipient = (params.recipientEmail || row.recipient_email || '').trim();
+
+  if (row.notification_status === 'sent') {
+    return { ok: true, status: 'sent', reason: 'already_sent' };
+  }
+  if (!isValidEmail(recipient)) {
+    await admin
+      .from('login_notification_events')
+      .update({
+        notification_status: 'skipped',
+        error_detail: 'Adresse destinataire absente ou invalide.',
+      })
+      .eq('id', row.id);
+    return { ok: false, status: 'skipped', reason: 'invalid_recipient_email' };
+  }
+  if (!resendApiKey) {
+    await admin
+      .from('login_notification_events')
+      .update({
+        notification_status: 'pending',
+        error_detail: 'Clé API Resend non configurée dans les secrets Supabase.',
+      })
+      .eq('id', row.id);
+    return { ok: false, status: 'pending', reason: 'resend_api_key_missing' };
+  }
+  if (!resendFrom) {
+    await admin
+      .from('login_notification_events')
+      .update({
+        notification_status: 'pending',
+        error_detail: 'Adresse expéditrice vérifiée Resend (RESEND_FROM_EMAIL) non configurée.',
+      })
+      .eq('id', row.id);
+    return { ok: false, status: 'pending', reason: 'resend_from_missing' };
+  }
+
+  const subject = buildEmailSubject(row.event_category);
+  const html = buildEmailHtml({
+    userId: row.user_id,
+    userName: row.user_name,
+    userEmail: row.user_email || 'inconnu',
+    occurredAt: row.occurred_at,
+    authProvider: row.auth_provider,
+    eventCategory: row.event_category,
+    dashboardUrl,
+  });
+
+  const sendResult = await sendViaResend({
+    apiKey: resendApiKey,
+    from: resendFrom,
+    to: recipient,
+    subject,
+    html,
+  });
+
+  if (sendResult.ok) {
+    await admin
+      .from('login_notification_events')
+      .update({
+        notification_status: 'sent',
+        recipient_email: recipient,
+        provider_message_id: sendResult.id ?? null,
+        sent_at: new Date().toISOString(),
+        error_detail: null,
+      })
+      .eq('id', row.id);
+    return { ok: true, status: 'sent' };
+  }
+
+  await admin
+    .from('login_notification_events')
+    .update({
+      notification_status: 'failed',
+      error_detail: (sendResult.error ?? 'Échec d’envoi Resend.').slice(0, 500),
+    })
+    .eq('id', row.id);
+
+  return { ok: false, status: 'failed', error: sendResult.error ?? 'Échec d’envoi Resend.' };
 }
 
 Deno.serve(async (request: Request) => {
@@ -246,7 +414,6 @@ Deno.serve(async (request: Request) => {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
-
   if (request.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Méthode non autorisée.' }), {
       status: 405,
@@ -263,61 +430,66 @@ Deno.serve(async (request: Request) => {
     );
   }
 
-  const authHeader = request.headers.get('Authorization') ?? '';
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!token) {
-    return new Response(JSON.stringify({ error: 'Jeton d’authentification requis.' }), {
-      status: 401,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
-
   const admin = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
 
-  // Vérification cryptographique côté serveur de l'utilisateur connecté
-  const { data: userData, error: userErr } = await admin.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return new Response(JSON.stringify({ error: 'Session invalide ou expirée.' }), {
-      status: 401,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
-
-  const verifiedUser = userData.user;
   let body: {
-    action?: 'notify' | 'status' | 'test';
-    eventType?: string;
-    dedupKey?: string;
+    action?: 'notify' | 'status' | 'test' | 'dispatch_event' | 'retry_event';
+    eventId?: string;
   } = {};
   try {
     body = (await request.json()) ?? {};
   } catch {
     body = {};
   }
-
   const action = body.action ?? 'notify';
 
-  // Lecture des rôles réels de l'utilisateur en base
-  const { data: roleRows } = await admin
-    .from('user_roles')
-    .select('role')
-    .eq('user_id', verifiedUser.id);
-  const roles = (roleRows ?? []).map((r) => String((r as { role: string }).role));
-  const isAdmin = roles.includes('administrator');
-
   const resendApiKey = (Deno.env.get('RESEND_API_KEY') ?? '').trim();
-  const resendFrom = (
-    Deno.env.get('RESEND_FROM_EMAIL') ?? 'MUNE NDAHU MAHANG <onboarding@resend.dev>'
-  ).trim();
+  const resendFrom = (Deno.env.get('RESEND_FROM_EMAIL') ?? '').trim();
+  const webhookSecret = (Deno.env.get('AUTH_NOTIFY_WEBHOOK_SECRET') ?? '').trim();
   const dashboardUrl = (
-    Deno.env.get('ADMIN_DASHBOARD_URL') ?? 'https://mune-ndahu-mahang.netlify.app/administration'
+    Deno.env.get('ADMIN_DASHBOARD_URL') ??
+    'https://mune-ndahu-mahang.vercel.app/administration?section=notifications_security'
   ).trim();
 
-  // Action STATUS (administrateur uniquement)
+  // Authentification par secret webhook interne (trigger PostgreSQL pg_net)
+  const incomingWebhookSecret = (request.headers.get('x-webhook-secret') ?? '').trim();
+  const isWebhookAuthorized = Boolean(
+    webhookSecret && incomingWebhookSecret && constantTimeEquals(webhookSecret, incomingWebhookSecret)
+  );
+
+  // Sinon, vérification cryptographique du JWT Supabase
+  let verifiedUser: Awaited<ReturnType<typeof admin.auth.getUser>>['data']['user'] = null;
+  let isAdmin = false;
+
+  if (!isWebhookAuthorized) {
+    const authHeader = request.headers.get('Authorization') ?? '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      return new Response(JSON.stringify({ error: 'Authentification requise.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const { data: userData, error: userErr } = await admin.auth.getUser(token);
+    if (userErr || !userData?.user) {
+      return new Response(JSON.stringify({ error: 'Session invalide ou expirée.' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    verifiedUser = userData.user;
+    const { data: roleRows } = await admin
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', verifiedUser.id);
+    isAdmin = (roleRows ?? []).some((r) => String((r as { role: string }).role) === 'administrator');
+  }
+
+  // ---- ACTION 1 : STATUS (admin uniquement) ----
   if (action === 'status') {
-    if (!isAdmin) {
+    if (!isAdmin && !isWebhookAuthorized) {
       return new Response(JSON.stringify({ error: 'Accès réservé aux administrateurs.' }), {
         status: 403,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -330,102 +502,254 @@ Deno.serve(async (request: Request) => {
         apiKeyConfigured: Boolean(resendApiKey),
         fromConfigured: Boolean(resendFrom),
         dashboardUrlConfigured: Boolean(dashboardUrl),
+        webhookSecretConfigured: Boolean(webhookSecret),
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 
-  // Chargement des paramètres de notification depuis site_settings
-  const { data: settingsRows } = await admin
-    .from('site_settings')
-    .select('key, value')
-    .in('key', [
-      'login_alerts_enabled',
-      'login_alerts_recipient_email',
-      'login_alerts_new_logins_enabled',
-      'login_alerts_admin_logins_enabled',
-      'login_alerts_cooldown_seconds',
-    ]);
+  const config = await loadAlertConfig(admin);
 
-  const settings = new Map<string, string>();
-  for (const row of (settingsRows ?? []) as Array<{ key: string; value: string }>) {
-    settings.set(row.key, String(row.value ?? '').trim());
-  }
-
-  const alertsEnabled = (settings.get('login_alerts_enabled') ?? 'true') === 'true';
-  const newLoginsEnabled = (settings.get('login_alerts_new_logins_enabled') ?? 'true') === 'true';
-  const adminLoginsEnabled = (settings.get('login_alerts_admin_logins_enabled') ?? 'false') === 'true';
-  const recipientEmail = settings.get('login_alerts_recipient_email') ?? '';
-  const cooldownRaw = Number(settings.get('login_alerts_cooldown_seconds') ?? '120');
-  const cooldownSeconds = Number.isFinite(cooldownRaw)
-    ? Math.min(3600, Math.max(30, Math.trunc(cooldownRaw)))
-    : 120;
-
-  // Profil (nom lisible)
-  const { data: profileRow } = await admin
-    .from('profiles')
-    .select('full_name, email, auth_provider')
-    .eq('id', verifiedUser.id)
-    .maybeSingle();
-
-  const userName =
-    (profileRow as { full_name?: string | null } | null)?.full_name ??
-    (typeof verifiedUser.user_metadata?.full_name === 'string'
-      ? verifiedUser.user_metadata.full_name
-      : typeof verifiedUser.user_metadata?.name === 'string'
-        ? verifiedUser.user_metadata.name
-        : null);
-  const userEmail =
-    verifiedUser.email ??
-    (profileRow as { email?: string | null } | null)?.email ??
-    'inconnu';
-  const authProvider =
-    (typeof verifiedUser.app_metadata?.provider === 'string'
-      ? verifiedUser.app_metadata.provider
-      : (profileRow as { auth_provider?: string | null } | null)?.auth_provider) ?? 'email';
-
-  const isTest = action === 'test';
-  if (isTest && !isAdmin) {
-    return new Response(JSON.stringify({ error: 'Accès réservé aux administrateurs.' }), {
-      status: 403,
+  // ---- ACTION 2 : DISPATCH_EVENT (webhook serveur uniquement) ----
+  if (action === 'dispatch_event') {
+    if (!isWebhookAuthorized) {
+      return new Response(JSON.stringify({ error: 'Réservé aux déclencheurs serveur autorisés.' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!body.eventId) {
+      return new Response(JSON.stringify({ error: 'eventId requis.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const { data: row } = await admin
+      .from('login_notification_events')
+      .select('*')
+      .eq('id', body.eventId)
+      .maybeSingle();
+    if (!row) {
+      return new Response(JSON.stringify({ error: 'Événement introuvable.' }), {
+        status: 404,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (!config.alertsEnabled) {
+      await admin
+        .from('login_notification_events')
+        .update({
+          notification_status: 'skipped',
+          error_detail: 'Notifications désactivées dans les paramètres.',
+        })
+        .eq('id', body.eventId);
+      return new Response(JSON.stringify({ ok: true, status: 'skipped', reason: 'alerts_disabled' }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const result = await deliverRecordedEvent({
+      admin,
+      row: row as NotificationEventRow,
+      resendApiKey,
+      resendFrom,
+      dashboardUrl,
+      recipientEmail: config.recipientEmail,
+    });
+    return new Response(JSON.stringify(result), {
+      status: result.ok || result.status === 'pending' || result.status === 'skipped' ? 200 : 502,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }
 
-  const safeEventType = isTest
-    ? 'test_alert'
-    : body.eventType === 'oauth_login' || body.eventType === 'signup_login'
-      ? body.eventType
-      : authProvider.toLowerCase() === 'google'
-        ? 'oauth_login'
-        : 'login';
-
-  const bucket = Math.floor(Date.now() / (cooldownSeconds * 1000));
-  const rawDedup =
-    typeof body.dedupKey === 'string' && body.dedupKey.trim()
-      ? body.dedupKey.trim().slice(0, 140)
-      : `${verifiedUser.id}:${safeEventType}:${bucket}`;
-  const dedupKey = isTest ? `test:${verifiedUser.id}:${Date.now()}` : `login:${rawDedup}`;
-  const occurredAt = new Date().toISOString();
-
-  // Vérification des règles de déclenchement (sauf test explicite)
-  let skipReason: string | null = null;
-  if (!isTest) {
-    if (!alertsEnabled) {
-      skipReason = 'Alertes de connexion désactivées dans les paramètres.';
-    } else if (!newLoginsEnabled) {
-      skipReason = 'Alertes sur nouvelles connexions désactivées.';
-    } else if (isAdmin && !adminLoginsEnabled) {
-      skipReason = 'Alertes sur connexions administrateurs désactivées.';
+  // ---- ACTION 3 : RETRY_EVENT (admin uniquement) ----
+  if (action === 'retry_event') {
+    if (!isAdmin && !isWebhookAuthorized) {
+      return new Response(JSON.stringify({ error: 'Accès réservé aux administrateurs.' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
-  }
-  if (!skipReason && !isValidEmail(recipientEmail)) {
-    skipReason = 'Adresse e-mail administrateur destinataire absente ou invalide.';
+    if (!body.eventId) {
+      return new Response(JSON.stringify({ error: 'eventId requis.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const { data: row } = await admin
+      .from('login_notification_events')
+      .select('*')
+      .eq('id', body.eventId)
+      .maybeSingle();
+    if (!row) {
+      return new Response(JSON.stringify({ error: 'Événement introuvable.' }), {
+        status: 404,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const result = await deliverRecordedEvent({
+      admin,
+      row: row as NotificationEventRow,
+      resendApiKey,
+      resendFrom,
+      dashboardUrl,
+      recipientEmail: config.recipientEmail,
+    });
+    return new Response(JSON.stringify(result), {
+      status: 200,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
   }
 
-  // Protection anti-abus / délai minimal par utilisateur (hors test)
-  if (!skipReason && !isTest) {
-    const cutoffIso = new Date(Date.now() - cooldownSeconds * 1000).toISOString();
+  // ---- ACTION 4 : TEST (admin uniquement) ----
+  if (action === 'test') {
+    if (!isAdmin || !verifiedUser) {
+      return new Response(JSON.stringify({ error: 'Accès réservé aux administrateurs.' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const skipReason = !isValidEmail(config.recipientEmail)
+      ? 'Adresse e-mail administrateur destinataire absente ou invalide.'
+      : null;
+
+    const userName =
+      (typeof verifiedUser.user_metadata?.full_name === 'string'
+        ? verifiedUser.user_metadata.full_name
+        : verifiedUser.email?.split('@')[0]) ?? 'Administrateur';
+    const occurredAt = new Date().toISOString();
+
+    const { data: insertedRow, error: insertErr } = await admin
+      .from('login_notification_events')
+      .insert({
+        user_id: verifiedUser.id,
+        user_name: userName,
+        user_email: verifiedUser.email ?? 'admin@citrag.org',
+        auth_provider: 'email',
+        event_type: 'test_alert',
+        event_category: 'test',
+        event_source: 'admin_test',
+        event_status: 'test',
+        is_admin_login: true,
+        dedup_key: `test:${verifiedUser.id}:${Date.now()}`,
+        recipient_email: isValidEmail(config.recipientEmail) ? config.recipientEmail : null,
+        notification_status: skipReason ? 'skipped' : 'pending',
+        provider_name: 'resend',
+        error_detail: skipReason,
+        occurred_at: occurredAt,
+      })
+      .select('*')
+      .single();
+
+    if (insertErr || !insertedRow) {
+      return new Response(JSON.stringify({ ok: false, status: 'failed', error: 'Enregistrement impossible.' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    if (skipReason) {
+      return new Response(JSON.stringify({ ok: false, status: 'skipped', reason: skipReason }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const delivered = await deliverRecordedEvent({
+      admin,
+      row: insertedRow as NotificationEventRow,
+      resendApiKey,
+      resendFrom,
+      dashboardUrl,
+      recipientEmail: config.recipientEmail,
+    });
+    return new Response(JSON.stringify(delivered), {
+      status: 200,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // ---- ACTION 5 : NOTIFY (relais vérifié côté serveur, sans confiance client) ----
+  if (!verifiedUser) {
+    return new Response(JSON.stringify({ error: 'Authentification requise.' }), {
+      status: 401,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // 1) Si le trigger PostgreSQL a déjà enregistré un événement en attente pour cet utilisateur, on l'envoie.
+  const { data: pendingTriggerRows } = await admin
+    .from('login_notification_events')
+    .select('*')
+    .eq('user_id', verifiedUser.id)
+    .eq('notification_status', 'pending')
+    .eq('event_source', 'server_trigger')
+    .order('occurred_at', { ascending: false })
+    .limit(1);
+
+  if (pendingTriggerRows && pendingTriggerRows.length > 0) {
+    if (!config.alertsEnabled) {
+      await admin
+        .from('login_notification_events')
+        .update({
+          notification_status: 'skipped',
+          error_detail: 'Notifications désactivées dans les paramètres.',
+        })
+        .eq('id', (pendingTriggerRows[0] as NotificationEventRow).id);
+      return new Response(JSON.stringify({ ok: true, status: 'skipped', reason: 'alerts_disabled' }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const result = await deliverRecordedEvent({
+      admin,
+      row: pendingTriggerRows[0] as NotificationEventRow,
+      resendApiKey,
+      resendFrom,
+      dashboardUrl,
+      recipientEmail: config.recipientEmail,
+    });
+    return new Response(JSON.stringify(result), {
+      status: 200,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  // 2) Fallback sécurisé si pg_net n'est pas configuré : déduit tout depuis auth.users (verifiedUser).
+  const authProvider = (
+    typeof verifiedUser.app_metadata?.provider === 'string'
+      ? verifiedUser.app_metadata.provider
+      : 'email'
+  ).toLowerCase();
+  const isGoogle = authProvider === 'google';
+  const createdMs = new Date(verifiedUser.created_at).getTime();
+  const lastSignInMs = verifiedUser.last_sign_in_at
+    ? new Date(verifiedUser.last_sign_in_at).getTime()
+    : createdMs;
+  const isSignup =
+    Number.isFinite(createdMs) && Number.isFinite(lastSignInMs)
+      ? Math.abs(lastSignInMs - createdMs) <= SIGNUP_WINDOW_MS
+      : false;
+
+  const eventCategory = isSignup ? 'signup' : 'login';
+  const eventType = isSignup
+    ? isGoogle
+      ? 'signup_google'
+      : 'signup_email'
+    : isGoogle
+      ? 'login_google'
+      : 'login_email';
+  const dedupKey = isSignup
+    ? `srv:signup:${verifiedUser.id}`
+    : `srv:login:${verifiedUser.id}:${Math.floor(lastSignInMs / 1000)}`;
+
+  const skipReason = !config.alertsEnabled
+    ? 'Notifications désactivées dans les paramètres.'
+    : !isValidEmail(config.recipientEmail)
+      ? 'Adresse e-mail administrateur destinataire absente ou invalide.'
+      : null;
+
+  if (!skipReason && !isSignup) {
+    const cutoffIso = new Date(Date.now() - COOLDOWN_SECONDS * 1000).toISOString();
     const { data: recentRows } = await admin
       .from('login_notification_events')
       .select('id')
@@ -442,25 +766,33 @@ Deno.serve(async (request: Request) => {
     }
   }
 
-  // Insertion préalable avec clé unique dedup_key (empêche tout doublon concurrent)
-  const initialStatus = skipReason ? 'skipped' : resendApiKey ? 'pending' : 'pending';
+  const userName =
+    typeof verifiedUser.user_metadata?.full_name === 'string'
+      ? verifiedUser.user_metadata.full_name
+      : typeof verifiedUser.user_metadata?.name === 'string'
+        ? verifiedUser.user_metadata.name
+        : null;
+
   const { data: insertedRow, error: insertErr } = await admin
     .from('login_notification_events')
     .insert({
       user_id: verifiedUser.id,
       user_name: userName,
-      user_email: userEmail,
+      user_email: verifiedUser.email ?? 'inconnu',
       auth_provider: authProvider,
-      event_type: safeEventType,
+      event_type: eventType,
+      event_category: eventCategory,
+      event_source: 'server_verified',
+      event_status: 'succeeded',
       is_admin_login: isAdmin,
       dedup_key: dedupKey,
-      recipient_email: isValidEmail(recipientEmail) ? recipientEmail : null,
-      notification_status: initialStatus,
+      recipient_email: isValidEmail(config.recipientEmail) ? config.recipientEmail : null,
+      notification_status: skipReason ? 'skipped' : 'pending',
       provider_name: 'resend',
-      error_detail: skipReason ?? (!resendApiKey ? 'RESEND_API_KEY non configuré dans les secrets Supabase.' : null),
-      occurred_at: occurredAt,
+      error_detail: skipReason,
+      occurred_at: new Date(lastSignInMs).toISOString(),
     })
-    .select('id')
+    .select('*')
     .single();
 
   if (insertErr) {
@@ -471,77 +803,29 @@ Deno.serve(async (request: Request) => {
       );
     }
     return new Response(
-      JSON.stringify({ ok: false, error: 'Impossible d’enregistrer l’événement de connexion.' }),
+      JSON.stringify({ ok: false, error: 'Impossible d’enregistrer l’événement.' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 
-  if (skipReason || !resendApiKey) {
+  if (skipReason) {
     return new Response(
-      JSON.stringify({
-        ok: true,
-        status: initialStatus,
-        reason: skipReason ?? 'resend_api_key_missing',
-        eventId: insertedRow.id,
-      }),
+      JSON.stringify({ ok: true, status: 'skipped', reason: skipReason }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
 
-  const subject = isTest
-    ? 'Test de notification – MUNE NDAHU MAHANG'
-    : 'Nouvelle connexion détectée – MUNE NDAHU MAHANG';
-
-  const html = buildEmailHtml({
-    userName,
-    userEmail,
-    occurredAt,
-    authProvider,
-    eventType: safeEventType,
-    isAdminLogin: isAdmin,
+  const delivered = await deliverRecordedEvent({
+    admin,
+    row: insertedRow as NotificationEventRow,
+    resendApiKey,
+    resendFrom,
     dashboardUrl,
+    recipientEmail: config.recipientEmail,
   });
 
-  const sendResult = await sendViaResend({
-    apiKey: resendApiKey,
-    from: resendFrom,
-    to: recipientEmail,
-    subject,
-    html,
+  return new Response(JSON.stringify(delivered), {
+    status: 200,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
-
-  if (sendResult.ok) {
-    await admin
-      .from('login_notification_events')
-      .update({
-        notification_status: 'sent',
-        provider_message_id: sendResult.id ?? null,
-        sent_at: new Date().toISOString(),
-        error_detail: null,
-      })
-      .eq('id', insertedRow.id);
-
-    return new Response(
-      JSON.stringify({ ok: true, status: 'sent', eventId: insertedRow.id }),
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
-  }
-
-  await admin
-    .from('login_notification_events')
-    .update({
-      notification_status: 'failed',
-      error_detail: sendResult.error ?? 'Échec d’envoi Resend.',
-    })
-    .eq('id', insertedRow.id);
-
-  return new Response(
-    JSON.stringify({
-      ok: false,
-      status: 'failed',
-      eventId: insertedRow.id,
-      error: 'Échec de l’envoi via Resend.',
-    }),
-    { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-  );
 });

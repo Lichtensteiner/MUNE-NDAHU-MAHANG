@@ -247,6 +247,7 @@ export const ja = {
       translations: '翻訳管理',
       community: 'コミュニティ管理',
       aiAssistant: 'AIアシスタント',
+      notificationsSecurity: '通知とセキュリティ',
       settings: '設定',
       security: 'セキュリティ',
     },

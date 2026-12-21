@@ -139,6 +139,7 @@ const VALID_ADMIN_SECTIONS = [
   'audit',
   'translations',
   'ai_assistant',
+  'notifications_security',
   'settings',
   'security',
 ] as const;
@@ -1342,6 +1343,12 @@ export const AdminDashboardPage: React.FC = () => {
       id: 'audit',
       label: t('admin.sections.audit'),
       icon: <Activity className="w-4 h-4 shrink-0" />,
+      group: 'Gouvernance',
+    },
+    {
+      id: 'notifications_security',
+      label: t('admin.sections.notificationsSecurity'),
+      icon: <ShieldCheck className="w-4 h-4 shrink-0" />,
       group: 'Gouvernance',
     },
     {
@@ -3386,6 +3393,22 @@ export const AdminDashboardPage: React.FC = () => {
                     onFeedback={setFeedback}
                   />
                 )}
+              </div>
+            )}
+
+            {/* 16b. NOTIFICATIONS ET SÉCURITÉ (Inscriptions, connexions, alertes e-mail, MFA) */}
+            {activeSection === 'notifications_security' && (
+              <div className="space-y-6">
+                <LoginNotificationsPanel
+                  adminId={user?.id ?? ''}
+                  settings={workspace.settings}
+                  isAdministrator={isAdministrator}
+                  onRefreshSettings={async () => {
+                    await Promise.all([loadWorkspace(true), refreshSiteConfig()]);
+                  }}
+                  onFeedback={setFeedback}
+                />
+                <MfaSecurityCard />
               </div>
             )}
 

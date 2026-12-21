@@ -5,20 +5,26 @@ import {
   Clock,
   Mail,
   RefreshCw,
+  RotateCw,
   Save,
   Send,
-  ShieldCheck,
+  UserPlus,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  DEFAULT_ADMIN_ALERT_EMAIL,
+  fetchAuthNotificationStats,
   fetchLoginAlertServiceStatus,
   fetchLoginNotificationEvents,
   isValidAlertEmail,
+  retryNotificationEvent,
   sendTestLoginAlert,
 } from '../../services/loginNotificationService';
 import { saveSettingWithConflictCheck } from '../../services/settingsService';
 import type {
+  AuthNotificationStats,
   LoginAlertServiceStatus,
   LoginNotificationEvent,
   LoginNotificationStatus,
@@ -37,9 +43,6 @@ interface LoginNotificationsPanelProps {
 const ALERT_SETTING_KEYS = {
   enabled: 'login_alerts_enabled',
   recipientEmail: 'login_alerts_recipient_email',
-  newLoginsEnabled: 'login_alerts_new_logins_enabled',
-  adminLoginsEnabled: 'login_alerts_admin_logins_enabled',
-  cooldownSeconds: 'login_alerts_cooldown_seconds',
 } as const;
 
 const STATUS_STYLE: Record<LoginNotificationStatus, string> = {
@@ -50,9 +53,13 @@ const STATUS_STYLE: Record<LoginNotificationStatus, string> = {
 };
 
 const EVENT_TYPE_LABEL: Record<string, string> = {
+  signup_google: 'Inscription (Google)',
+  signup_email: 'Inscription (e-mail)',
+  login_google: 'Connexion (Google)',
+  login_email: 'Connexion (e-mail)',
   login: 'Connexion',
-  signup_login: 'Inscription + connexion',
-  oauth_login: 'Connexion Google',
+  signup_login: 'Inscription',
+  oauth_login: 'Connexion (Google)',
   test_alert: 'Test administrateur',
 };
 
@@ -69,6 +76,19 @@ function getSettingString(settings: SiteSetting[], key: string, fallback = ''): 
   return settings.find((s) => s.key === key)?.value ?? fallback;
 }
 
+function deriveCategory(ev: LoginNotificationEvent): 'signup' | 'login' | 'test' {
+  if (ev.event_category) return ev.event_category;
+  if (ev.event_type === 'test_alert') return 'test';
+  if (
+    ev.event_type === 'signup_email' ||
+    ev.event_type === 'signup_google' ||
+    ev.event_type === 'signup_login'
+  ) {
+    return 'signup';
+  }
+  return 'login';
+}
+
 export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = ({
   adminId,
   settings,
@@ -79,45 +99,43 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
   const { t } = useTranslation();
 
   const [events, setEvents] = useState<LoginNotificationEvent[]>([]);
+  const [stats, setStats] = useState<AuthNotificationStats | null>(null);
   const [migrationPending, setMigrationPending] = useState(false);
   const [loadingEvents, setLoadingEvents] = useState(true);
   const [serviceStatus, setServiceStatus] = useState<LoginAlertServiceStatus | null>(null);
   const [checkingService, setCheckingService] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<'all' | LoginNotificationStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'sent' | 'failed'>('all');
 
   const [enabled, setEnabled] = useState(() =>
     getSettingBool(settings, ALERT_SETTING_KEYS.enabled, true)
   );
   const [recipientEmail, setRecipientEmail] = useState(() =>
-    getSettingString(settings, ALERT_SETTING_KEYS.recipientEmail, '')
-  );
-  const [newLoginsEnabled, setNewLoginsEnabled] = useState(() =>
-    getSettingBool(settings, ALERT_SETTING_KEYS.newLoginsEnabled, true)
-  );
-  const [adminLoginsEnabled, setAdminLoginsEnabled] = useState(() =>
-    getSettingBool(settings, ALERT_SETTING_KEYS.adminLoginsEnabled, false)
-  );
-  const [cooldownSeconds, setCooldownSeconds] = useState(() =>
-    getSettingString(settings, ALERT_SETTING_KEYS.cooldownSeconds, '120')
+    getSettingString(settings, ALERT_SETTING_KEYS.recipientEmail, DEFAULT_ADMIN_ALERT_EMAIL) ||
+    DEFAULT_ADMIN_ALERT_EMAIL
   );
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
 
   useEffect(() => {
     setEnabled(getSettingBool(settings, ALERT_SETTING_KEYS.enabled, true));
-    setRecipientEmail(getSettingString(settings, ALERT_SETTING_KEYS.recipientEmail, ''));
-    setNewLoginsEnabled(getSettingBool(settings, ALERT_SETTING_KEYS.newLoginsEnabled, true));
-    setAdminLoginsEnabled(getSettingBool(settings, ALERT_SETTING_KEYS.adminLoginsEnabled, false));
-    setCooldownSeconds(getSettingString(settings, ALERT_SETTING_KEYS.cooldownSeconds, '120'));
+    setRecipientEmail(
+      getSettingString(settings, ALERT_SETTING_KEYS.recipientEmail, DEFAULT_ADMIN_ALERT_EMAIL) ||
+        DEFAULT_ADMIN_ALERT_EMAIL
+    );
   }, [settings]);
 
   const loadEvents = useCallback(async () => {
     setLoadingEvents(true);
     try {
-      const result = await fetchLoginNotificationEvents(50);
+      const [result, statsRes] = await Promise.all([
+        fetchLoginNotificationEvents(50),
+        fetchAuthNotificationStats(30),
+      ]);
       setEvents(result.events);
       setMigrationPending(result.migrationPending);
+      setStats(statsRes);
     } finally {
       setLoadingEvents(false);
     }
@@ -140,8 +158,17 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
 
   const filteredEvents = useMemo(() => {
     if (statusFilter === 'all') return events;
-    return events.filter((e) => e.notification_status === statusFilter);
+    return events.filter((ev) => ev.notification_status === statusFilter);
   }, [events, statusFilter]);
+
+  const effectiveStats = useMemo<AuthNotificationStats>(() => {
+    if (stats) return stats;
+    const authEvents = events.filter((e) => deriveCategory(e) !== 'test');
+    return {
+      total_signups: authEvents.filter((e) => deriveCategory(e) === 'signup').length,
+      total_logins: authEvents.filter((e) => deriveCategory(e) === 'login').length,
+    };
+  }, [stats, events]);
 
   const hasAlertSettingsInDb = useMemo(
     () => settings.some((s) => s.key === ALERT_SETTING_KEYS.enabled),
@@ -153,26 +180,24 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
     if (!isAdministrator) {
       onFeedback({
         type: 'err',
-        text: 'Seul un administrateur peut modifier la configuration des alertes par e-mail.',
+        text: 'Seul un administrateur peut modifier ces paramètres.',
       });
       return;
     }
 
     const trimmedEmail = recipientEmail.trim();
-    if (trimmedEmail && !isValidAlertEmail(trimmedEmail)) {
+    if (!isValidAlertEmail(trimmedEmail)) {
       onFeedback({
         type: 'err',
-        text: 'Adresse e-mail destinataire invalide. Vérifiez le format (ex: admin@domaine.org).',
+        text: 'Adresse e-mail destinataire invalide (ex. ludo.consulting3@gmail.com).',
       });
       return;
     }
 
-    const parsedCooldown = Math.max(30, Math.min(3600, Number.parseInt(cooldownSeconds, 10) || 120));
-
     if (!hasAlertSettingsInDb) {
       onFeedback({
         type: 'err',
-        text: 'Exécutez d’abord la migration SQL 202612210001_login_notifications_and_i18n.sql dans Supabase.',
+        text: 'Exécutez d’abord les migrations SQL 202612210001 et 202612250001 dans Supabase.',
       });
       return;
     }
@@ -180,12 +205,9 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
     setSaving(true);
     onFeedback(null);
     try {
-      const updates: Array<{ key: string; value: string }> = [
+      const updates = [
         { key: ALERT_SETTING_KEYS.enabled, value: enabled ? 'true' : 'false' },
         { key: ALERT_SETTING_KEYS.recipientEmail, value: trimmedEmail },
-        { key: ALERT_SETTING_KEYS.newLoginsEnabled, value: newLoginsEnabled ? 'true' : 'false' },
-        { key: ALERT_SETTING_KEYS.adminLoginsEnabled, value: adminLoginsEnabled ? 'true' : 'false' },
-        { key: ALERT_SETTING_KEYS.cooldownSeconds, value: String(parsedCooldown) },
       ];
 
       let conflictDetected = false;
@@ -198,31 +220,28 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
           key: item.key,
           value: item.value,
           expectedVersion: current.version ?? 1,
-          note: 'Mise à jour configuration alertes de connexion',
+          note: 'Mise à jour notifications e-mail',
         });
-        if (outcome.status === 'conflict') {
-          conflictDetected = true;
-        }
+        if (outcome.status === 'conflict') conflictDetected = true;
       }
 
       await onRefreshSettings();
-      setCooldownSeconds(String(parsedCooldown));
 
       if (conflictDetected) {
         onFeedback({
           type: 'err',
-          text: 'Un paramètre a été modifié simultanément. Les valeurs actualisées ont été rechargées.',
+          text: 'Un paramètre a été modifié simultanément. Les valeurs actuelles ont été rechargées.',
         });
       } else {
         onFeedback({
           type: 'ok',
-          text: 'Configuration des alertes de connexion par e-mail enregistrée.',
+          text: 'Paramètres de notification enregistrés.',
         });
       }
     } catch (err) {
       onFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Erreur lors de la sauvegarde de la configuration.',
+        text: err instanceof Error ? err.message : 'Erreur lors de la sauvegarde.',
       });
     } finally {
       setSaving(false);
@@ -234,43 +253,79 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
     onFeedback(null);
     try {
       const result = await sendTestLoginAlert();
-      onFeedback({
-        type: result.ok ? 'ok' : 'err',
-        text: result.message,
-      });
+      onFeedback({ type: result.ok ? 'ok' : 'err', text: result.message });
       await loadEvents();
     } finally {
       setTesting(false);
     }
   };
 
-  const getStatusLabel = (status: LoginNotificationStatus) => {
-    switch (status) {
-      case 'sent':
-        return t('common.statusSent');
-      case 'pending':
-        return t('common.statusPending');
-      case 'skipped':
-        return t('common.statusSkipped');
-      case 'failed':
-        return t('common.statusFailed');
+  const handleRetryEvent = async (eventId: string) => {
+    setRetryingId(eventId);
+    onFeedback(null);
+    try {
+      const res = await retryNotificationEvent(eventId);
+      onFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+      await loadEvents();
+    } finally {
+      setRetryingId(null);
     }
   };
 
+  const getStatusLabel = (status: LoginNotificationStatus) => {
+    switch (status) {
+      case 'sent':
+        return 'Envoyé';
+      case 'failed':
+        return 'Échec';
+      case 'pending':
+        return 'En attente';
+      case 'skipped':
+        return 'Ignoré';
+    }
+  };
+
+  const serviceReady = Boolean(
+    serviceStatus?.available && serviceStatus.apiKeyConfigured && serviceStatus.fromConfigured
+  );
+
   return (
     <div className="space-y-5">
-      {/* En-tête et état du service */}
+      {/* 2 compteurs essentiels : inscriptions & connexions */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="rounded-xl border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] p-4">
+          <div className="flex items-center justify-between text-xs text-[#5C4033] dark:text-[#C9C2B2]">
+            <span>Nouvelles inscriptions (30 j.)</span>
+            <UserPlus className="w-4 h-4 text-[#1B4332] dark:text-[#A3D9B1]" />
+          </div>
+          <p className="font-serif text-3xl font-semibold text-[#111411] dark:text-[#F8F6F0] mt-1">
+            {effectiveStats.total_signups}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] p-4">
+          <div className="flex items-center justify-between text-xs text-[#5C4033] dark:text-[#C9C2B2]">
+            <span>Connexions (30 j.)</span>
+            <Users className="w-4 h-4 text-[#A68438]" />
+          </div>
+          <p className="font-serif text-3xl font-semibold text-[#111411] dark:text-[#F8F6F0] mt-1">
+            {effectiveStats.total_logins}
+          </p>
+        </div>
+      </div>
+
+      {/* Configuration simplifiée */}
       <div className="rounded-xl border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] p-5 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Mail className="w-5 h-5 text-[#A68438]" />
               <h3 className="font-serif text-lg font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                {t('admin.loginAlerts.title')}
+                Notifications par e-mail
               </h3>
             </div>
-            <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed max-w-2xl">
-              {t('admin.loginAlerts.subtitle')}
+            <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
+              Envoi automatique via Resend pour chaque nouvelle inscription et chaque connexion (Google ou e-mail).
             </p>
           </div>
 
@@ -297,168 +352,98 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#1B4332] hover:bg-[#143326] text-[#F8F6F0] text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5 text-[#A68438]" />
-              <span>{testing ? 'Envoi…' : t('admin.loginAlerts.sendTest')}</span>
+              <span>{testing ? 'Envoi…' : 'Envoyer un test'}</span>
             </button>
           </div>
         </div>
 
-        {/* Statut réel du service serveur */}
+        {/* Indicateur d'état concis */}
         <div
-          className={`rounded-lg border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
-            serviceStatus?.available && serviceStatus.apiKeyConfigured
+          className={`rounded-lg border px-3.5 py-2.5 flex items-center gap-2 text-xs ${
+            serviceReady
               ? 'bg-[#1B4332]/8 border-[#1B4332]/30 text-[#1B4332] dark:text-[#A3D9B1]'
               : 'bg-[#A68438]/10 border-[#A68438]/35 text-[#5C4033] dark:text-[#E2C275]'
           }`}
         >
-          <div className="flex items-start gap-2.5">
-            {serviceStatus?.available && serviceStatus.apiKeyConfigured ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            ) : serviceStatus?.available ? (
-              <Clock className="w-4 h-4 shrink-0 mt-0.5" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-            )}
-            <div className="space-y-0.5">
-              <p className="font-semibold">
-                {t('admin.loginAlerts.serviceStatus')} :{' '}
-                {serviceStatus?.available && serviceStatus.apiKeyConfigured
-                  ? t('admin.loginAlerts.serviceReady')
-                  : serviceStatus?.available
-                    ? t('admin.loginAlerts.serviceMissingKey')
-                    : t('admin.loginAlerts.serviceOffline')}
-              </p>
-              <p className="opacity-85">
-                {serviceStatus?.diagnostic ??
-                  `Resend API: ${serviceStatus?.apiKeyConfigured ? 'configurée' : 'manquante'} · Expéditeur: ${
-                    serviceStatus?.fromConfigured ? 'configuré' : 'par défaut / à définir'
-                  } · Lien admin: ${serviceStatus?.dashboardUrlConfigured ? 'configuré' : 'par défaut'}.`}
-              </p>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium opacity-85 whitespace-nowrap">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Guide : supabase/EMAIL_NOTIFICATIONS_SETUP.md
+          {serviceReady ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : serviceStatus?.available ? (
+            <Clock className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          )}
+          <span>
+            {serviceReady
+              ? 'Service Resend prêt.'
+              : serviceStatus?.available
+                ? 'Configuration Resend incomplète côté Supabase (clé API ou adresse expéditrice manquante).'
+                : serviceStatus?.diagnostic ?? 'Fonction serveur notify-admin-login non disponible.'}
           </span>
         </div>
 
         {(migrationPending || !hasAlertSettingsInDb) && (
-          <div className="rounded-lg border border-[#A68438]/45 bg-[#A68438]/10 p-3 text-xs text-[#5C4033] dark:text-[#E2C275] flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#A68438]" />
+          <div className="rounded-lg border border-[#A68438]/45 bg-[#A68438]/10 px-3.5 py-2.5 text-xs text-[#5C4033] dark:text-[#E2C275] flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#A68438]" />
             <span>
-              La migration SQL{' '}
-              <code className="font-mono font-semibold">
-                202612210001_login_notifications_and_i18n.sql
-              </code>{' '}
-              n’a pas encore été exécutée dans Supabase. Les clés de configuration et l’historique
-              sécurisé seront actifs dès son application.
+              Exécutez les migrations SQL <code className="font-mono">202612210001</code> et{' '}
+              <code className="font-mono">202612250001</code> dans Supabase.
             </span>
           </div>
         )}
 
-        {/* Formulaire de configuration */}
-        <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-4 pt-1">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <form onSubmit={(e) => void handleSaveConfig(e)} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-[#111411] dark:text-[#F8F6F0]">
-                {t('admin.loginAlerts.recipientEmail')}
+                Adresse destinataire
               </span>
               <input
                 type="email"
                 value={recipientEmail}
                 onChange={(e) => setRecipientEmail(e.target.value)}
                 disabled={!isAdministrator}
-                placeholder="ex: direction@votre-domaine.org"
+                placeholder={DEFAULT_ADMIN_ALERT_EMAIL}
                 className="w-full px-3 py-2 text-xs rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0] dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0] focus:outline-none focus:ring-2 focus:ring-[#A68438]/50 disabled:opacity-60"
               />
             </label>
 
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-[#111411] dark:text-[#F8F6F0]">
-                {t('admin.loginAlerts.cooldownSeconds')}
-              </span>
-              <input
-                type="number"
-                min={30}
-                max={3600}
-                step={10}
-                value={cooldownSeconds}
-                onChange={(e) => setCooldownSeconds(e.target.value)}
-                disabled={!isAdministrator}
-                className="w-full px-3 py-2 text-xs rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0] dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0] focus:outline-none focus:ring-2 focus:ring-[#A68438]/50 disabled:opacity-60"
-              />
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0]/60 dark:bg-[#111411]/60 cursor-pointer">
+            <label className="flex items-center gap-2.5 p-2.5 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0]/60 dark:bg-[#111411]/60 cursor-pointer h-[34px]">
               <input
                 type="checkbox"
                 checked={enabled}
                 onChange={(e) => setEnabled(e.target.checked)}
                 disabled={!isAdministrator}
-                className="mt-0.5 accent-[#1B4332]"
+                className="accent-[#1B4332]"
               />
-              <span className="text-xs text-[#111411] dark:text-[#F8F6F0] leading-snug">
-                {t('admin.loginAlerts.enableGlobal')}
-              </span>
-            </label>
-
-            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0]/60 dark:bg-[#111411]/60 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={newLoginsEnabled}
-                onChange={(e) => setNewLoginsEnabled(e.target.checked)}
-                disabled={!isAdministrator}
-                className="mt-0.5 accent-[#1B4332]"
-              />
-              <span className="text-xs text-[#111411] dark:text-[#F8F6F0] leading-snug">
-                {t('admin.loginAlerts.enableNewLogins')}
-              </span>
-            </label>
-
-            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0]/60 dark:bg-[#111411]/60 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={adminLoginsEnabled}
-                onChange={(e) => setAdminLoginsEnabled(e.target.checked)}
-                disabled={!isAdministrator}
-                className="mt-0.5 accent-[#1B4332]"
-              />
-              <span className="text-xs text-[#111411] dark:text-[#F8F6F0] leading-snug">
-                {t('admin.loginAlerts.enableAdminLogins')}
+              <span className="text-xs text-[#111411] dark:text-[#F8F6F0]">
+                Activer les notifications par e-mail
               </span>
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <p className="text-[11px] text-[#5C4033] dark:text-[#C9C2B2]">
-              Objet envoyé :{' '}
-              <span className="font-medium text-[#111411] dark:text-[#F8F6F0]">
-                Nouvelle connexion détectée – MUNE NDAHU MAHANG
-              </span>
-            </p>
-            {isAdministrator && (
+          {isAdministrator && (
+            <div className="flex justify-end">
               <button
                 type="submit"
                 disabled={saving}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#111411] dark:bg-[#A68438] hover:bg-[#1B4332] dark:hover:bg-[#8E6F2D] text-[#F8F6F0] dark:text-[#111411] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{saving ? 'Sauvegarde…' : t('admin.loginAlerts.saveSettings')}</span>
+                <span>{saving ? 'Sauvegarde…' : 'Enregistrer'}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </form>
       </div>
 
-      {/* Historique des alertes */}
+      {/* Historique des dernières notifications */}
       <div className="rounded-xl border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h4 className="font-serif text-base font-semibold text-[#111411] dark:text-[#F8F6F0]">
-            {t('admin.loginAlerts.historyTitle')} ({filteredEvents.length})
+            Dernières notifications ({filteredEvents.length})
           </h4>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(['all', 'sent', 'pending', 'skipped', 'failed'] as const).map((st) => (
+          <div className="flex items-center gap-1.5">
+            {(['all', 'sent', 'failed'] as const).map((st) => (
               <button
                 key={st}
                 type="button"
@@ -469,7 +454,7 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
                     : 'border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#C9C2B2] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E]'
                 }`}
               >
-                {st === 'all' ? 'Tous' : getStatusLabel(st)}
+                {st === 'all' ? 'Tous' : st === 'sent' ? 'Envoyés' : 'Échecs'}
               </button>
             ))}
           </div>
@@ -481,75 +466,85 @@ export const LoginNotificationsPanel: React.FC<LoginNotificationsPanelProps> = (
           </p>
         ) : filteredEvents.length === 0 ? (
           <div className="text-xs text-[#5C4033] dark:text-[#C9C2B2] py-8 text-center border border-dashed border-[#DFDAD0] dark:border-[#2C3F33] rounded-lg">
-            {t('admin.loginAlerts.historyEmpty')}
+            Aucune notification enregistrée.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#C9C2B2]">
-                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">
-                    {t('admin.loginAlerts.colDate')}
-                  </th>
-                  <th className="py-2.5 pr-3 font-semibold">{t('admin.loginAlerts.colUser')}</th>
-                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">
-                    {t('admin.loginAlerts.colProvider')}
-                  </th>
-                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">
-                    {t('admin.loginAlerts.colEvent')}
-                  </th>
-                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">
-                    {t('admin.loginAlerts.colStatus')}
-                  </th>
-                  <th className="py-2.5 font-semibold">{t('admin.loginAlerts.colDetail')}</th>
+                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">Date & heure</th>
+                  <th className="py-2.5 pr-3 font-semibold">Utilisateur</th>
+                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">Méthode</th>
+                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">Événement</th>
+                  <th className="py-2.5 pr-3 font-semibold whitespace-nowrap">Statut</th>
+                  <th className="py-2.5 font-semibold">Action / Détail</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE4] dark:divide-[#243028]">
-                {filteredEvents.map((ev) => (
-                  <tr key={ev.id} className="align-top">
-                    <td className="py-2.5 pr-3 whitespace-nowrap text-[#5C4033] dark:text-[#C9C2B2]">
-                      {formatGabonDateTime(ev.occurred_at)}
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <p className="font-medium text-[#111411] dark:text-[#F8F6F0]">
-                        {ev.user_name || 'Utilisateur'}
-                      </p>
-                      <p className="text-[11px] text-[#5C4033] dark:text-[#C9C2B2]">
-                        {ev.user_email || '—'}
-                      </p>
-                    </td>
-                    <td className="py-2.5 pr-3 whitespace-nowrap uppercase text-[11px] font-medium text-[#5C4033] dark:text-[#C9C2B2]">
-                      {ev.auth_provider}
-                    </td>
-                    <td className="py-2.5 pr-3 whitespace-nowrap text-[#111411] dark:text-[#F8F6F0]">
-                      {EVENT_TYPE_LABEL[ev.event_type] ?? ev.event_type}
-                      {ev.is_admin_login && (
-                        <span className="ml-1.5 text-[10px] text-[#A68438] font-semibold">
-                          (admin)
+                {filteredEvents.map((ev) => {
+                  const canRetry =
+                    isAdministrator &&
+                    (ev.notification_status === 'failed' || ev.notification_status === 'pending');
+                  return (
+                    <tr key={ev.id} className="align-top">
+                      <td className="py-2.5 pr-3 whitespace-nowrap text-[#5C4033] dark:text-[#C9C2B2]">
+                        {formatGabonDateTime(ev.occurred_at)}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <p className="font-medium text-[#111411] dark:text-[#F8F6F0]">
+                          {ev.user_name || 'Utilisateur'}
+                        </p>
+                        <p className="text-[11px] text-[#5C4033] dark:text-[#C9C2B2]">
+                          {ev.user_email || '—'}
+                        </p>
+                        <p className="text-[10px] font-mono text-[#78655A] dark:text-[#A8A093]">
+                          {ev.user_id.slice(0, 8)}…
+                        </p>
+                      </td>
+                      <td className="py-2.5 pr-3 whitespace-nowrap text-[11px] text-[#5C4033] dark:text-[#C9C2B2]">
+                        {ev.auth_provider.toLowerCase() === 'google' ? 'Google' : 'e-mail'}
+                      </td>
+                      <td className="py-2.5 pr-3 whitespace-nowrap text-[#111411] dark:text-[#F8F6F0]">
+                        {EVENT_TYPE_LABEL[ev.event_type] ?? ev.event_type}
+                      </td>
+                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${
+                            STATUS_STYLE[ev.notification_status]
+                          }`}
+                        >
+                          {ev.notification_status === 'sent' && <CheckCircle2 className="w-3 h-3" />}
+                          {ev.notification_status === 'failed' && <XCircle className="w-3 h-3" />}
+                          {ev.notification_status === 'pending' && <Clock className="w-3 h-3" />}
+                          {getStatusLabel(ev.notification_status)}
                         </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 pr-3 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium ${
-                          STATUS_STYLE[ev.notification_status]
-                        }`}
-                      >
-                        {ev.notification_status === 'sent' && <CheckCircle2 className="w-3 h-3" />}
-                        {ev.notification_status === 'failed' && <XCircle className="w-3 h-3" />}
-                        {ev.notification_status === 'pending' && <Clock className="w-3 h-3" />}
-                        {getStatusLabel(ev.notification_status)}
-                      </span>
-                    </td>
-                    <td className="py-2.5 text-[11px] text-[#5C4033] dark:text-[#C9C2B2] max-w-xs break-words">
-                      {ev.error_detail
-                        ? ev.error_detail
-                        : ev.recipient_email
-                          ? `→ ${ev.recipient_email}`
-                          : '—'}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-2.5 text-[11px] text-[#5C4033] dark:text-[#C9C2B2] max-w-xs break-words space-y-1.5">
+                        <p>
+                          {ev.error_detail
+                            ? ev.error_detail
+                            : ev.recipient_email
+                              ? `→ ${ev.recipient_email}`
+                              : '—'}
+                        </p>
+                        {canRetry && (
+                          <button
+                            type="button"
+                            disabled={retryingId === ev.id}
+                            onClick={() => void handleRetryEvent(ev.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[#A68438]/50 text-[#7A5D1F] dark:text-[#E2C275] hover:bg-[#A68438]/10 text-[10px] font-medium cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCw
+                              className={`w-3 h-3 ${retryingId === ev.id ? 'animate-spin' : ''}`}
+                            />
+                            <span>Réessayer</span>
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

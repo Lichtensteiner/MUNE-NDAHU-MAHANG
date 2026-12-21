@@ -149,14 +149,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (event === 'SIGNED_IN' && nextSession?.user && !isSameLoadedUser) {
-        const provider =
-          typeof nextSession.user.app_metadata?.provider === 'string'
-            ? nextSession.user.app_metadata.provider.toLowerCase()
-            : 'email';
-        void triggerAdminLoginNotification(
-          nextSession,
-          provider === 'google' ? 'oauth_login' : 'login'
-        );
+        void triggerAdminLoginNotification(nextSession);
       }
     });
 

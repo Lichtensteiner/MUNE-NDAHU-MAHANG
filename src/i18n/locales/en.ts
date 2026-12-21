@@ -247,6 +247,7 @@ export const en = {
       translations: 'Translations',
       community: 'Community Management',
       aiAssistant: 'AI Assistant',
+      notificationsSecurity: 'Notifications & Security',
       settings: 'Settings',
       security: 'Security',
     },

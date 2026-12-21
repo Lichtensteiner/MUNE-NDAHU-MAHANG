@@ -245,6 +245,7 @@ export const zh = {
       translations: '翻译管理',
       community: '社区管理',
       aiAssistant: 'AI 助手',
+      notificationsSecurity: '通知与安全',
       settings: '设置',
       security: '安全',
     },

@@ -64,7 +64,10 @@ import {
 } from '../src/hooks/usePWAInstall';
 import { computeUnreferencedPaths } from '../src/services/mediaStorageService';
 import {
+  DEFAULT_ADMIN_ALERT_EMAIL,
   buildLoginDedupKey,
+  classifyAuthEvent,
+  formatGabonDateAndTime,
   isValidAlertEmail,
   shouldDispatchLoginAlert,
 } from '../src/services/loginNotificationService';
@@ -1032,46 +1035,22 @@ function runTests() {
   assert.equal(isValidAlertEmail(''), false);
 
   assert.deepEqual(
-    shouldDispatchLoginAlert(false, {
+    shouldDispatchLoginAlert({
       alertsEnabled: true,
-      newLoginsEnabled: true,
-      adminLoginsEnabled: false,
-      recipientEmail: 'admin@citrag.org',
+      recipientEmail: 'ludo.consulting3@gmail.com',
     }),
     { dispatch: true, reason: null }
   );
   assert.deepEqual(
-    shouldDispatchLoginAlert(true, {
-      alertsEnabled: true,
-      newLoginsEnabled: true,
-      adminLoginsEnabled: false,
-      recipientEmail: 'admin@citrag.org',
-    }),
-    { dispatch: false, reason: 'admin_logins_disabled' }
-  );
-  assert.deepEqual(
-    shouldDispatchLoginAlert(true, {
-      alertsEnabled: true,
-      newLoginsEnabled: true,
-      adminLoginsEnabled: true,
-      recipientEmail: 'admin@citrag.org',
-    }),
-    { dispatch: true, reason: null }
-  );
-  assert.deepEqual(
-    shouldDispatchLoginAlert(false, {
+    shouldDispatchLoginAlert({
       alertsEnabled: false,
-      newLoginsEnabled: true,
-      adminLoginsEnabled: true,
-      recipientEmail: 'admin@citrag.org',
+      recipientEmail: 'ludo.consulting3@gmail.com',
     }),
     { dispatch: false, reason: 'alerts_disabled' }
   );
   assert.deepEqual(
-    shouldDispatchLoginAlert(false, {
+    shouldDispatchLoginAlert({
       alertsEnabled: true,
-      newLoginsEnabled: true,
-      adminLoginsEnabled: true,
       recipientEmail: 'pas-un-email',
     }),
     { dispatch: false, reason: 'invalid_recipient_email' }
@@ -1191,7 +1170,7 @@ function runTests() {
   assert.ok(edgeFnContent.includes('auth.getUser'), 'L’Edge Function doit vérifier le JWT appelant');
   assert.ok(edgeFnContent.includes('escapeHtml'), 'L’Edge Function doit échapper les données HTML');
   assert.ok(
-    edgeFnContent.includes('Nouvelle connexion détectée – MUNE NDAHU MAHANG'),
+    edgeFnContent.includes('Nouvelle connexion – MUNE NDAHU MAHANG'),
     'L’Edge Function doit utiliser l’objet officiel demandé'
   );
 
@@ -1945,7 +1924,157 @@ function runTests() {
     'AdminDashboardPage doit intégrer la section Assistant IA'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY & AI CENTER TESTS PASSED (30/30)');
+  // 31. Notifications serveur automatiques (inscriptions & connexions -> ludo.consulting3@gmail.com)
+  assert.equal(DEFAULT_ADMIN_ALERT_EMAIL, 'ludo.consulting3@gmail.com');
+
+  // Distinction stricte nouvelle inscription vs connexion normale (Google & e-mail)
+  assert.deepEqual(
+    classifyAuthEvent({
+      provider: 'google',
+      createdAt: '2026-12-21T10:00:00Z',
+      lastSignInAt: '2026-12-21T10:00:05Z',
+    }),
+    { category: 'signup', eventType: 'signup_google' }
+  );
+  assert.deepEqual(
+    classifyAuthEvent({
+      provider: 'email',
+      createdAt: '2026-12-21T10:00:00Z',
+      lastSignInAt: '2026-12-21T10:00:12Z',
+    }),
+    { category: 'signup', eventType: 'signup_email' }
+  );
+  assert.deepEqual(
+    classifyAuthEvent({
+      provider: 'google',
+      createdAt: '2026-12-20T10:00:00Z',
+      lastSignInAt: '2026-12-21T10:00:00Z',
+    }),
+    { category: 'login', eventType: 'login_google' }
+  );
+  assert.deepEqual(
+    classifyAuthEvent({
+      provider: 'email',
+      createdAt: '2026-12-20T10:00:00Z',
+      lastSignInAt: '2026-12-21T10:00:00Z',
+    }),
+    { category: 'login', eventType: 'login_email' }
+  );
+
+  // Déduplication inscription déterministe
+  assert.equal(
+    buildLoginDedupKey('u-abc', 'signup_google', '2026-12-21T10:00:00Z'),
+    'srv:signup:u-abc'
+  );
+  assert.equal(
+    buildLoginDedupKey('u-abc', 'signup_email', '2026-12-21T12:00:00Z'),
+    'srv:signup:u-abc'
+  );
+
+  // Vérification simplifiée de l'activation et du destinataire
+  assert.deepEqual(
+    shouldDispatchLoginAlert({
+      alertsEnabled: true,
+      recipientEmail: 'ludo.consulting3@gmail.com',
+    }),
+    { dispatch: true, reason: null }
+  );
+  assert.deepEqual(
+    shouldDispatchLoginAlert({
+      alertsEnabled: false,
+      recipientEmail: 'ludo.consulting3@gmail.com',
+    }),
+    { dispatch: false, reason: 'alerts_disabled' }
+  );
+
+  // Fuseau Africa/Libreville
+  assert.ok(
+    formatGabonDateAndTime('2026-12-21T10:15:30Z').time.includes('Africa/Libreville'),
+    'L’heure doit inclure explicitement le fuseau Africa/Libreville'
+  );
+
+  // Vérification de la migration SQL simplifiée 202612250001_auth_security_notifications.sql
+  const authNotifSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612250001_auth_security_notifications.sql'),
+    'utf8'
+  );
+  for (const token of [
+    'ludo.consulting3@gmail.com',
+    'login_alerts_enabled',
+    'login_alerts_recipient_email',
+    'on_auth_user_z_signup_notify',
+    'on_auth_user_z_login_notify',
+    'AFTER INSERT ON auth.users',
+    'AFTER UPDATE OF last_sign_in_at ON auth.users',
+    'v_seconds_since_signup <= 90',
+    'FUNCTION public.get_auth_notification_stats',
+    'REVOKE INSERT, UPDATE, DELETE ON public.login_notification_events FROM anon, authenticated',
+    'EXCEPTION WHEN OTHERS THEN',
+  ]) {
+    assert.ok(
+      authNotifSql.includes(token),
+      `Élément manquant dans 202612250001_auth_security_notifications.sql : ${token}`
+    );
+  }
+  assert.ok(
+    !authNotifSql.includes('pg_cron'),
+    'La migration simplifiée ne doit plus dépendre de pg_cron'
+  );
+
+  // Vérification anti-spoofing, templates simples et objets exacts dans Edge Function
+  const edgeFnV2Content = fs.readFileSync(
+    path.join(rootDir, 'supabase/functions/notify-admin-login/index.ts'),
+    'utf8'
+  );
+  for (const token of [
+    'constantTimeEquals',
+    'x-webhook-secret',
+    'AUTH_NOTIFY_WEBHOOK_SECRET',
+    'Nouvelle inscription – MUNE NDAHU MAHANG',
+    'Nouvelle connexion – MUNE NDAHU MAHANG',
+    'Identifiant Supabase',
+    'Africa/Libreville',
+    'Connexion réussie',
+    'Nouvelle inscription',
+    'dispatch_event',
+    'retry_event',
+  ]) {
+    assert.ok(
+      edgeFnV2Content.includes(token),
+      `Élément manquant dans notify-admin-login/index.ts : ${token}`
+    );
+  }
+  assert.ok(
+    !edgeFnV2Content.includes('body.eventType') &&
+      !edgeFnV2Content.includes('body.dedupKey') &&
+      !edgeFnV2Content.includes('process_pending'),
+    'notify-admin-login doit rester simple et ne jamais faire confiance aux champs eventType/dedupKey du navigateur'
+  );
+  const serviceClientContent = fs.readFileSync(
+    path.join(rootDir, 'src/services/loginNotificationService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    !serviceClientContent.includes('RESEND_API_KEY') &&
+      !serviceClientContent.includes('AUTH_NOTIFY_WEBHOOK_SECRET') &&
+      !serviceClientContent.includes('process_pending'),
+    'Aucun secret serveur ni file complexe ne doit apparaître dans loginNotificationService.ts'
+  );
+  const notifPanelContent = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/LoginNotificationsPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !notifPanelContent.includes('processPendingNotifications') &&
+      !notifPanelContent.includes('Traiter la file'),
+    'LoginNotificationsPanel doit rester simplifié sans file de retraitement complexe'
+  );
+  assert.ok(
+    adminPageContent.includes("'notifications_security'"),
+    'AdminDashboardPage doit intégrer la rubrique Notifications et sécurité'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER & SERVER AUTH ALERTS TESTS PASSED (31/31)');
 }
 
 runTests();
