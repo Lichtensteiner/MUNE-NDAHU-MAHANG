@@ -49,6 +49,7 @@ export const en = {
   nav: {
     home: 'Home',
     contact: 'Contact',
+    smartSearch: 'Smart Search',
     groups: {
       temple: 'The Temple',
       activities: 'Our Activities',
@@ -245,6 +246,7 @@ export const en = {
       audit: 'Audit & Logs',
       translations: 'Translations',
       community: 'Community Management',
+      aiAssistant: 'AI Assistant',
       settings: 'Settings',
       security: 'Security',
     },

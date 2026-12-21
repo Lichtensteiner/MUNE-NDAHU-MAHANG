@@ -585,4 +585,87 @@ export interface AdminCommunityStats {
   top_commented: AdminCommunityTopItem[];
 }
 
+export type AIProviderName = 'gemini' | 'openai' | 'anthropic';
+export type AIConversationType = 'admin_assistant' | 'editorial' | 'analytics';
+export type AIUsageFeature = 'admin_chat' | 'editorial' | 'analytics' | 'smart_search';
+export type AIKnowledgeCategory =
+  | 'institution'
+  | 'temple'
+  | 'tradition'
+  | 'activites'
+  | 'evenements'
+  | 'reglement'
+  | 'faq'
+  | 'mediatheque';
+
+export interface AIConversation {
+  id: string;
+  user_id: string;
+  title: string;
+  conversation_type: AIConversationType;
+  provider: AIProviderName;
+  model: string;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AIMessage {
+  id: string;
+  conversation_id: string;
+  user_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  suggested_title?: string | null;
+  suggested_category?: string | null;
+  suggested_html?: string | null;
+  source_media_id?: string | null;
+  source_content_id?: string | null;
+  provider?: AIProviderName | null;
+  model?: string | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  duration_ms?: number | null;
+  created_at: string;
+}
+
+export interface AIKnowledgeItem {
+  id: string;
+  title: string;
+  category: AIKnowledgeCategory;
+  content: string;
+  source_url: string | null;
+  is_public: boolean;
+  is_sensitive_cultural: boolean;
+  is_validated: boolean;
+  validated_by: string | null;
+  validated_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AIUsageSummary {
+  window_days: number;
+  total_requests: number;
+  error_count: number;
+  rate_limited_count: number;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  estimated_cost_usd: number;
+  by_feature: Array<{ feature: string; count: number }>;
+}
+
+export interface AIServiceStatus {
+  available: boolean;
+  provider: AIProviderName;
+  model: string;
+  endpointMode: 'server_proxy' | 'edge_function' | 'unavailable';
+  rateLimitPerMinute: number;
+  adminRateLimitPerMinute: number;
+  configuredProviders: AIProviderName[];
+  diagnostic?: string;
+}
+
+
 

@@ -49,6 +49,7 @@ export const zh = {
   nav: {
     home: '首页',
     contact: '联系我们',
+    smartSearch: '智能搜索',
     groups: {
       temple: '关于圣殿',
       activities: '活动安排',
@@ -243,6 +244,7 @@ export const zh = {
       audit: '审计日志',
       translations: '翻译管理',
       community: '社区管理',
+      aiAssistant: 'AI 助手',
       settings: '设置',
       security: '安全',
     },

@@ -25,6 +25,7 @@ import {
   Monitor,
   Moon,
   Newspaper,
+  Search,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -43,6 +44,7 @@ import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { OfflineBanner } from '../components/OfflineBanner';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { PWAInstallPrompt } from '../components/PWAInstallPrompt';
+import { SmartSearchModal } from '../components/SmartSearchModal';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -222,6 +224,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const [mobileExpandedGroup, setMobileExpandedGroup] = useState<string | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
   const [navAuthError, setNavAuthError] = useState<string | null>(null);
+  const [smartSearchOpen, setSmartSearchOpen] = useState(false);
 
   const navContainerRef = useRef<HTMLElement | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
@@ -494,8 +497,17 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
             </NavLink>
           </nav>
 
-          {/* Zone 3 : Langue + Installer + Thème + Mon Espace / Profil Membre connecté + Bouton Mobile */}
+          {/* Zone 3 : Recherche IA + Langue + Installer + Thème + Mon Espace / Profil Membre connecté + Bouton Mobile */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSmartSearchOpen(true)}
+              title={t('nav.smartSearch')}
+              aria-label={t('nav.smartSearch')}
+              className="w-9 h-9 flex items-center justify-center rounded-md border border-[#2C3F33] bg-[#161B16] text-[#F8F6F0]/85 hover:text-[#A68438] hover:border-[#A68438]/60 transition-colors cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+            </button>
             <LanguageSelector variant="navbar" />
             <PWAInstallButton variant="navbar" />
             <button
@@ -818,6 +830,18 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                   <span>{t('nav.contact')}</span>
                 </NavLink>
 
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setSmartSearchOpen(true);
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border border-[#A68438]/40 bg-[#1B4332]/25 text-[#F8F6F0] flex items-center gap-2.5 text-xs font-semibold cursor-pointer"
+                >
+                  <Search className="w-4 h-4 text-[#A68438]" />
+                  <span>{t('nav.smartSearch')}</span>
+                </button>
+
                 <LanguageSelector variant="mobile" className="pt-2 pb-1" />
 
                 <PWAInstallButton variant="mobile" className="mt-1" />
@@ -956,6 +980,12 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
 
       {/* Déclencheur automatique d'installation PWA */}
       <PWAInstallPrompt />
+
+      {/* Recherche intelligente conversationnelle */}
+      <SmartSearchModal
+        open={smartSearchOpen}
+        onClose={() => setSmartSearchOpen(false)}
+      />
 
       {/* Indicateur discret hors connexion */}
       <OfflineBanner />

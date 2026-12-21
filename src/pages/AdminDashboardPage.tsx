@@ -41,6 +41,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   UserCheck,
   UserCog,
@@ -52,6 +53,7 @@ import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { useTranslation } from 'react-i18next';
 import { AdminOverviewSection } from '../components/admin/AdminOverviewSection';
+import { AdminAIAssistantSection } from '../components/admin/AdminAIAssistantSection';
 import { CommunityManagerSection } from '../components/admin/CommunityManagerSection';
 import { CommunityNotificationsPanel } from '../components/admin/CommunityNotificationsPanel';
 import { LoginNotificationsPanel } from '../components/admin/LoginNotificationsPanel';
@@ -136,6 +138,7 @@ const VALID_ADMIN_SECTIONS = [
   'reports',
   'audit',
   'translations',
+  'ai_assistant',
   'settings',
   'security',
 ] as const;
@@ -1293,6 +1296,12 @@ export const AdminDashboardPage: React.FC = () => {
       id: 'translations',
       label: t('admin.sections.translations'),
       icon: <Globe className="w-4 h-4 shrink-0" />,
+      group: 'Éditorial & médias',
+    },
+    {
+      id: 'ai_assistant',
+      label: t('admin.sections.aiAssistant'),
+      icon: <Sparkles className="w-4 h-4 shrink-0" />,
       group: 'Éditorial & médias',
     },
     {
@@ -3083,6 +3092,17 @@ export const AdminDashboardPage: React.FC = () => {
                 contents={workspace.contents}
                 canModerate={isAdministrator || isResponsible}
                 onFeedback={setFeedback}
+              />
+            )}
+
+            {/* 15d. ASSISTANT IA ADMINISTRATIF */}
+            {activeSection === 'ai_assistant' && (
+              <AdminAIAssistantSection
+                workspace={workspace}
+                analytics={analytics}
+                onFeedback={setFeedback}
+                onRefreshWorkspace={() => loadWorkspace(true)}
+                onNavigateToSection={(target) => navigateToSection(target)}
               />
             )}
 

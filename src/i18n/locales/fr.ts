@@ -49,6 +49,7 @@ export const fr = {
   nav: {
     home: 'Accueil',
     contact: 'Contact',
+    smartSearch: 'Recherche intelligente',
     groups: {
       temple: 'Le Temple',
       activities: 'Nos Activités',
@@ -245,6 +246,7 @@ export const fr = {
       audit: 'Audit & Journaux',
       translations: 'Traductions',
       community: 'Gestion de la communauté',
+      aiAssistant: 'Assistant IA',
       settings: 'Paramètres',
       security: 'Sécurité',
     },

@@ -6,6 +6,7 @@ import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import {aiServerPlugin} from './server/aiServer';
 
 const configDir = path.dirname(fileURLToPath(import.meta.url));
 const SAFE_APP_ENVS = new Set(['development', 'staging', 'production']);
@@ -84,6 +85,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      aiServerPlugin(),
       VitePWA({
         strategies: 'generateSW',
         registerType: 'autoUpdate',

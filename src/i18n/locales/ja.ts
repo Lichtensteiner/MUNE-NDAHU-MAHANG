@@ -49,6 +49,7 @@ export const ja = {
   nav: {
     home: 'ホーム',
     contact: 'お問い合わせ',
+    smartSearch: 'スマート検索',
     groups: {
       temple: '寺院について',
       activities: '活動内容',
@@ -245,6 +246,7 @@ export const ja = {
       audit: '監査ログ',
       translations: '翻訳管理',
       community: 'コミュニティ管理',
+      aiAssistant: 'AIアシスタント',
       settings: '設定',
       security: 'セキュリティ',
     },

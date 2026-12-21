@@ -91,7 +91,11 @@ import {
   validateCommentBody,
   validateReviewInput,
 } from '../src/services/communityService';
-import type { MediaItem, PostComment } from '../src/types/domain';
+import {
+  parseSearchIntent,
+  searchAuthorizedCorpus,
+} from '../src/services/smartSearchEngine';
+import type { AIKnowledgeItem, MediaItem, PostComment } from '../src/types/domain';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1755,7 +1759,193 @@ function runTests() {
     'MemberSpacePage doit afficher les notifications communautaires en temps réel'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT & COMMUNITY TESTS PASSED (29/29)');
+  // 30. Assistant IA administratif & recherche intelligente conversationnelle
+  const intentPhoto = parseSearchIntent('Je cherche les photographies de la dernière cérémonie');
+  assert.ok(
+    intentPhoto.contentTypes.includes('media_photo'),
+    'parseSearchIntent doit détecter media_photo pour « photographies »'
+  );
+  assert.equal(
+    intentPhoto.recencyRequested,
+    true,
+    'parseSearchIntent doit détecter recencyRequested pour « dernière »'
+  );
+  assert.ok(
+    intentPhoto.keywords.some((k) => k.includes('ceremonie')),
+    'parseSearchIntent doit extraire le sujet « ceremonie »'
+  );
+
+  const testCorpusPhotos: MediaItem[] = [
+    {
+      id: 'pub-photo-1',
+      title: 'Cérémonie communautaire récente à Ntoum',
+      subtitle: 'Photographie officielle',
+      description: 'Instantané autorisé de la rencontre.',
+      category: 'ceremonies_evenements',
+      media_type: 'photo',
+      media_url: 'https://ocasrgnvtimqytiqegkc.supabase.co/storage/v1/object/public/public-media/ceremonie.jpg',
+      thumbnail_url: null,
+      status: 'published',
+      display_order: 1,
+      published_at: new Date().toISOString(),
+      created_by: null,
+      updated_by: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    {
+      id: 'draft-photo-1',
+      title: 'Brouillon privé cérémonie secrète',
+      subtitle: 'Non publié',
+      description: 'Ne doit jamais apparaître.',
+      category: 'ceremonies_evenements',
+      media_type: 'photo',
+      media_url: 'https://ocasrgnvtimqytiqegkc.supabase.co/storage/v1/object/public/public-media/draft.jpg',
+      thumbnail_url: null,
+      status: 'draft',
+      display_order: 2,
+      published_at: null,
+      created_by: null,
+      updated_by: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+  ];
+  const testKnowledge: AIKnowledgeItem[] = [
+    {
+      id: 'kb-pub-harpe',
+      title: 'La harpe sacrée (ngombi)',
+      category: 'tradition',
+      content: 'Instrument traditionnel emblématique du patrimoine musical gabonais.',
+      source_url: '/tradition',
+      is_public: true,
+      is_sensitive_cultural: false,
+      is_validated: true,
+      validated_by: null,
+      validated_at: new Date().toISOString(),
+      created_by: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    {
+      id: 'kb-secret-1',
+      title: 'Protocole initiatique réservé',
+      category: 'tradition',
+      content: 'Information sensible réservée aux responsables.',
+      source_url: '/tradition',
+      is_public: true,
+      is_sensitive_cultural: true,
+      is_validated: true,
+      validated_by: null,
+      validated_at: new Date().toISOString(),
+      created_by: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+  ];
+
+  // Faute de frappe + filtre brouillon
+  const typoSearch = searchAuthorizedCorpus('photgraphie ceremonie', {
+    photos: testCorpusPhotos,
+    knowledge: testKnowledge,
+  });
+  assert.ok(
+    typoSearch.results.some((r) => r.id === 'photo-pub-photo-1'),
+    'La recherche doit tolérer une faute simple (« photgraphie »)'
+  );
+  assert.ok(
+    !typoSearch.results.some((r) => r.id === 'photo-draft-photo-1'),
+    'La recherche publique ne doit jamais retourner un brouillon'
+  );
+
+  // Synonyme + exclusion stricte du savoir culturel sensible
+  const synonymSearch = searchAuthorizedCorpus('musique traditionnelle ngombi', {
+    photos: testCorpusPhotos,
+    knowledge: testKnowledge,
+  });
+  assert.ok(
+    synonymSearch.results.some((r) => r.id === 'kb-kb-pub-harpe'),
+    'La recherche doit associer « musique » / « ngombi » à la harpe sacrée'
+  );
+  assert.ok(
+    !synonymSearch.results.some((r) => r.id === 'kb-kb-secret-1'),
+    'Une fiche marquée is_sensitive_cultural=true ne doit jamais sortir en recherche publique'
+  );
+
+  // Vérification de la migration SQL 202612240001_ai_center.sql
+  const aiSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612240001_ai_center.sql'),
+    'utf8'
+  );
+  for (const token of [
+    'CREATE TABLE IF NOT EXISTS public.ai_conversations',
+    'CREATE TABLE IF NOT EXISTS public.ai_messages',
+    'CREATE TABLE IF NOT EXISTS public.ai_usage_logs',
+    'CREATE TABLE IF NOT EXISTS public.ai_knowledge_items',
+    'ALTER TABLE public.ai_conversations ENABLE ROW LEVEL SECURITY',
+    'ALTER TABLE public.ai_messages ENABLE ROW LEVEL SECURITY',
+    'ALTER TABLE public.ai_usage_logs ENABLE ROW LEVEL SECURITY',
+    'ALTER TABLE public.ai_knowledge_items ENABLE ROW LEVEL SECURITY',
+    'is_sensitive_cultural = false',
+    'FUNCTION public.get_ai_usage_summary',
+  ]) {
+    assert.ok(aiSql.includes(token), `Élément manquant dans 202612240001_ai_center.sql : ${token}`);
+  }
+
+  // Vérification qu'aucune clé IA ni SDK @google/genai n'est présent dans src/
+  for (const file of checkedFiles) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.ok(
+      !content.includes('@google/genai'),
+      `Le SDK @google/genai ne doit jamais être importé côté client (${path.relative(rootDir, file)})`
+    );
+    assert.ok(
+      !/\b(GEMINI_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY)\b/.test(content),
+      `Aucune variable secrète IA ne doit figurer dans src/ (${path.relative(rootDir, file)})`
+    );
+  }
+
+  // Vérification anti-XSS et brouillon obligatoire dans les nouveaux modules IA
+  const aiServiceContent = fs.readFileSync(
+    path.join(rootDir, 'src/services/aiAssistantService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    aiServiceContent.includes("status: 'draft'"),
+    'aiAssistantService doit enregistrer les propositions IA strictement en brouillon'
+  );
+  assert.ok(
+    !/status:\s*['"]published['"]/.test(aiServiceContent),
+    'aiAssistantService ne doit jamais publier automatiquement un contenu généré par l’IA'
+  );
+  for (const relPath of [
+    'src/components/admin/AdminAIAssistantSection.tsx',
+    'src/components/SmartSearchModal.tsx',
+  ]) {
+    const raw = fs
+      .readFileSync(path.join(rootDir, relPath), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assert.ok(
+      !raw.includes('dangerouslySetInnerHTML'),
+      `${relPath} ne doit jamais utiliser dangerouslySetInnerHTML`
+    );
+  }
+  const publicLayoutAiContent = fs.readFileSync(
+    path.join(rootDir, 'src/layouts/PublicLayout.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    publicLayoutAiContent.includes('SmartSearchModal'),
+    'PublicLayout doit intégrer le déclencheur et la modale SmartSearchModal'
+  );
+  assert.ok(
+    adminPageContent.includes('AdminAIAssistantSection') &&
+      adminPageContent.includes("'ai_assistant'"),
+    'AdminDashboardPage doit intégrer la section Assistant IA'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY & AI CENTER TESTS PASSED (30/30)');
 }
 
 runTests();
