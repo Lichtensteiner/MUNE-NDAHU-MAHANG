@@ -82,7 +82,16 @@ import {
   sanitizeRichTextHtml,
 } from '../src/utils/richText';
 import { filterEligibleHomeFeaturedMedia } from '../src/services/cmsPublicService';
-import type { MediaItem } from '../src/types/domain';
+import {
+  groupCommentsIntoThreads,
+  isValidCommunityUuid,
+  sanitizeCommunityText,
+  sanitizePublicDisplayName,
+  translateCommunityError,
+  validateCommentBody,
+  validateReviewInput,
+} from '../src/services/communityService';
+import type { MediaItem, PostComment } from '../src/types/domain';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1584,7 +1593,169 @@ function runTests() {
     'PublicPageShell doit synchroniser l’accueil en temps réel avec media_items'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH & MEDIA HOME/RICH TEXT TESTS PASSED (28/28)');
+  // 29. Système communautaire complet (J'aime, Commentaires, Avis validés, Notifications & RLS)
+  assert.equal(isValidCommunityUuid('11111111-2222-3333-4444-555555555555'), true);
+  assert.equal(isValidCommunityUuid('1'), false);
+  assert.equal(isValidCommunityUuid('not-a-uuid'), false);
+
+  assert.equal(sanitizeCommunityText('<b>Bonjour</b>\u0000 monde'), 'Bonjour monde');
+  assert.equal(sanitizePublicDisplayName('membre@example.com'), 'Membre de la communauté');
+  assert.equal(sanitizePublicDisplayName('Jean M.'), 'Jean M.');
+
+  assert.equal(validateCommentBody(' ').valid, false);
+  assert.equal(validateCommentBody('a').valid, false);
+  assert.equal(validateCommentBody('Merci pour ce partage lumineux.').valid, true);
+
+  assert.equal(
+    validateReviewInput({
+      rating: 0,
+      comment: 'Très bon accueil au temple de Ntoum.',
+      contextKey: 'general_experience',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateReviewInput({
+      rating: 5,
+      comment: 'Court',
+      contextKey: 'general_experience',
+    }).valid,
+    false
+  );
+  assert.equal(
+    validateReviewInput({
+      rating: 5,
+      comment: 'Très bel accueil et respect profond de la tradition.',
+      contextKey: 'general_experience',
+      displayName: 'privé@example.com',
+    }).valid,
+    false
+  );
+  const validReviewCheck = validateReviewInput({
+    rating: 5,
+    comment: 'Très bel accueil et respect profond de la tradition.',
+    contextKey: 'temple_visit',
+    displayName: 'Marcel B.',
+  });
+  assert.equal(validReviewCheck.valid, true);
+  assert.equal(validReviewCheck.rating, 5);
+  assert.equal(validReviewCheck.displayName, 'Marcel B.');
+
+  const mkComment = (id: string, parent_comment_id: string | null, created_at: string): PostComment => ({
+    id,
+    user_id: 'u1',
+    target_type: 'media_item',
+    target_id: '11111111-2222-3333-4444-555555555555',
+    parent_comment_id,
+    author_display_name: 'Membre',
+    author_avatar_url: null,
+    body: `Message ${id}`,
+    status: 'visible',
+    is_edited: false,
+    edited_at: null,
+    moderated_by: null,
+    moderated_at: null,
+    moderation_note: null,
+    created_at,
+    updated_at: created_at,
+  });
+  const threaded = groupCommentsIntoThreads([
+    mkComment('root-1', null, '2026-12-21T10:00:00Z'),
+    mkComment('reply-2', 'root-1', '2026-12-21T10:05:00Z'),
+    mkComment('reply-1', 'root-1', '2026-12-21T10:02:00Z'),
+  ]);
+  assert.equal(threaded.length, 1);
+  assert.deepEqual(
+    threaded[0].replies.map((r) => r.id),
+    ['reply-1', 'reply-2'],
+    'Les réponses doivent être triées chronologiquement sous leur commentaire parent'
+  );
+
+  assert.ok(translateCommunityError(new Error('AUTH_REQUIRED')).includes('connecter'));
+  assert.ok(
+    translateCommunityError(new Error('Veuillez patienter quelques instants')).includes('patienter')
+  );
+
+  // Vérification de la migration SQL 202612230001
+  const communitySql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612230001_community_system.sql'),
+    'utf8'
+  );
+  for (const requiredToken of [
+    'CREATE TABLE IF NOT EXISTS public.post_likes',
+    'CREATE TABLE IF NOT EXISTS public.post_comments',
+    'CREATE TABLE IF NOT EXISTS public.community_reviews',
+    'CREATE TABLE IF NOT EXISTS public.user_notifications',
+    'CONSTRAINT uq_post_likes_user_target UNIQUE',
+    'CONSTRAINT uq_community_reviews_user_context UNIQUE',
+    'rating smallint NOT NULL CHECK (rating BETWEEN 1 AND 5)',
+    'FUNCTION public.toggle_post_like',
+    'FUNCTION public.get_post_engagement_counts',
+    'FUNCTION public.get_community_review_summary',
+    'FUNCTION public.get_admin_community_stats',
+    'ALTER TABLE public.post_likes ENABLE ROW LEVEL SECURITY',
+    'ALTER TABLE public.post_comments ENABLE ROW LEVEL SECURITY',
+    'ALTER TABLE public.community_reviews ENABLE ROW LEVEL SECURITY',
+    'ALTER TABLE public.user_notifications ENABLE ROW LEVEL SECURITY',
+    "NEW.status := 'pending';",
+    'v_recent_count >= 5',
+  ]) {
+    assert.ok(
+      communitySql.includes(requiredToken),
+      `Élément manquant dans la migration communautaire 202612230001 : ${requiredToken}`
+    );
+  }
+  assert.ok(
+    !/CREATE POLICY[\s\S]*ON public\.user_notifications FOR INSERT/i.test(communitySql),
+    'user_notifications ne doit pas autoriser l’insertion directe par les clients'
+  );
+
+  // Vérification anti-XSS et câblage UI des composants communautaires
+  for (const relPath of [
+    'src/components/community/PostReactionBar.tsx',
+    'src/components/community/PostCommentsSection.tsx',
+    'src/components/community/CommunityReviewsSection.tsx',
+    'src/components/admin/CommunityManagerSection.tsx',
+    'src/components/admin/CommunityNotificationsPanel.tsx',
+  ]) {
+    const content = fs
+      .readFileSync(path.join(rootDir, relPath), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/.*$/gm, '');
+    assert.ok(
+      !content.includes('dangerouslySetInnerHTML'),
+      `${relPath} ne doit jamais utiliser dangerouslySetInnerHTML`
+    );
+  }
+  assert.ok(
+    publicPageShellHomeContent.includes('CommunityReviewsSection'),
+    'PublicPageShell doit afficher CommunityReviewsSection sur la page d’accueil'
+  );
+  assert.ok(
+    publicPageShellHomeContent.includes('PostReactionBar') &&
+      publicPageShellHomeContent.includes('PostCommentsSection'),
+    'PublicPageShell doit intégrer les likes et commentaires'
+  );
+  const adminPageContent = fs.readFileSync(
+    path.join(rootDir, 'src/pages/AdminDashboardPage.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    adminPageContent.includes('CommunityManagerSection') &&
+      adminPageContent.includes('CommunityNotificationsPanel'),
+    'AdminDashboardPage doit intégrer Gestion de la communauté et les alertes communautaires'
+  );
+  const memberPageContent = fs.readFileSync(
+    path.join(rootDir, 'src/pages/MemberSpacePage.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    memberPageContent.includes('fetchMyCommunityNotifications') &&
+      memberPageContent.includes('user_notifications'),
+    'MemberSpacePage doit afficher les notifications communautaires en temps réel'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT & COMMUNITY TESTS PASSED (29/29)');
 }
 
 runTests();

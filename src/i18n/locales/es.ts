@@ -244,6 +244,7 @@ export const es = {
       reports: 'Informes',
       audit: 'Auditoría y Registros',
       translations: 'Traducciones',
+      community: 'Gestión de la comunidad',
       settings: 'Configuración',
       security: 'Seguridad',
     },

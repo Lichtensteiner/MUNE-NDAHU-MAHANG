@@ -244,6 +244,7 @@ export const en = {
       reports: 'Reports',
       audit: 'Audit & Logs',
       translations: 'Translations',
+      community: 'Community Management',
       settings: 'Settings',
       security: 'Security',
     },

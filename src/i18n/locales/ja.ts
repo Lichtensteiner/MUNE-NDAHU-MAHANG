@@ -244,6 +244,7 @@ export const ja = {
       reports: 'レポート',
       audit: '監査ログ',
       translations: '翻訳管理',
+      community: 'コミュニティ管理',
       settings: '設定',
       security: 'セキュリティ',
     },

@@ -242,6 +242,7 @@ export const zh = {
       reports: '报表',
       audit: '审计日志',
       translations: '翻译管理',
+      community: '社区管理',
       settings: '设置',
       security: '安全',
     },

@@ -49,10 +49,16 @@ import {
   registerForTempleEvent,
   submitSupportRequest,
 } from '../services/platformService';
+import {
+  fetchMyCommunityNotifications,
+  markAllCommunityNotificationsRead,
+  markCommunityNotificationRead,
+} from '../services/communityService';
 import { supabase } from '../services/supabaseClient';
 import type {
   AppNotification,
   AppRole,
+  CommunityUserNotification,
   ConsentType,
   DisplayDensity,
   EventRegistration,
@@ -148,6 +154,7 @@ export const MemberSpacePage: React.FC = () => {
   const [reduceAnimations, setReduceAnimations] = useState(false);
 
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [communityNotifs, setCommunityNotifs] = useState<CommunityUserNotification[]>([]);
   const [events, setEvents] = useState<TempleEvent[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
   const [supportRequests, setSupportRequests] = useState<SupportRequest[]>([]);
@@ -166,14 +173,16 @@ export const MemberSpacePage: React.FC = () => {
 
   const loadExtendedMemberData = useCallback(async () => {
     if (!user) return;
-    const [notifRes, evList, regList, supList, shareList] = await Promise.all([
+    const [notifRes, commNotifRes, evList, regList, supList, shareList] = await Promise.all([
       fetchMyNotifications(),
+      fetchMyCommunityNotifications(40),
       fetchPublishedEvents(),
       fetchMyEventRegistrations(user.id),
       fetchMySupportRequests(user.id),
       fetchMyActiveLocationShares(user.id),
     ]);
     setNotifications(notifRes.items);
+    setCommunityNotifs(commNotifRes.items);
     setEvents(evList);
     setRegistrations(regList);
     setSupportRequests(supList);
@@ -197,6 +206,17 @@ export const MemberSpacePage: React.FC = () => {
           schema: 'public',
           table: 'notifications',
           filter: `recipient_user_id=eq.${user.id}`,
+        },
+        () => {
+          void loadExtendedMemberData();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'user_notifications',
         },
         () => {
           void loadExtendedMemberData();
@@ -382,7 +402,9 @@ export const MemberSpacePage: React.FC = () => {
 
   const providerLabel =
     profile.auth_provider === 'google' ? 'Google OAuth' : 'Adresse e-mail';
-  const unreadCount = notifications.filter((n) => !n.read_at).length;
+  const unreadCount =
+    notifications.filter((n) => !n.read_at).length +
+    communityNotifs.filter((n) => !n.is_read).length;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 space-y-6">
@@ -791,43 +813,115 @@ export const MemberSpacePage: React.FC = () => {
           )}
 
           {activeTab === 'notifications' && (
-            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Mes notifications ({notifications.length})
-              </h2>
-              {notifications.length === 0 ? (
-                <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
-                  Aucune notification ciblée pour le moment. Les annonces officielles et alertes
-                  autorisées apparaîtront ici en temps réel.
-                </p>
-              ) : (
-                <div className="divide-y divide-[#EFECE4] dark:divide-[#253B2F] text-xs">
-                  {notifications.map((n) => (
-                    <div key={n.id} className="py-3.5 flex items-start justify-between gap-4">
-                      <div className="space-y-1">
-                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                          {n.title} {!n.read_at && <span className="text-[#A68438]">· Nouveau</span>}
-                        </p>
-                        <p className="text-[#5C4033] dark:text-[#C9C2B2]">{n.body}</p>
-                        <p className="text-[11px] text-[#78655A] tabular-nums">
-                          {formatGabonDateTime(n.created_at)}
-                        </p>
-                      </div>
-                      {!n.read_at && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void markNotificationRead(n.id).then(() => loadExtendedMemberData());
-                          }}
-                          className="px-2.5 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded text-[11px] cursor-pointer shrink-0"
-                        >
-                          Marquer lu
-                        </button>
-                      )}
-                    </div>
-                  ))}
+            <div className="space-y-6">
+              <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                    Interactions communautaires ({communityNotifs.length})
+                  </h2>
+                  {communityNotifs.some((n) => !n.is_read) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const unreadIds = communityNotifs
+                          .filter((n) => !n.is_read)
+                          .map((n) => n.id);
+                        void markAllCommunityNotificationsRead(unreadIds).then(() =>
+                          loadExtendedMemberData()
+                        );
+                      }}
+                      className="px-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md text-[11px] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                    >
+                      Tout marquer lu
+                    </button>
+                  )}
                 </div>
-              )}
+                {communityNotifs.length === 0 ? (
+                  <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
+                    Aucune notification communautaire pour le moment. Les réponses à vos
+                    commentaires et la validation de vos avis apparaîtront ici en temps réel.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#EFECE4] dark:divide-[#253B2F] text-xs">
+                    {communityNotifs.map((n) => (
+                      <div key={n.id} className="py-3.5 flex items-start justify-between gap-4">
+                        <div className="space-y-1 min-w-0">
+                          <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                            {n.title}{' '}
+                            {!n.is_read && <span className="text-[#A68438]">· Nouveau</span>}
+                          </p>
+                          <p className="text-[#5C4033] dark:text-[#C9C2B2]">{n.body}</p>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                            <span className="text-[#78655A] tabular-nums">
+                              {formatGabonDateTime(n.created_at)}
+                            </span>
+                            {n.target_url && n.target_url.startsWith('/') && (
+                              <Link
+                                to={n.target_url}
+                                className="text-[#1B4332] dark:text-[#A68438] hover:underline"
+                              >
+                                Consulter →
+                              </Link>
+                            )}
+                          </div>
+                        </div>
+                        {!n.is_read && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void markCommunityNotificationRead(n.id).then(() =>
+                                loadExtendedMemberData()
+                              );
+                            }}
+                            className="px-2.5 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded text-[11px] cursor-pointer shrink-0"
+                          >
+                            Marquer lu
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
+                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                  Notifications officielles ({notifications.length})
+                </h2>
+                {notifications.length === 0 ? (
+                  <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
+                    Aucune notification ciblée pour le moment. Les annonces officielles et alertes
+                    autorisées apparaîtront ici en temps réel.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#EFECE4] dark:divide-[#253B2F] text-xs">
+                    {notifications.map((n) => (
+                      <div key={n.id} className="py-3.5 flex items-start justify-between gap-4">
+                        <div className="space-y-1">
+                          <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                            {n.title} {!n.read_at && <span className="text-[#A68438]">· Nouveau</span>}
+                          </p>
+                          <p className="text-[#5C4033] dark:text-[#C9C2B2]">{n.body}</p>
+                          <p className="text-[11px] text-[#78655A] tabular-nums">
+                            {formatGabonDateTime(n.created_at)}
+                          </p>
+                        </div>
+                        {!n.read_at && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void markNotificationRead(n.id).then(() => loadExtendedMemberData());
+                            }}
+                            className="px-2.5 py-1 border border-[#DFDAD0] dark:border-[#2C3F33] rounded text-[11px] cursor-pointer shrink-0"
+                          >
+                            Marquer lu
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

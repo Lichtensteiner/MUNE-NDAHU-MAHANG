@@ -485,3 +485,104 @@ export interface ContentTranslation {
   updated_at: string;
 }
 
+export type CommunityTargetType = 'media_item' | 'site_content';
+export type CommentStatus = 'visible' | 'hidden' | 'deleted';
+export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'hidden';
+export type ReviewContextKey =
+  | 'general_experience'
+  | 'temple_visit'
+  | 'guidance_experience';
+
+export type CommunityNotificationType =
+  | 'comment_created'
+  | 'comment_reply'
+  | 'review_submitted'
+  | 'review_approved'
+  | 'review_rejected'
+  | 'system';
+
+export interface PostEngagementCounts {
+  target_id: string;
+  like_count: number;
+  comment_count: number;
+  liked_by_me: boolean;
+}
+
+export interface PostComment {
+  id: string;
+  user_id: string;
+  target_type: CommunityTargetType;
+  target_id: string;
+  parent_comment_id: string | null;
+  author_display_name: string;
+  author_avatar_url: string | null;
+  body: string;
+  status: CommentStatus;
+  is_edited: boolean;
+  edited_at: string | null;
+  moderated_by: string | null;
+  moderated_at: string | null;
+  moderation_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommunityReview {
+  id: string;
+  user_id: string;
+  context_key: ReviewContextKey;
+  rating: number;
+  comment: string;
+  author_display_name: string;
+  author_avatar_url: string | null;
+  status: ReviewStatus;
+  moderated_by: string | null;
+  moderated_at: string | null;
+  moderation_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommunityReviewSummary {
+  approved_count: number;
+  average_rating: number;
+  distribution: Record<'1' | '2' | '3' | '4' | '5', number>;
+}
+
+export interface CommunityUserNotification {
+  id: string;
+  recipient_user_id: string | null;
+  recipient_role: 'administrator' | 'responsible' | null;
+  notification_type: CommunityNotificationType;
+  title: string;
+  body: string;
+  target_url: string | null;
+  related_entity_type: 'media_item' | 'site_content' | 'post_comment' | 'community_review' | null;
+  related_entity_id: string | null;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface AdminCommunityTopItem {
+  target_type: CommunityTargetType;
+  target_id: string;
+  title: string;
+  count: number;
+}
+
+export interface AdminCommunityStats {
+  total_likes: number;
+  total_comments: number;
+  visible_comments: number;
+  hidden_comments: number;
+  total_reviews: number;
+  pending_reviews: number;
+  approved_reviews: number;
+  rejected_reviews: number;
+  average_rating: number;
+  top_liked: AdminCommunityTopItem[];
+  top_commented: AdminCommunityTopItem[];
+}
+
+

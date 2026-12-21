@@ -42,11 +42,19 @@ import {
   fetchPublishedTranslations,
   resolveTranslatedFields,
 } from '../services/translationService';
+import { CommunityReviewsSection } from '../components/community/CommunityReviewsSection';
+import { PostCommentsSection } from '../components/community/PostCommentsSection';
+import { PostReactionBar } from '../components/community/PostReactionBar';
+import {
+  fetchPostEngagementCounts,
+  isValidCommunityUuid,
+} from '../services/communityService';
 import type {
   ContentTranslation,
   HomeSectionSlot,
   MediaCategory,
   MediaItem,
+  PostEngagementCounts,
   SiteContentItem,
   TempleEvent,
 } from '../types/domain';
@@ -108,6 +116,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
   const [eventTranslations, setEventTranslations] = useState<ContentTranslation[]>([]);
   const [mediaTranslations, setMediaTranslations] = useState<ContentTranslation[]>([]);
   const [lightboxItem, setLightboxItem] = useState<{
+    id: string;
     title: string;
     subtitle: string;
     descriptionHtml?: string | null;
@@ -118,6 +127,9 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     publishedAt?: string;
   } | null>(null);
   const [selectedHomePublication, setSelectedHomePublication] = useState<MediaItem | null>(null);
+  const [mediaEngagement, setMediaEngagement] = useState<Record<string, PostEngagementCounts>>({});
+  const [contentEngagement, setContentEngagement] = useState<Record<string, PostEngagementCounts>>({});
+  const [expandedCommentsId, setExpandedCommentsId] = useState<string | null>(null);
 
   const loadPublishedMediaForPage = useCallback(async () => {
     if (page === 'accueil') {
@@ -214,6 +226,73 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       active = false;
     };
   }, [activeLang, dynamicContents.length, dynamicEvents.length, dynamicMedia.length]);
+
+  // Chargement groupé des compteurs communautaires (J'aime + commentaires) fiables depuis Supabase
+  const refreshMediaEngagement = useCallback(async () => {
+    const ids = dynamicMedia.map((m) => m.id).filter(isValidCommunityUuid);
+    if (ids.length === 0) {
+      setMediaEngagement({});
+      return;
+    }
+    const res = await fetchPostEngagementCounts('media_item', ids);
+    setMediaEngagement(res.map);
+  }, [dynamicMedia]);
+
+  const refreshContentEngagement = useCallback(async () => {
+    if (page !== 'publications' && page !== 'actualites') {
+      setContentEngagement({});
+      return;
+    }
+    const ids = dynamicContents.map((c) => c.id).filter(isValidCommunityUuid);
+    if (ids.length === 0) {
+      setContentEngagement({});
+      return;
+    }
+    const res = await fetchPostEngagementCounts('site_content', ids);
+    setContentEngagement(res.map);
+  }, [dynamicContents, page]);
+
+  useEffect(() => {
+    void refreshMediaEngagement();
+  }, [refreshMediaEngagement, user?.id]);
+
+  useEffect(() => {
+    void refreshContentEngagement();
+  }, [refreshContentEngagement, user?.id]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    if (
+      page !== 'accueil' &&
+      page !== 'galerie' &&
+      page !== 'videos' &&
+      page !== 'publications' &&
+      page !== 'actualites'
+    ) {
+      return;
+    }
+    const channel = supabase
+      .channel(`public-engagement-${page}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_likes' }, () => {
+        if (page === 'publications' || page === 'actualites') {
+          void refreshContentEngagement();
+        } else {
+          void refreshMediaEngagement();
+        }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments' }, () => {
+        if (page === 'publications' || page === 'actualites') {
+          void refreshContentEngagement();
+        } else {
+          void refreshMediaEngagement();
+        }
+      })
+      .subscribe();
+
+    return () => {
+      void supabase?.removeChannel(channel);
+    };
+  }, [page, refreshContentEngagement, refreshMediaEngagement]);
 
   if (page === 'accueil') {
     const slotMap = new Map<HomeSectionSlot, MediaItem>();
@@ -706,13 +785,25 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                               </p>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedHomePublication(pub)}
-                            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B4332] hover:text-[#A68438] transition-colors cursor-pointer w-fit"
-                          >
-                            Lire la publication <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
+                          <div className="space-y-3 pt-1">
+                            <PostReactionBar
+                              targetType="media_item"
+                              targetId={pub.id}
+                              counts={mediaEngagement[pub.id]}
+                              onCountsChange={(next) =>
+                                setMediaEngagement((prev) => ({ ...prev, [pub.id]: next }))
+                              }
+                              onCommentClick={() => setSelectedHomePublication(pub)}
+                              compact
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setSelectedHomePublication(pub)}
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B4332] hover:text-[#A68438] transition-colors cursor-pointer w-fit"
+                            >
+                              Lire la publication <ArrowRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       </article>
                     );
@@ -721,6 +812,11 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               </section>
             </ScrollReveal>
           )}
+
+          {/* Section dédiée aux avis vérifiés de la communauté (distincte des commentaires) */}
+          <ScrollReveal>
+            <CommunityReviewsSection />
+          </ScrollReveal>
         </div>
 
         {/* Modale de lecture complète d'une publication mise en avant sur l'accueil */}
@@ -789,11 +885,44 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   </div>
                 )}
 
-                <div className="p-6 sm:p-8">
+                <div className="p-6 sm:p-8 space-y-6">
                   <RichTextRenderer
                     html={selectedHomePublication.description_html}
                     fallbackText={selectedHomePublication.description ?? selectedHomePublication.subtitle}
                   />
+                  {isValidCommunityUuid(selectedHomePublication.id) && (
+                    <div className="space-y-4 pt-4 border-t border-[#EFECE4]">
+                      <PostReactionBar
+                        targetType="media_item"
+                        targetId={selectedHomePublication.id}
+                        counts={mediaEngagement[selectedHomePublication.id]}
+                        onCountsChange={(next) =>
+                          setMediaEngagement((prev) => ({
+                            ...prev,
+                            [selectedHomePublication.id]: next,
+                          }))
+                        }
+                      />
+                      <PostCommentsSection
+                        targetType="media_item"
+                        targetId={selectedHomePublication.id}
+                        onTotalCountChange={(count) =>
+                          setMediaEngagement((prev) => {
+                            const existing = prev[selectedHomePublication.id] ?? {
+                              target_id: selectedHomePublication.id,
+                              like_count: 0,
+                              comment_count: 0,
+                              liked_by_me: false,
+                            };
+                            return {
+                              ...prev,
+                              [selectedHomePublication.id]: { ...existing, comment_count: count },
+                            };
+                          })
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               </motion.article>
             </motion.div>
@@ -994,42 +1123,60 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
             const altLabel = item.altText || item.title;
             const categoryLabel = item.categoryLabel;
             const publishedAt = item.publishedAt;
+            const isCommunityEnabled = isValidCommunityUuid(item.id);
             return (
-              <motion.button
+              <motion.article
                 key={item.id}
-                type="button"
                 whileHover={{ y: -3 }}
-                whileTap={{ scale: 0.99 }}
-                onClick={() => setLightboxItem(item)}
-                className="group text-left bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden cursor-pointer flex flex-col"
+                className="group text-left bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden flex flex-col"
               >
-                <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#111411]">
-                  <div className="w-full h-full transition-transform duration-300 group-hover:scale-[1.04]">
-                    {item.type === 'papa' && <PapaEliOriginalPhoto className="w-full h-full" />}
-                    {item.type === 'ngombi' && <NgombiHarpPhoto className="w-full h-full" />}
-                    {item.type === 'img' && (
-                      <img src={item.src} alt={altLabel} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setLightboxItem(item)}
+                  className="text-left cursor-pointer flex-1 flex flex-col"
+                >
+                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#111411]">
+                    <div className="w-full h-full transition-transform duration-300 group-hover:scale-[1.04]">
+                      {item.type === 'papa' && <PapaEliOriginalPhoto className="w-full h-full" />}
+                      {item.type === 'ngombi' && <NgombiHarpPhoto className="w-full h-full" />}
+                      {item.type === 'img' && (
+                        <img src={item.src} alt={altLabel} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      )}
+                    </div>
+                    <span className="absolute bottom-2.5 right-2.5 p-2 rounded-md bg-[#111411]/80 text-[#F8F6F0] opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Expand className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                  <div className="p-4 space-y-1 flex-1 flex flex-col">
+                    {categoryLabel && (
+                      <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
+                        {categoryLabel}
+                      </p>
+                    )}
+                    <p className="text-sm font-semibold text-[#111411]">{item.title}</p>
+                    <p className="text-xs text-[#78655A] line-clamp-2">{item.subtitle}</p>
+                    {publishedAt && (
+                      <p className="pt-1 mt-auto text-[11px] text-[#78655A] tabular-nums">
+                        {formatGabonDateTime(publishedAt)}
+                      </p>
                     )}
                   </div>
-                  <span className="absolute bottom-2.5 right-2.5 p-2 rounded-md bg-[#111411]/80 text-[#F8F6F0] opacity-0 group-hover:opacity-100 transition-opacity">
-                    <Expand className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-                <div className="p-4 space-y-1 flex-1 flex flex-col">
-                  {categoryLabel && (
-                    <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
-                      {categoryLabel}
-                    </p>
-                  )}
-                  <p className="text-sm font-semibold text-[#111411]">{item.title}</p>
-                  <p className="text-xs text-[#78655A] line-clamp-2">{item.subtitle}</p>
-                  {publishedAt && (
-                    <p className="pt-1 mt-auto text-[11px] text-[#78655A] tabular-nums">
-                      {formatGabonDateTime(publishedAt)}
-                    </p>
-                  )}
-                </div>
-              </motion.button>
+                </button>
+                {isCommunityEnabled && (
+                  <div className="px-4 pb-3.5 pt-2 border-t border-[#EFECE4]">
+                    <PostReactionBar
+                      targetType="media_item"
+                      targetId={item.id}
+                      counts={mediaEngagement[item.id]}
+                      onCountsChange={(next) =>
+                        setMediaEngagement((prev) => ({ ...prev, [item.id]: next }))
+                      }
+                      onCommentClick={() => setLightboxItem(item)}
+                      compact
+                    />
+                  </div>
+                )}
+              </motion.article>
             );
           })}
         </div>
@@ -1084,12 +1231,47 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                     />
                   )}
                 </div>
-                <div className="px-6 py-4 border-t border-[#2C3F33]">
+                <div className="px-6 py-4 border-t border-[#2C3F33] space-y-5">
                   <RichTextRenderer
                     html={lightboxItem.descriptionHtml}
                     fallbackText={lightboxItem.subtitle}
                     variant="light"
                   />
+                  {isValidCommunityUuid(lightboxItem.id) && (
+                    <div className="space-y-4 pt-3 border-t border-[#2C3F33]">
+                      <PostReactionBar
+                        targetType="media_item"
+                        targetId={lightboxItem.id}
+                        counts={mediaEngagement[lightboxItem.id]}
+                        onCountsChange={(next) =>
+                          setMediaEngagement((prev) => ({
+                            ...prev,
+                            [lightboxItem.id]: next,
+                          }))
+                        }
+                        variant="dark"
+                      />
+                      <PostCommentsSection
+                        targetType="media_item"
+                        targetId={lightboxItem.id}
+                        variant="dark"
+                        onTotalCountChange={(count) =>
+                          setMediaEngagement((prev) => {
+                            const existing = prev[lightboxItem.id] ?? {
+                              target_id: lightboxItem.id,
+                              like_count: 0,
+                              comment_count: 0,
+                              liked_by_me: false,
+                            };
+                            return {
+                              ...prev,
+                              [lightboxItem.id]: { ...existing, comment_count: count },
+                            };
+                          })
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
               </motion.div>
             </motion.div>
@@ -1519,18 +1701,56 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                     />
                   </div>
                 )}
-                <div className="p-6 space-y-2">
-                  {resolved.subtitle && (
-                    <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
-                      {resolved.subtitle}
+                <div className="p-6 space-y-2 flex-1 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
+                    {resolved.subtitle && (
+                      <p className="text-[11px] uppercase tracking-wider text-[#A68438]">
+                        {resolved.subtitle}
+                      </p>
+                    )}
+                    <h2 className="text-xl font-serif font-semibold text-[#111411]">
+                      {resolved.title}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#5C4033] leading-relaxed whitespace-pre-line">
+                      {resolved.body}
                     </p>
-                  )}
-                  <h2 className="text-xl font-serif font-semibold text-[#111411]">
-                    {resolved.title}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-[#5C4033] leading-relaxed whitespace-pre-line">
-                    {resolved.body}
-                  </p>
+                  </div>
+                  {(page === 'publications' || page === 'actualites') &&
+                    isValidCommunityUuid(item.id) && (
+                      <div className="pt-3 border-t border-[#EFECE4] space-y-3">
+                        <PostReactionBar
+                          targetType="site_content"
+                          targetId={item.id}
+                          counts={contentEngagement[item.id]}
+                          onCountsChange={(next) =>
+                            setContentEngagement((prev) => ({ ...prev, [item.id]: next }))
+                          }
+                          onCommentClick={() =>
+                            setExpandedCommentsId((prev) => (prev === item.id ? null : item.id))
+                          }
+                        />
+                        {expandedCommentsId === item.id && (
+                          <PostCommentsSection
+                            targetType="site_content"
+                            targetId={item.id}
+                            onTotalCountChange={(count) =>
+                              setContentEngagement((prev) => {
+                                const existing = prev[item.id] ?? {
+                                  target_id: item.id,
+                                  like_count: 0,
+                                  comment_count: 0,
+                                  liked_by_me: false,
+                                };
+                                return {
+                                  ...prev,
+                                  [item.id]: { ...existing, comment_count: count },
+                                };
+                              })
+                            }
+                          />
+                        )}
+                      </div>
+                    )}
                 </div>
               </article>
             );
@@ -1604,6 +1824,41 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                     variant="compact"
                   />
                 </div>
+                {isValidCommunityUuid(m.id) && (
+                  <div className="pt-3 border-t border-[#EFECE4] space-y-3">
+                    <PostReactionBar
+                      targetType="media_item"
+                      targetId={m.id}
+                      counts={mediaEngagement[m.id]}
+                      onCountsChange={(next) =>
+                        setMediaEngagement((prev) => ({ ...prev, [m.id]: next }))
+                      }
+                      onCommentClick={() =>
+                        setExpandedCommentsId((prev) => (prev === m.id ? null : m.id))
+                      }
+                    />
+                    {expandedCommentsId === m.id && (
+                      <PostCommentsSection
+                        targetType="media_item"
+                        targetId={m.id}
+                        onTotalCountChange={(count) =>
+                          setMediaEngagement((prev) => {
+                            const existing = prev[m.id] ?? {
+                              target_id: m.id,
+                              like_count: 0,
+                              comment_count: 0,
+                              liked_by_me: false,
+                            };
+                            return {
+                              ...prev,
+                              [m.id]: { ...existing, comment_count: count },
+                            };
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

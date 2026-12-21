@@ -27,6 +27,7 @@ import {
   Lock,
   LogOut,
   Menu,
+  MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
   PenTool,
@@ -51,6 +52,8 @@ import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { useTranslation } from 'react-i18next';
 import { AdminOverviewSection } from '../components/admin/AdminOverviewSection';
+import { CommunityManagerSection } from '../components/admin/CommunityManagerSection';
+import { CommunityNotificationsPanel } from '../components/admin/CommunityNotificationsPanel';
 import { LoginNotificationsPanel } from '../components/admin/LoginNotificationsPanel';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
@@ -124,6 +127,7 @@ const VALID_ADMIN_SECTIONS = [
   'events',
   'media',
   'contents',
+  'community',
   'appointments',
   'support',
   'notifications',
@@ -1250,6 +1254,12 @@ export const AdminDashboardPage: React.FC = () => {
       icon: <PenTool className="w-4 h-4 shrink-0" />,
       group: 'Communauté & rôles',
       count: editorMembers.length,
+    },
+    {
+      id: 'community',
+      label: t('admin.sections.community'),
+      icon: <MessageCircle className="w-4 h-4 shrink-0" />,
+      group: 'Communauté & rôles',
     },
     {
       id: 'events',
@@ -2601,6 +2611,8 @@ export const AdminDashboardPage: React.FC = () => {
                   onFeedback={setFeedback}
                 />
 
+                <CommunityNotificationsPanel />
+
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-xs">
                   <form
                     onSubmit={handleSendNotification}
@@ -3060,6 +3072,16 @@ export const AdminDashboardPage: React.FC = () => {
                 events={workspace.events}
                 media={workspace.media}
                 canValidateAndPublish={isAdministrator || isResponsible}
+                onFeedback={setFeedback}
+              />
+            )}
+
+            {/* 15c. GESTION DE LA COMMUNAUTÉ (Commentaires, Avis, Statistiques) */}
+            {activeSection === 'community' && (
+              <CommunityManagerSection
+                media={workspace.media}
+                contents={workspace.contents}
+                canModerate={isAdministrator || isResponsible}
                 onFeedback={setFeedback}
               />
             )}
