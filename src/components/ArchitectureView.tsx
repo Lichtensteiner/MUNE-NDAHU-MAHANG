@@ -43,7 +43,7 @@ export const ArchitectureView: React.FC = () => {
         <div className="bg-[#111411] text-[#F8F6F0] rounded-lg p-6 overflow-x-auto border border-[#2C322C]">
           <pre className="font-mono text-xs sm:text-sm leading-relaxed whitespace-pre">
 {`┌─────────────────────────────────────────────────────────────────────────────┐
-│  FRONTEND — NETLIFY (HTTPS · CDN · Redirections SPA /* -> /index.html 200)  │
+│  FRONTEND — VERCEL (HTTPS · CDN · Redirections SPA /* -> /index.html 200)  │
 │  React 19 + TypeScript + Tailwind CSS + React Router                        │
 │  Variables exposées uniquement : VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY  │
 └───────────────────────────────┬─────────────────────────────────────────────┘

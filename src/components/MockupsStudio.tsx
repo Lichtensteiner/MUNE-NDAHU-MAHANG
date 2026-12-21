@@ -20,7 +20,7 @@ const MOCKUPS_META: {
   {
     id: 1,
     shortTitle: '1. Site public',
-    title: 'Maquette 1 · Site public MUNE NDAHU MAHANG — C.I.T.R.A.G.',
+    title: 'Maquette 1 · Site public MUNE NDAHU MAHANG — C.I.T.R.A.B.',
     journey:
       'Intro progressive du logo et des visuels originaux, parallaxe, Scroll Reveal, galerie immersive avec zoom, menu mobile tactile et parcours Visiteur.',
   },
@@ -34,7 +34,7 @@ const MOCKUPS_META: {
   {
     id: 3,
     shortTitle: '3. Espace client',
-    title: 'Maquette 3 · Espace Client C.I.T.R.A.G.',
+    title: 'Maquette 3 · Espace Client C.I.T.R.A.B.',
     journey:
       'Tableau de bord avec compteurs animés (données maquette), événements, paiements en FCFA vérifiés côté serveur et reçus PDF.',
   },
@@ -74,13 +74,13 @@ export const MockupsStudio: React.FC = () => {
       <section className="border-b border-[#DFDAD0] pb-8 space-y-6">
         <div>
           <p className="text-xs font-medium tracking-widest uppercase text-[#5C4033]">
-            Phase 2 · Conception UX/UI &amp; Animations Framer Motion · C.I.T.R.A.G.
+            Phase 2 · Conception UX/UI &amp; Animations Framer Motion · C.I.T.R.A.B.
           </p>
           <h1 className="mt-2 text-3xl sm:text-5xl font-serif font-semibold text-[#111411] max-w-3xl leading-[1.12]">
             Six interfaces interactives ordinateur et smartphone
           </h1>
           <p className="mt-3 text-sm sm:text-base text-[#5C4033] max-w-2xl leading-relaxed">
-            Intégration des visuels originaux fournis (logo C.I.T.R.A.G., photo avec Papa Eli, harpe Ngombi),
+            Intégration des visuels originaux fournis (logo C.I.T.R.A.B., photo avec Papa Eli, harpe Ngombi),
             correction des incohérences relevées en Phase 1 et prise en charge native de <code>prefers-reduced-motion</code>.
           </p>
         </div>

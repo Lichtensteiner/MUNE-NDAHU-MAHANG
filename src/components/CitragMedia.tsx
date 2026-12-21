@@ -5,7 +5,7 @@ interface MediaProps {
 }
 
 const ACCUEIL_ASSET = '/assets/aistudio/Accueil_mystique_du_temple_Bwiti_au_Gabon_39c0e28d.png';
-const MAQUETTE_ASSET = '/assets/aistudio/Maquette_C.I.T.R.A.G._en_six__crans_aace4f82.png';
+const MAQUETTE_ASSET = '/assets/aistudio/Maquette_C.I.T.R.A.B._en_six__crans_aace4f82.png';
 
 /**
  * Affiche le logo officiel C.I.T.R.A.G. extrait sans déformation
@@ -15,11 +15,11 @@ export const CitragLogo: React.FC<MediaProps> = ({ className = 'w-12 h-12' }) =>
   return (
     <div
       className={`relative overflow-hidden rounded-full shrink-0 bg-[#111411] border border-[#A68438]/50 ${className}`}
-      aria-label="Logo officiel MUNE NDAHU MAHANG — C.I.T.R.A.G."
+      aria-label="Logo officiel MUNE NDAHU MAHANG — C.I.T.R.A.B."
     >
       <img
         src={ACCUEIL_ASSET}
-        alt="Logo officiel MUNE NDAHU MAHANG — C.I.T.R.A.G."
+        alt="Logo officiel MUNE NDAHU MAHANG — C.I.T.R.A.B."
         className="absolute max-w-none pointer-events-none select-none"
         style={{
           width: '537.6%',
@@ -91,7 +91,7 @@ export const NgombiHarpPhoto: React.FC<MediaProps> = ({ className = '' }) => {
     >
       <img
         src={ACCUEIL_ASSET}
-        alt="Harpe sacrée Ngombi — visuel officiel C.I.T.R.A.G."
+        alt="Harpe sacrée Ngombi — visuel officiel C.I.T.R.A.B."
         className="absolute max-w-none select-none"
         style={{
           width: '714.3%',

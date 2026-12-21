@@ -102,7 +102,7 @@ export const TempleMapSection: React.FC = () => {
             <div className="space-y-1">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1B4332] dark:text-[#A68438]">
                 <MapPin className="w-4 h-4" />
-                MUNE NDAHU MAHANG — C.I.T.R.A.G.
+                MUNE NDAHU MAHANG — C.I.T.R.A.B.
               </span>
               <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
                 Zone d’Estuaire – Ntoum, République Gabonaise

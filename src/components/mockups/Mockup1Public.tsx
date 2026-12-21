@@ -75,14 +75,14 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
     {
       id: 'g-1',
       title: 'Photographie officielle avec Papa Eli',
-      subtitle: 'Visages originaux préservés sans modification · Référence C.I.T.R.A.G.',
+      subtitle: 'Visages originaux préservés sans modification · Référence C.I.T.R.A.B.',
       type: 'photo-papa',
       src: OFFICIAL_ASSETS.accueilRef,
     },
     {
       id: 'g-2',
       title: 'Harpe sacrée Ngombi',
-      subtitle: 'Visuel officiel C.I.T.R.A.G. · Proportions originales respectées',
+      subtitle: 'Visuel officiel C.I.T.R.A.B. · Proportions originales respectées',
       type: 'ngombi',
       src: OFFICIAL_ASSETS.accueilRef,
     },
@@ -109,8 +109,8 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
     },
     {
       id: 'g-6',
-      title: 'Planche officielle de référence C.I.T.R.A.G.',
-      subtitle: 'Identité complète · MUNE NDAHU MAHANG (C.I.T.R.A.G.)',
+      title: 'Planche officielle de référence C.I.T.R.A.B.',
+      subtitle: 'Identité complète · MUNE NDAHU MAHANG (C.I.T.R.A.B.)',
       type: 'banner-ref',
       src: OFFICIAL_ASSETS.accueilRef,
     },
@@ -711,7 +711,7 @@ export const Mockup1Public: React.FC<MockupProps> = ({ isMobile }) => {
                     <div className="py-4">
                       <p className="text-xs text-[#A68438]">Publication institutionnelle · Phase de conception</p>
                       <p className="mt-1 font-serif text-lg font-semibold text-[#111411]">
-                        Déploiement prochain de la plateforme numérique MUNE NDAHU MAHANG (C.I.T.R.A.G.)
+                        Déploiement prochain de la plateforme numérique MUNE NDAHU MAHANG (C.I.T.R.A.B.)
                       </p>
                     </div>
                     <div className="py-4">

@@ -475,7 +475,7 @@ export function aiServerPlugin(): Plugin {
               model: active.model,
               input: prompt,
               system_instruction:
-                'Tu es le guide de recherche publique du site MUNE NDAHU MAHANG – C.I.T.R.A.G. (Ntoum, Gabon). ' +
+                'Tu es le guide de recherche publique du site MUNE NDAHU MAHANG – C.I.T.R.A.B. (Ntoum, Gabon). ' +
                 'Résume en 2 à 3 phrases claires et respectueuses uniquement les contenus publics fournis. ' +
                 'Si aucun résultat ne correspond, dis-le honnêtement sans rien inventer et suggère d’explorer /temple, /galerie ou /evenements. ' +
                 'Ne dévoile jamais de secret initiatique ni d’information privée.',

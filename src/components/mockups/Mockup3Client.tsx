@@ -42,7 +42,7 @@ export const Mockup3Client: React.FC<MockupProps> = ({ isMobile }) => {
           <CitragLogo className="w-9 h-9" />
           <div className="leading-tight">
             <span className="block font-serif text-base font-semibold">MUNE NDAHU MAHANG · Espace Client</span>
-            <span className="block text-[11px] text-[#A68438]">Institution C.I.T.R.A.G. · Ntoum</span>
+            <span className="block text-[11px] text-[#A68438]">Institution C.I.T.R.A.B. · Ntoum</span>
           </div>
         </div>
         <span className="text-xs text-[#F8F6F0]/75 whitespace-nowrap">Compte vérifié</span>

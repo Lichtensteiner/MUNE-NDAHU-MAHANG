@@ -254,7 +254,7 @@ export const CommunityReviewsSection: React.FC = () => {
             Avis de la communauté
           </h2>
           <p className="text-xs sm:text-sm text-[#5C4033] max-w-2xl leading-relaxed">
-            Retours d’expérience partagés par les membres de MUNE NDAHU MAHANG — C.I.T.R.A.G.
+            Retours d’expérience partagés par les membres de MUNE NDAHU MAHANG — C.I.T.R.A.B.
             Chaque avis est relu et validé par l’administration avant sa publication.
           </p>
         </div>

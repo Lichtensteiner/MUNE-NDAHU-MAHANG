@@ -35,7 +35,7 @@ export const Mockup5Video: React.FC<MockupProps> = ({ isMobile }) => {
         <div className="flex items-center gap-3">
           <CitragLogo className="w-9 h-9" />
           <div className="leading-tight">
-            <p className="font-serif text-base font-semibold">C.I.T.R.A.G. · Consultation en visioconférence</p>
+            <p className="font-serif text-base font-semibold">C.I.T.R.A.B. · Consultation en visioconférence</p>
             <p className="text-[11px] text-[#A68438]">Salle privée Daily · Jeton généré côté serveur</p>
           </div>
         </div>

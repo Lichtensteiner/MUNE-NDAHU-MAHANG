@@ -5,17 +5,17 @@ import { useSiteConfig } from '../contexts/SiteConfigContext';
 
 const ROUTE_META: Record<string, { title: string; description: string }> = {
   '/': {
-    title: 'MUNE NDAHU MAHANG — C.I.T.R.A.G. · Ntoum, Gabon',
+    title: 'MUNE NDAHU MAHANG — C.I.T.R.A.B. · Ntoum, Gabon',
     description:
-      'Plateforme officielle de MUNE NDAHU MAHANG (Institution C.I.T.R.A.G.) à Ntoum, Zone d’Estuaire, République Gabonaise.',
+      'Plateforme officielle de MUNE NDAHU MAHANG (Institution C.I.T.R.A.B.) à Ntoum, Zone d’Estuaire, République Gabonaise.',
   },
   '/temple': {
-    title: 'Le Temple — MUNE NDAHU MAHANG (C.I.T.R.A.G.)',
+    title: 'Le Temple — MUNE NDAHU MAHANG (C.I.T.R.A.B.)',
     description: 'Présentation officielle du sanctuaire MUNE NDAHU MAHANG à Ntoum, Gabon.',
   },
   '/papa-eli': {
     title: 'Papa Eli — Responsable spirituel | MUNE NDAHU MAHANG',
-    description: 'Autorité spirituelle et parcours officiel de Papa Eli au sein du C.I.T.R.A.G.',
+    description: 'Autorité spirituelle et parcours officiel de Papa Eli au sein du C.I.T.R.A.B.',
   },
   '/comment-consulter': {
     title: 'Consultations & Accompagnement — MUNE NDAHU MAHANG',
@@ -39,7 +39,7 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
   },
   '/espace-client': {
     title: 'Espace Membre — MUNE NDAHU MAHANG',
-    description: 'Tableau de bord personnel membre MUNE NDAHU MAHANG (C.I.T.R.A.G.).',
+    description: 'Tableau de bord personnel membre MUNE NDAHU MAHANG (C.I.T.R.A.B.).',
   },
   '/espace-patient': {
     title: 'Espace Patient Confidentiel — MUNE NDAHU MAHANG',
@@ -107,7 +107,7 @@ export const SeoHead: React.FC = () => {
       '@context': 'https://schema.org',
       '@type': 'Organization',
       name: 'MUNE NDAHU MAHANG',
-      alternateName: 'C.I.T.R.A.G.',
+      alternateName: 'C.I.T.R.A.B.',
       address: {
         '@type': 'PostalAddress',
         addressLocality: 'Ntoum',

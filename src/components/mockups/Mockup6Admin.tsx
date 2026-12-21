@@ -42,7 +42,7 @@ export const Mockup6Admin: React.FC<MockupProps> = ({ isMobile }) => {
           <CitragLogo className="w-9 h-9" />
           <div className="leading-tight">
             <span className="block font-serif text-base font-semibold">
-              C.I.T.R.A.G. · Administration &amp; Gouvernance
+              C.I.T.R.A.B. · Administration &amp; Gouvernance
             </span>
             <span className="block text-[11px] text-[#A68438]">
               Séparation RLS : Administrateur Technique vs Responsable Spirituel

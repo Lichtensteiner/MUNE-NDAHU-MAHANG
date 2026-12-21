@@ -28,7 +28,7 @@ export const Mockup2Auth: React.FC<MockupProps> = ({ isMobile }) => {
           <CitragLogo className="w-9 h-9" />
           <div className="leading-tight">
             <p className="font-serif text-base font-semibold">MUNE NDAHU MAHANG · Authentification</p>
-            <p className="text-[11px] text-[#A68438]">Institution C.I.T.R.A.G. · Ntoum</p>
+            <p className="text-[11px] text-[#A68438]">Institution C.I.T.R.A.B. · Ntoum</p>
           </div>
         </div>
 

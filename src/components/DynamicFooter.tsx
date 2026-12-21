@@ -16,7 +16,7 @@ export const DynamicFooter: React.FC = () => {
 
   const isFrench = i18n.language.startsWith('fr');
   const officialName = getSetting('official_name', 'MUNE NDAHU MAHANG');
-  const institutionName = getSetting('institution_name', 'C.I.T.R.A.G.');
+  const institutionName = getSetting('institution_name', 'C.I.T.R.A.B.');
   const presentation = isFrench
     ? getSetting('footer_presentation', t('footer.presentation'))
     : t('footer.presentation');
