@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Calendar,
+  ClipboardList,
   FileText,
   Lock,
   MessageCircle,
@@ -14,6 +15,8 @@ import {
   Video,
 } from 'lucide-react';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
+import { PatientOnlineConsultationsPanel } from '../components/patient/PatientOnlineConsultationsPanel';
+import { PatientRequestsPanel } from '../components/patient/PatientRequestsPanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -41,9 +44,20 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
   initialView = 'dashboard',
 }) => {
   const { user, profile } = useAuth();
-  const [tab, setTab] = useState<'dossier' | 'rdv' | 'documents' | 'messages' | 'chat' | 'video'>(
-    initialView === 'video' ? 'video' : 'dossier'
-  );
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const requestedAppointmentId = searchParams.get('appointment');
+  const [tab, setTab] = useState<'demandes' | 'dossier' | 'rdv' | 'documents' | 'messages' | 'chat' | 'video'>(() => {
+    if (initialView === 'video' || requestedTab === 'consultations' || requestedTab === 'video') {
+      return 'video';
+    }
+    if (requestedTab === 'demandes') return 'demandes';
+    if (requestedTab === 'rdv') return 'rdv';
+    if (requestedTab === 'documents') return 'documents';
+    if (requestedTab === 'messages') return 'messages';
+    if (requestedTab === 'chat') return 'chat';
+    return 'demandes';
+  });
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [diagnostic, setDiagnostic] = useState<PatientSpaceDiagnostic>({
@@ -335,6 +349,8 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
 
       <div className="flex flex-wrap gap-2 border-b border-[#DFDAD0] dark:border-[#2C3F33] pb-3 text-xs">
         {[
+          { id: 'demandes', label: 'Mes demandes', icon: <ClipboardList className="w-4 h-4" /> },
+          { id: 'video', label: 'Consultation à distance', icon: <Video className="w-4 h-4" /> },
           { id: 'dossier', label: 'Mon dossier & consignes', icon: <ShieldCheck className="w-4 h-4" /> },
           { id: 'rdv', label: `Rendez-vous (${appointments.length})`, icon: <Calendar className="w-4 h-4" /> },
           { id: 'documents', label: `Documents (${documents.length})`, icon: <FileText className="w-4 h-4" /> },
@@ -344,7 +360,6 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
             icon: <MessageCircle className="w-4 h-4" />,
           },
           { id: 'messages', label: `Messagerie privée (${messages.length})`, icon: <MessageSquare className="w-4 h-4" /> },
-          { id: 'video', label: 'Visioconférence', icon: <Video className="w-4 h-4" /> },
         ].map((item) => (
           <button
             key={item.id}
@@ -366,6 +381,14 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
         <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">Chargement sécurisé…</p>
       ) : (
         <>
+          {tab === 'demandes' && (
+            <PatientRequestsPanel
+              profile={profile}
+              appointments={appointments}
+              onRefreshParent={loadData}
+            />
+          )}
+
           {tab === 'dossier' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form
@@ -598,29 +621,12 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
           )}
 
           {tab === 'video' && (
-            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-3 text-xs">
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Salle de visioconférence privée
-              </h2>
-              <p className="text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed">
-                L’accès vidéo privé s’ouvre uniquement pour les rendez-vous confirmés en mode
-                « À distance » avec code de salle validé par Papa Eli.
-              </p>
-              {appointments.filter((a) => a.consultation_mode === 'remote' && a.video_room_code)
-                .length === 0 ? (
-                <p className="text-[#78655A]">
-                  Aucune séance de visioconférence confirmée n’est active actuellement.
-                </p>
-              ) : (
-                appointments
-                  .filter((a) => a.consultation_mode === 'remote' && a.video_room_code)
-                  .map((a) => (
-                    <div key={a.id} className="p-3 border border-[#1B4332]/40 rounded-md">
-                      Salle autorisée : <span className="font-mono">{a.video_room_code}</span>
-                    </div>
-                  ))
-              )}
-            </div>
+            <PatientOnlineConsultationsPanel
+              userId={user.id}
+              appointments={appointments}
+              initialAppointmentId={requestedAppointmentId}
+              onRefreshParent={loadData}
+            />
           )}
         </>
       )}

@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Bell,
   CalendarCheck,
+  HeartHandshake,
   LayoutDashboard,
   Lock,
   MessageCircle,
@@ -11,21 +12,58 @@ import {
   Sparkles,
   User,
   Users,
+  Video,
 } from 'lucide-react';
 import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { DirectionGovernancePanel } from '../components/rbac/DirectionGovernancePanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
+import { SpiritualAccompanimentPanel } from '../components/spiritual/SpiritualAccompanimentPanel';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchAdminWorkspace } from '../services/adminService';
 import { fetchUnreadChatCount } from '../services/messagingService';
-import type { AdminMemberSummary } from '../types/domain';
+import {
+  fetchMyWorkflowNotifications,
+  markWorkflowNotificationRead,
+} from '../services/patientWorkflowService';
+import type { AdminMemberSummary, WorkflowUserNotification } from '../types/domain';
+import { formatGabonDateTime } from '../utils/formatters';
 
-type SpiritualTab = 'dashboard' | 'governance' | 'messages' | 'notifications' | 'security' | 'profile';
+type SpiritualTab =
+  | 'dashboard'
+  | 'accompagnement'
+  | 'consultations'
+  | 'governance'
+  | 'messages'
+  | 'notifications'
+  | 'security'
+  | 'profile';
 
-export const ResponsibleSpacePage: React.FC = () => {
+interface ResponsibleSpacePageProps {
+  initialTab?: SpiritualTab;
+}
+
+export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ initialTab }) => {
   const { user, profile } = useAuth();
-  const [tab, setTab] = useState<SpiritualTab>('dashboard');
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab') as SpiritualTab | null;
+  const requestedAppointmentId = searchParams.get('appointment');
+  const [tab, setTab] = useState<SpiritualTab>(() => {
+    if (initialTab) return initialTab;
+    if (
+      requestedTab === 'accompagnement' ||
+      requestedTab === 'consultations' ||
+      requestedTab === 'governance' ||
+      requestedTab === 'messages' ||
+      requestedTab === 'notifications' ||
+      requestedTab === 'security' ||
+      requestedTab === 'profile'
+    ) {
+      return requestedTab;
+    }
+    return 'dashboard';
+  });
+  const [workflowNotifications, setWorkflowNotifications] = useState<WorkflowUserNotification[]>([]);
   const [members, setMembers] = useState<AdminMemberSummary[]>([]);
   const [stats, setStats] = useState({
     accounts: 0,
@@ -37,9 +75,10 @@ export const ResponsibleSpacePage: React.FC = () => {
   const [migrationPending, setMigrationPending] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [ws, unread] = await Promise.all([
+    const [ws, unread, notifs] = await Promise.all([
       fetchAdminWorkspace().catch(() => null),
       user ? fetchUnreadChatCount(user.id).catch(() => 0) : Promise.resolve(0),
+      fetchMyWorkflowNotifications(25).catch(() => []),
     ]);
     if (ws) {
       setMembers(ws.members);
@@ -52,6 +91,7 @@ export const ResponsibleSpacePage: React.FC = () => {
       setMigrationPending(ws.cmsMigrationPending);
     }
     setUnreadChat(unread);
+    setWorkflowNotifications(notifs);
   }, [user]);
 
   useEffect(() => {
@@ -60,11 +100,15 @@ export const ResponsibleSpacePage: React.FC = () => {
 
   if (!user) return null;
 
+  const unreadNotifCount = workflowNotifications.filter((n) => !n.is_read).length;
+
   const navItems: Array<{ id: SpiritualTab; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'accompagnement', label: 'Accompagnement & suivi', icon: <HeartHandshake className="w-4 h-4" /> },
+    { id: 'consultations', label: 'Consultations en ligne', icon: <Video className="w-4 h-4" /> },
     { id: 'governance', label: 'Utilisateurs, rôles & audit', icon: <Users className="w-4 h-4" /> },
     { id: 'messages', label: 'Messages', icon: <MessageCircle className="w-4 h-4" />, badge: unreadChat },
-    { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
+    { id: 'notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" />, badge: unreadNotifCount },
     { id: 'security', label: 'Sécurité & MFA', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'profile', label: 'Mon profil', icon: <User className="w-4 h-4" /> },
   ];
@@ -197,6 +241,23 @@ export const ResponsibleSpacePage: React.FC = () => {
             </div>
           )}
 
+          {tab === 'accompagnement' && (
+            <SpiritualAccompanimentPanel
+              mode="accompaniment"
+              currentUserId={user.id}
+              members={members}
+            />
+          )}
+
+          {tab === 'consultations' && (
+            <SpiritualAccompanimentPanel
+              mode="consultations"
+              currentUserId={user.id}
+              members={members}
+              initialAppointmentId={requestedAppointmentId}
+            />
+          )}
+
           {tab === 'governance' && (
             <DirectionGovernancePanel members={members} onRefreshMembers={loadAll} />
           )}
@@ -204,13 +265,53 @@ export const ResponsibleSpacePage: React.FC = () => {
           {tab === 'messages' && <MessagingWorkspace />}
 
           {tab === 'notifications' && (
-            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-2xl p-5 space-y-2">
+            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-2xl p-5 space-y-3">
               <h2 className="text-lg font-serif font-semibold">Notifications de direction</h2>
-              <p className="text-[#78655A]">
-                {stats.pendingContents > 0
-                  ? `${stats.pendingContents} publication(s) en attente de validation.`
-                  : 'Aucune notification prioritaire.'}
-              </p>
+              {stats.pendingContents > 0 && (
+                <p className="text-[#1B4332] dark:text-[#A68438]">
+                  {stats.pendingContents} publication(s) en attente de validation.
+                </p>
+              )}
+              {workflowNotifications.length === 0 ? (
+                <p className="text-[#78655A]">Aucune notification récente.</p>
+              ) : (
+                <div className="divide-y divide-[#EFECE4] dark:divide-[#253B2F]">
+                  {workflowNotifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`py-2.5 flex items-start justify-between gap-3 ${
+                        n.is_read ? 'opacity-70' : ''
+                      }`}
+                    >
+                      <div>
+                        <p className="font-medium text-[#111411] dark:text-[#F8F6F0]">{n.title}</p>
+                        <p className="text-[#5C4033] dark:text-[#C9C2B2]">{n.body}</p>
+                        <p className="text-[11px] text-[#78655A] tabular-nums mt-0.5">
+                          {formatGabonDateTime(n.created_at)}
+                        </p>
+                      </div>
+                      {!n.is_read && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await markWorkflowNotificationRead(n.id);
+                            setWorkflowNotifications((prev) =>
+                              prev.map((item) =>
+                                item.id === n.id
+                                  ? { ...item, is_read: true, read_at: new Date().toISOString() }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="px-2.5 py-1 text-[11px] border border-[#A68438]/45 rounded-md shrink-0 cursor-pointer"
+                        >
+                          Lu
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

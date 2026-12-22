@@ -32,8 +32,34 @@ export type AppointmentStatus =
   | 'awaiting_payment'
   | 'paid'
   | 'confirmed'
+  | 'awaiting_consultation'
+  | 'in_progress'
   | 'completed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'no_show';
+
+export type PatientRequestStatus =
+  | 'new_request'
+  | 'admin_review'
+  | 'awaiting_spiritual_decision'
+  | 'additional_info_requested'
+  | 'accepted'
+  | 'refused'
+  | 'appointment_proposed'
+  | 'appointment_confirmed'
+  | 'accompaniment_in_progress'
+  | 'closed';
+
+export type OnlineConsultationStatus =
+  | 'awaiting_confirmation'
+  | 'confirmed'
+  | 'awaiting_consultation'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled'
+  | 'no_show';
+
+export type PreferredContactMode = 'in_person' | 'remote' | 'undecided';
 
 export type ConsultationMode = 'in_person' | 'remote';
 
@@ -346,10 +372,112 @@ export interface AppointmentItem {
   preferred_date: string | null;
   motif_summary: string;
   status: AppointmentStatus;
+  consultation_status?: OnlineConsultationStatus | null;
   responsible_note: string | null;
   video_room_code: string | null;
+  linked_request_id?: string | null;
+  proposed_by?: string | null;
+  patient_confirmed_at?: string | null;
+  consultation_started_at?: string | null;
+  consultation_ended_at?: string | null;
+  outcome_note?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PatientAccompanimentRequest {
+  id: string;
+  reference_code: string;
+  patient_id: string;
+  contact_full_name: string;
+  contact_phone: string | null;
+  contact_email: string | null;
+  contact_city: string | null;
+  contact_country: string | null;
+  preferred_mode: PreferredContactMode;
+  general_subject: string;
+  status: PatientRequestStatus;
+  is_incomplete: boolean;
+  duplicate_of_request_id: string | null;
+  admin_note: string | null;
+  admin_checked_by: string | null;
+  admin_checked_at: string | null;
+  forwarded_by: string | null;
+  forwarded_at: string | null;
+  spiritual_decision_by: string | null;
+  spiritual_decision_at: string | null;
+  spiritual_motif: string | null;
+  info_request_origin: 'administration' | 'spiritual_direction' | null;
+  info_request_message: string | null;
+  patient_reply_message: string | null;
+  patient_replied_at: string | null;
+  assigned_companion_id: string | null;
+  companion_consented_by_patient: boolean;
+  linked_appointment_id: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PatientRequestHistoryItem {
+  id: string;
+  request_id: string;
+  actor_id: string | null;
+  actor_space: 'patient' | 'administration' | 'spiritual_direction' | 'system';
+  previous_status: PatientRequestStatus | null;
+  new_status: PatientRequestStatus | null;
+  action_type: string;
+  visibility: 'all' | 'staff_only';
+  public_message: string | null;
+  internal_note: string | null;
+  created_at: string;
+}
+
+export interface ManagedOnlineConsultation {
+  id: string;
+  patient_id: string;
+  patient_name: string;
+  responsible_id: string | null;
+  availability_id: string | null;
+  consultation_mode: ConsultationMode;
+  preferred_date: string | null;
+  status: AppointmentStatus;
+  consultation_status: OnlineConsultationStatus;
+  responsible_note: string | null;
+  video_room_code: string | null;
+  linked_request_id: string | null;
+  linked_reference_code: string | null;
+  patient_confirmed_at: string | null;
+  consultation_started_at: string | null;
+  consultation_ended_at: string | null;
+  outcome_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VideoRoomAccessInfo {
+  appointment_id: string;
+  room_token: string;
+  room_code: string;
+  participant_role: 'patient' | 'spiritual_responsible';
+  consultation_status: OnlineConsultationStatus | AppointmentStatus;
+  preferred_date: string | null;
+  peer_label: string;
+}
+
+export interface WorkflowUserNotification {
+  id: string;
+  recipient_user_id: string | null;
+  recipient_role: string | null;
+  notification_type: string;
+  title: string;
+  body: string;
+  target_url: string | null;
+  related_entity_type: string | null;
+  related_entity_id: string | null;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
 }
 
 export interface AppointmentAvailability {

@@ -40,6 +40,14 @@ import {
 import { isPotentiallySecretSettingKey } from '../src/services/settingsService';
 import { buildSafeCsvContent, classifySupabaseError } from '../src/services/platformService';
 import {
+  ONLINE_CONSULTATION_STATUS_META,
+  ONLINE_CONSULTATION_STATUS_ORDER,
+  PATIENT_REQUEST_STATUS_META,
+  PATIENT_REQUEST_STATUS_ORDER,
+  canJoinVideoConsultation,
+  resolveConsultationStatus,
+} from '../src/services/patientWorkflowService';
+import {
   evaluatePasswordStrength,
   isWeakPassword,
   registerFormSchema,
@@ -2532,7 +2540,66 @@ function runTests() {
   assert.ok(patientPageText.includes("isTableUnavailable('appointments')"));
   assert.ok(patientPageText.includes("isTableUnavailable('private_messages')"));
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT & PATIENT DIAGNOSTIC TESTS PASSED (34/34)');
+  // 35. Circuit de suivi des demandes patients & salle de visioconférence WebRTC sécurisée
+  assert.equal(PATIENT_REQUEST_STATUS_ORDER.length, 10);
+  for (const st of PATIENT_REQUEST_STATUS_ORDER) {
+    assert.ok(PATIENT_REQUEST_STATUS_META[st]?.label, `Libellé manquant pour le statut ${st}`);
+  }
+  assert.equal(ONLINE_CONSULTATION_STATUS_ORDER.length, 7);
+  for (const st of ONLINE_CONSULTATION_STATUS_ORDER) {
+    assert.ok(
+      ONLINE_CONSULTATION_STATUS_META[st]?.label,
+      `Libellé manquant pour le statut consultation ${st}`
+    );
+  }
+  assert.equal(resolveConsultationStatus({ status: 'pending' }), 'awaiting_confirmation');
+  assert.equal(resolveConsultationStatus({ status: 'refused' }), 'cancelled');
+  assert.equal(resolveConsultationStatus({ status: 'confirmed' }), 'confirmed');
+  assert.equal(resolveConsultationStatus({ status: 'no_show' }), 'no_show');
+  assert.equal(
+    canJoinVideoConsultation({ consultation_mode: 'remote', status: 'confirmed' }),
+    true
+  );
+  assert.equal(
+    canJoinVideoConsultation({ consultation_mode: 'in_person', status: 'confirmed' }),
+    false
+  );
+  assert.equal(
+    canJoinVideoConsultation({ consultation_mode: 'remote', status: 'cancelled' }),
+    false
+  );
+
+  const workflowSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612290001_patient_workflow_and_video_consultations.sql'),
+    'utf8'
+  );
+  assert.equal((workflowSql.match(/^BEGIN;/gm) || []).length, 1);
+  assert.equal((workflowSql.match(/^COMMIT;/gm) || []).length, 1);
+  assert.equal((workflowSql.match(/DROP\s+TABLE/gi) || []).length, 0);
+  assert.equal((workflowSql.match(/gen_random_bytes/gi) || []).length, 0);
+  assert.ok(workflowSql.includes('patient_accompaniment_requests'));
+  assert.ok(workflowSql.includes('patient_request_history'));
+  assert.ok(workflowSql.includes("visibility = 'staff_only'"));
+  assert.ok(workflowSql.includes('verify_video_room_access'));
+  assert.ok(workflowSql.includes('list_managed_online_consultations'));
+  assert.ok(workflowSql.includes('submit_patient_request'));
+  assert.ok(workflowSql.includes('admin_process_patient_request'));
+  assert.ok(workflowSql.includes('spiritual_decide_patient_request'));
+
+  // Garantie WebRTC : contrôle d'accès serveur AVANT getUserMedia & zéro enregistrement automatique
+  const videoRoomSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/video/VideoConsultationRoom.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    videoRoomSrc.indexOf('verifyVideoRoomAccess') < videoRoomSrc.indexOf('getUserMedia'),
+    'verifyVideoRoomAccess doit être exécuté avant getUserMedia'
+  );
+  assert.ok(!videoRoomSrc.includes('MediaRecorder'), 'Aucun enregistrement MediaRecorder autorisé');
+  assert.ok(videoRoomSrc.includes('RTCPeerConnection'), 'WebRTC réel requis');
+  assert.ok(videoRoomSrc.includes('supabase.removeChannel'), 'Nettoyage Realtime requis');
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC & WORKFLOW/WEBRTC TESTS PASSED (35/35)');
 }
 
 runTests();

@@ -8,6 +8,7 @@ import { LegalPage } from '../pages/LegalPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { PublicPageShell } from '../pages/PublicPageShell';
 import { SpaceSelectorPage } from '../pages/SpaceSelectorPage';
+import { useAuth } from '../contexts/AuthContext';
 import { ProtectedRoute } from './ProtectedRoute';
 
 const MemberSpacePage = lazy(() =>
@@ -31,6 +32,14 @@ const LazyFallback: React.FC = () => (
     MUNE NDAHU MAHANG · Chargement de l’espace…
   </div>
 );
+
+const VideoConsultationRoute: React.FC = () => {
+  const { roles } = useAuth();
+  if (roles.includes('spiritual_responsible') || roles.includes('administrator')) {
+    return <ResponsibleSpacePage initialTab="consultations" />;
+  }
+  return <PatientSpacePage initialView="video" />;
+};
 
 export const AppRoutes: React.FC = () => {
   const location = useLocation();
@@ -128,7 +137,7 @@ export const AppRoutes: React.FC = () => {
                 path="/visioconference"
                 element={
                   <ProtectedRoute requiredRoles={['patient', 'spiritual_responsible']}>
-                    <PatientSpacePage initialView="video" />
+                    <VideoConsultationRoute />
                   </ProtectedRoute>
                 }
               />

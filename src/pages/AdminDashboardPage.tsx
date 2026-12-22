@@ -58,6 +58,7 @@ import { CommunityManagerSection } from '../components/admin/CommunityManagerSec
 import { CommunityNotificationsPanel } from '../components/admin/CommunityNotificationsPanel';
 import { LoginNotificationsPanel } from '../components/admin/LoginNotificationsPanel';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
+import { PatientRequestsAdminPanel } from '../components/admin/PatientRequestsAdminPanel';
 import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { MessagingSupervisionSection } from '../components/messaging/MessagingSupervisionSection';
@@ -135,6 +136,7 @@ const VALID_ADMIN_SECTIONS = [
   'media',
   'contents',
   'community',
+  'patient_requests',
   'appointments',
   'messages',
   'support',
@@ -1313,6 +1315,12 @@ export const AdminDashboardPage: React.FC = () => {
       group: 'Éditorial & médias',
     },
     {
+      id: 'patient_requests',
+      label: 'Demandes patients',
+      icon: <Inbox className="w-4 h-4 shrink-0" />,
+      group: 'Opérations',
+    },
+    {
       id: 'appointments',
       label: t('admin.sections.appointments'),
       icon: <CalendarCheck className="w-4 h-4 shrink-0" />,
@@ -2485,6 +2493,8 @@ export const AdminDashboardPage: React.FC = () => {
                 'Publications & actualités',
                 'Aucune publication enregistrée. Utilisez le formulaire pour ajouter des actualités, annonces, publications ou FAQ.'
               )}
+
+            {activeSection === 'patient_requests' && <PatientRequestsAdminPanel />}
 
             {/* 9. RENDEZ-VOUS (MÉTADONNÉES AGRÉGÉES UNIQUEMENT) */}
             {activeSection === 'appointments' && (

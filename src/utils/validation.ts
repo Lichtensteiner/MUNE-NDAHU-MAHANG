@@ -302,6 +302,50 @@ export const confidentialMessageSchema = z.object({
   body: z.string().trim().min(1, 'Le message ne peut pas être vide.').max(3000, 'Message trop long.'),
 });
 
+export const patientAccompanimentRequestSchema = z.object({
+  contactFullName: z
+    .string()
+    .trim()
+    .min(2, 'Veuillez indiquer votre nom complet (2 caractères min.).')
+    .max(140, 'Nom complet trop long.'),
+  contactPhone: safePhoneSchema,
+  contactEmail: z.union([z.literal(''), safeEmailSchema]).optional().nullable(),
+  contactCity: z.string().trim().max(100, 'Ville trop longue.').optional().nullable(),
+  contactCountry: z.string().trim().max(100, 'Pays trop long.').optional().nullable(),
+  preferredMode: z.enum(['in_person', 'remote', 'undecided']),
+  generalSubject: z
+    .string()
+    .trim()
+    .min(5, 'Veuillez décrire brièvement l’objet de votre demande (5 caractères min.).')
+    .max(1000, 'Texte trop long (1000 caractères max).'),
+});
+
+export const patientReplySchema = z.object({
+  requestId: safeUuidSchema,
+  replyMessage: z
+    .string()
+    .trim()
+    .min(2, 'Votre réponse doit contenir au moins 2 caractères.')
+    .max(2000, 'Votre réponse dépasse 2000 caractères.'),
+});
+
+export const availabilitySlotSchema = z
+  .object({
+    startAt: z
+      .string()
+      .trim()
+      .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Date de début invalide.'),
+    endAt: z
+      .string()
+      .trim()
+      .refine((v) => !Number.isNaN(new Date(v).getTime()), 'Date de fin invalide.'),
+    mode: z.enum(['in_person', 'remote', 'both']),
+  })
+  .refine(
+    (data) => new Date(data.endAt).getTime() > new Date(data.startAt).getTime(),
+    'L’heure de fin doit être postérieure à l’heure de début.'
+  );
+
 export const roleSchema = z.enum(['member', 'patient', 'spiritual_responsible', 'editor', 'administrator']);
 
 export function getFirstZodErrorMessage(error: z.ZodError): string {
