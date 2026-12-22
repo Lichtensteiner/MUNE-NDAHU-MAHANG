@@ -161,3 +161,66 @@ export interface ConversationDeletionResult {
   failedStoragePaths: string[];
   warning?: string | null;
 }
+
+export type DirectCallType = 'audio' | 'video';
+
+export type DirectCallStatus =
+  | 'ringing'
+  | 'accepted'
+  | 'connecting'
+  | 'connected'
+  | 'rejected'
+  | 'missed'
+  | 'busy'
+  | 'cancelled'
+  | 'ended'
+  | 'failed';
+
+export interface DirectCallRow {
+  id: string;
+  conversation_id: string;
+  caller_id: string;
+  callee_id: string;
+  call_type: DirectCallType;
+  status: DirectCallStatus;
+  room_token: string;
+  started_at: string;
+  answered_at: string | null;
+  ended_at: string | null;
+  ended_by: string | null;
+  end_reason: string | null;
+  duration_seconds: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DirectCallAccessInfo {
+  call_id: string;
+  conversation_id: string;
+  room_token: string;
+  call_type: DirectCallType;
+  status: DirectCallStatus;
+  is_caller: boolean;
+  peer_id: string;
+  peer_name: string;
+  peer_avatar_url: string | null;
+}
+
+export interface DirectCallStartResult {
+  ok: boolean;
+  reason: 'busy' | 'migration_pending' | null;
+  call: DirectCallRow | null;
+  caller_name: string;
+  caller_avatar_url: string | null;
+  callee_name: string;
+  callee_avatar_url: string | null;
+}
+
+export interface ActiveDirectCallInfo {
+  call: DirectCallRow;
+  is_caller: boolean;
+  peer_id: string;
+  peer_name: string;
+  peer_avatar_url: string | null;
+}
+

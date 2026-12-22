@@ -17,6 +17,9 @@ import {
   MoreVertical,
   Paperclip,
   Phone,
+  PhoneIncoming,
+  PhoneMissed,
+  PhoneOutgoing,
   Plus,
   Reply,
   Search,
@@ -24,11 +27,17 @@ import {
   Smile,
   Star,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { MemberAvatar } from '../MemberAvatar';
 import { useAuth } from '../../contexts/AuthContext';
+import { useDirectCall } from '../../contexts/DirectCallContext';
 import { supabase } from '../../services/supabaseClient';
+import {
+  describeCallLogEntry,
+  listConversationCallHistory,
+} from '../../services/directCallService';
 import {
   ALLOWED_MESSAGE_EXTENSIONS,
   blockChatUser,
@@ -57,6 +66,7 @@ import {
 import type {
   ChatMessageItem,
   ConversationSummary,
+  DirectCallRow,
   MessageAttachmentItem,
   MessageReadReceipt,
   MessagingContact,
@@ -112,6 +122,7 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
   allowPermanentDelete = false,
 }) => {
   const { user, profile } = useAuth();
+  const { startCall, isCallBusy, lastEndedCallEvent } = useDirectCall();
   const currentUserId = user?.id ?? '';
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -119,6 +130,7 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
   const [loadingConversations, setLoadingConversations] = useState(true);
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  const [callHistory, setCallHistory] = useState<DirectCallRow[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
 
   const [filter, setFilter] = useState<ConversationFilter>('all');
@@ -135,7 +147,6 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
-  const [showPhonePopover, setShowPhonePopover] = useState(false);
 
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [contactQuery, setContactQuery] = useState('');
@@ -206,13 +217,16 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
     setInChatSearch('');
     setInChatSearchOpen(false);
     setShowHeaderMenu(false);
-    setShowPhonePopover(false);
     setLoadingMessages(true);
     let cancelled = false;
-    fetchConversationMessages(selectedConvId)
-      .then((rows) => {
+    Promise.all([
+      fetchConversationMessages(selectedConvId),
+      listConversationCallHistory(selectedConvId, 30),
+    ])
+      .then(([rows, callsRes]) => {
         if (cancelled) return;
         setMessages(rows);
+        setCallHistory(callsRes.calls);
         void markConversationRead(selectedConvId).then(() => {
           void refreshConversations();
         });
@@ -229,6 +243,17 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
       cancelled = true;
     };
   }, [selectedConvId, currentUserId, refreshConversations, showToast]);
+
+  // Rafraîchir l'historique des appels de la conversation dès qu'un appel se termine
+  useEffect(() => {
+    if (!selectedConvId || !lastEndedCallEvent) return;
+    if (lastEndedCallEvent.conversationId !== selectedConvId) return;
+    void listConversationCallHistory(selectedConvId, 30).then((res) => {
+      if (selectedConvRef.current === selectedConvId) {
+        setCallHistory(res.calls);
+      }
+    });
+  }, [lastEndedCallEvent, selectedConvId]);
 
   // Sauvegarder automatiquement le brouillon (résistant au changement d'app mobile / PWA)
   useEffect(() => {
@@ -359,6 +384,30 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
         m.attachments.some((a) => a.original_filename.toLowerCase().includes(q))
     );
   }, [messages, inChatSearch]);
+
+  const timelineItems = useMemo(() => {
+    const q = inChatSearch.trim().toLowerCase();
+    const items: Array<
+      | { kind: 'message'; createdAt: string; msg: ChatMessageItem }
+      | { kind: 'call'; createdAt: string; call: DirectCallRow }
+    > = visibleMessages.map((msg) => ({
+      kind: 'message',
+      createdAt: msg.created_at,
+      msg,
+    }));
+
+    if (!q) {
+      for (const call of callHistory) {
+        if (call.status === 'ringing' || call.status === 'accepted' || call.status === 'connecting' || call.status === 'connected') {
+          continue;
+        }
+        items.push({ kind: 'call', createdAt: call.created_at, call });
+      }
+    }
+
+    items.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    return items;
+  }, [visibleMessages, callHistory, inChatSearch]);
 
   const handleStartConversation = async (contact: MessagingContact) => {
     try {
@@ -869,22 +918,49 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowPhonePopover((v) => !v);
-                      setShowHeaderMenu(false);
-                    }}
-                    title="Coordonnées / appel"
-                    aria-label="Informations d’appel"
-                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-[#5C4033] dark:text-[#C9C2B2] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] cursor-pointer"
+                    onClick={() => void startCall(activeConv, 'audio')}
+                    disabled={
+                      isCallBusy ||
+                      activeConv.is_blocked_by_me ||
+                      activeConv.conversation_type !== 'direct' ||
+                      !activeConv.peer
+                    }
+                    title={
+                      activeConv.is_blocked_by_me
+                        ? 'Contact bloqué'
+                        : isCallBusy
+                          ? 'Un appel est déjà en cours'
+                          : 'Appel audio direct'
+                    }
+                    aria-label="Lancer un appel audio"
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-[#1B4332] dark:text-[#A68438] hover:bg-[#1B4332]/10 dark:hover:bg-[#1B4332]/30 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                   >
                     <Phone className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowHeaderMenu((v) => !v);
-                      setShowPhonePopover(false);
-                    }}
+                    onClick={() => void startCall(activeConv, 'video')}
+                    disabled={
+                      isCallBusy ||
+                      activeConv.is_blocked_by_me ||
+                      activeConv.conversation_type !== 'direct' ||
+                      !activeConv.peer
+                    }
+                    title={
+                      activeConv.is_blocked_by_me
+                        ? 'Contact bloqué'
+                        : isCallBusy
+                          ? 'Un appel est déjà en cours'
+                          : 'Appel vidéo direct'
+                    }
+                    aria-label="Lancer un appel vidéo"
+                    className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-[#1B4332] dark:text-[#A68438] hover:bg-[#1B4332]/10 dark:hover:bg-[#1B4332]/30 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                  >
+                    <Video className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowHeaderMenu((v) => !v)}
                     title="Options de la conversation"
                     aria-label="Options de la conversation"
                     className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-[#5C4033] dark:text-[#C9C2B2] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] cursor-pointer"
@@ -892,28 +968,6 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                     <MoreVertical className="w-4 h-4" />
                   </button>
                 </div>
-
-                {/* Popover appel */}
-                {showPhonePopover && (
-                  <div className="absolute right-12 top-14 z-30 w-64 rounded-lg border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] shadow-lg p-3.5 text-xs space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                        Appels &amp; visioconférence
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowPhonePopover(false)}
-                        className="p-0.5 text-[#78655A] cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <p className="text-[#5C4033] dark:text-[#C9C2B2] leading-relaxed">
-                      Les appels directs ne sont pas encore activés sur cette messagerie. Utilisez
-                      votre espace rendez-vous pour planifier une séance encadrée.
-                    </p>
-                  </div>
-                )}
 
                 {/* Menu contextuel conversation */}
                 {showHeaderMenu && (
@@ -1016,16 +1070,57 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
               <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 space-y-2.5 min-h-0">
                 {loadingMessages ? (
                   <p className="text-center text-xs text-[#78655A] py-8">Chargement des messages…</p>
-                ) : visibleMessages.length === 0 ? (
+                ) : timelineItems.length === 0 ? (
                   <div className="text-center py-12 space-y-2">
                     <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
                       {inChatSearch.trim()
                         ? 'Aucun message ne correspond à votre recherche.'
-                        : 'Aucun message pour l’instant. Envoyez le premier message ci-dessous.'}
+                        : 'Aucun message pour l’instant. Envoyez le premier message ou lancez un appel audio/vidéo.'}
                     </p>
                   </div>
                 ) : (
-                  visibleMessages.map((msg) => {
+                  timelineItems.map((item) => {
+                    if (item.kind === 'call') {
+                      const desc = describeCallLogEntry(item.call, currentUserId);
+                      const isMissed = desc.tone === 'missed';
+                      return (
+                        <div key={`call-${item.call.id}`} className="flex justify-center py-1">
+                          <div
+                            className={`inline-flex flex-wrap items-center gap-2 px-3.5 py-1.5 rounded-full border text-[11px] ${
+                              isMissed
+                                ? 'bg-[#FFF5F5] dark:bg-[#2A1414] border-[#9B2C2C]/35 text-[#8B261D] dark:text-[#F4A79E]'
+                                : 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#C9C2B2]'
+                            }`}
+                          >
+                            {item.call.call_type === 'video' ? (
+                              <Video className="w-3.5 h-3.5 text-[#A68438]" />
+                            ) : isMissed ? (
+                              <PhoneMissed className="w-3.5 h-3.5" />
+                            ) : desc.direction === 'incoming' ? (
+                              <PhoneIncoming className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#86C8A5]" />
+                            ) : (
+                              <PhoneOutgoing className="w-3.5 h-3.5 text-[#1B4332] dark:text-[#A68438]" />
+                            )}
+                            <span className="font-medium">{desc.label}</span>
+                            <span className="opacity-70 tabular-nums">
+                              {formatMessageTimestamp(item.call.created_at)}
+                            </span>
+                            {desc.canCallBack && !activeConv.is_blocked_by_me && activeConv.peer && (
+                              <button
+                                type="button"
+                                disabled={isCallBusy}
+                                onClick={() => void startCall(activeConv, item.call.call_type)}
+                                className="ml-1 px-2 py-0.5 rounded-full bg-[#1B4332] text-[#F8F6F0] hover:bg-[#143326] text-[10px] font-semibold cursor-pointer disabled:opacity-45"
+                              >
+                                Rappeler
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const msg = item.msg;
                     const isMine = msg.sender_id === currentUserId;
                     const status = computeMessageDeliveryStatus(msg, currentUserId);
                     const quotedMsg = msg.reply_to_message_id

@@ -17,10 +17,14 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../services/supabaseClient';
 import {
-  buildIceServers,
   updateConsultationLifecycle,
   verifyVideoRoomAccess,
 } from '../../services/patientWorkflowService';
+import {
+  buildRtcConfiguration,
+  formatCallDuration,
+  getMediaStreamConstraints,
+} from '../../utils/webrtc';
 import type { VideoRoomAccessInfo } from '../../types/domain';
 
 type CallPhase =
@@ -38,11 +42,7 @@ interface VideoConsultationRoomProps {
   onExit: () => void;
 }
 
-function formatDuration(totalSeconds: number): string {
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
+const formatDuration = formatCallDuration;
 
 export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
   appointmentId,
@@ -99,10 +99,7 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
     (roomChannel: RealtimeChannel) => {
       if (pcRef.current) return pcRef.current;
 
-      const pc = new RTCPeerConnection({
-        iceServers: buildIceServers(),
-        iceCandidatePoolSize: 4,
-      });
+      const pc = new RTCPeerConnection(buildRtcConfiguration());
 
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => {
@@ -216,21 +213,14 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
         // 2. Capture média optimisée pour connexions variables (avec repli audio seul)
         let stream: MediaStream;
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-            video: {
-              width: { ideal: 480, max: 640 },
-              height: { ideal: 360, max: 480 },
-              frameRate: { ideal: 20, max: 24 },
-              facingMode: 'user',
-            },
-          });
+          stream = await navigator.mediaDevices.getUserMedia(
+            getMediaStreamConstraints('video')
+          );
         } catch {
           try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: { echoCancellation: true, noiseSuppression: true },
-              video: false,
-            });
+            stream = await navigator.mediaDevices.getUserMedia(
+              getMediaStreamConstraints('audio')
+            );
             setAudioOnlyMode(true);
             setCamEnabled(false);
             setNetworkHint(

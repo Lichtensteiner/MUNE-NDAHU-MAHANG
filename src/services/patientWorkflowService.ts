@@ -510,28 +510,7 @@ export async function updateConsultationLifecycle(
   });
 }
 
-export function buildIceServers(): RTCIceServer[] {
-  const servers: RTCIceServer[] = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ];
-
-  // Serveur TURN optionnel pour les réseaux 4G / NAT symétriques (ex: Gabon)
-  const turnUrl = import.meta.env.VITE_TURN_URL as string | undefined;
-  const turnUser = import.meta.env.VITE_TURN_USERNAME as string | undefined;
-  const turnCred = import.meta.env.VITE_TURN_CREDENTIAL as string | undefined;
-
-  if (turnUrl && turnUrl.trim()) {
-    servers.push({
-      urls: turnUrl.split(',').map((u) => u.trim()).filter(Boolean),
-      ...(turnUser ? { username: turnUser } : {}),
-      ...(turnCred ? { credential: turnCred } : {}),
-    });
-  }
-
-  return servers;
-}
+export { buildIceServers } from '../utils/webrtc';
 
 // -----------------------------------------------------------------------------
 // 4. NOTIFICATIONS INTERNES (RÉUTILISE public.user_notifications)

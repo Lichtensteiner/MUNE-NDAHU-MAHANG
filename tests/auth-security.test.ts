@@ -139,7 +139,21 @@ import {
   formatNotificationNumber,
   formatTaskNumber,
 } from '../src/utils/formatters';
+import {
+  buildIceServers,
+  buildRtcConfiguration,
+  formatCallDuration,
+  getMediaStreamConstraints,
+  hasTurnConfigured,
+} from '../src/utils/webrtc';
+import {
+  DIRECT_CALL_RING_TIMEOUT_MS,
+  describeCallLogEntry,
+  isActiveCallStatus,
+  isTerminalCallStatus,
+} from '../src/services/directCallService';
 import type { AIKnowledgeItem, MediaItem, PostComment } from '../src/types/domain';
+import type { DirectCallRow } from '../src/types/messaging';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2894,7 +2908,142 @@ function runTests() {
     assert.ok(src.includes('#1B4332') || src.includes('#F8F6F0') || src.includes('#A68438'), `Palette MUNE NDAHU MAHANG attendue dans ${rel}`);
   }
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS & ADMIN NUMBERING/TASKS/DELETION TESTS PASSED (37/37)');
+  // 38. Appels audio & vidéo directs WebRTC dans la messagerie (réutilisation, sécurité, Gabon 4G)
+  assert.equal(formatCallDuration(0), '00:00');
+  assert.equal(formatCallDuration(65), '01:05');
+  assert.equal(formatCallDuration(3725), '01:02:05');
+  assert.equal(formatCallDuration(-10), '00:00');
+
+  const defaultIce = buildIceServers({ turnUrl: '', turnUsername: '', turnCredential: '' });
+  assert.ok(defaultIce.length >= 4, 'Plusieurs serveurs STUN par défaut attendus');
+  assert.equal(hasTurnConfigured({ turnUrl: '' }), false);
+
+  const gabonTurnEnv = {
+    turnUrl: 'turns:relay.example.ga:443?transport=tcp, invalid://nope, turn:relay.example.ga:3478',
+    turnUsername: 'demo-user',
+    turnCredential: 'demo-cred',
+  };
+  assert.equal(hasTurnConfigured(gabonTurnEnv), true);
+  const turnIce = buildIceServers(gabonTurnEnv);
+  const turnEntry = turnIce.find((s) => Array.isArray(s.urls));
+  assert.ok(turnEntry, 'Entrée TURN attendue');
+  assert.deepEqual(turnEntry?.urls, [
+    'turns:relay.example.ga:443?transport=tcp',
+    'turn:relay.example.ga:3478',
+  ]);
+  assert.equal(buildRtcConfiguration({ forceRelay: true, env: gabonTurnEnv }).iceTransportPolicy, 'relay');
+
+  const audioConstraints = getMediaStreamConstraints('audio');
+  assert.equal(audioConstraints.video, false);
+  assert.ok(audioConstraints.audio && typeof audioConstraints.audio === 'object');
+
+  const videoConstraints = getMediaStreamConstraints('video');
+  assert.ok(videoConstraints.video && typeof videoConstraints.video === 'object');
+
+  assert.equal(DIRECT_CALL_RING_TIMEOUT_MS, 45_000);
+  assert.equal(isActiveCallStatus('ringing'), true);
+  assert.equal(isActiveCallStatus('connected'), true);
+  assert.equal(isActiveCallStatus('ended'), false);
+  assert.equal(isTerminalCallStatus('missed'), true);
+  assert.equal(isTerminalCallStatus('busy'), true);
+  assert.equal(isTerminalCallStatus('connecting'), false);
+
+  const sampleCall: DirectCallRow = {
+    id: 'call-1',
+    conversation_id: 'conv-1',
+    caller_id: 'user-a',
+    callee_id: 'user-b',
+    call_type: 'video',
+    status: 'missed',
+    room_token: 'tok-123',
+    started_at: '2026-12-22T12:00:00Z',
+    answered_at: null,
+    ended_at: '2026-12-22T12:00:45Z',
+    ended_by: 'user-a',
+    end_reason: 'no_answer',
+    duration_seconds: 0,
+    created_at: '2026-12-22T12:00:00Z',
+    updated_at: '2026-12-22T12:00:45Z',
+  };
+  assert.equal(describeCallLogEntry(sampleCall, 'user-b').label, 'Appel vidéo manqué');
+  assert.equal(describeCallLogEntry(sampleCall, 'user-b').canCallBack, true);
+  assert.equal(describeCallLogEntry(sampleCall, 'user-a').label, 'Appel vidéo sans réponse');
+  assert.equal(
+    describeCallLogEntry({ ...sampleCall, status: 'busy', call_type: 'audio' }, 'user-a').label,
+    'Appel audio — correspondant occupé'
+  );
+  assert.equal(
+    describeCallLogEntry({ ...sampleCall, status: 'ended', duration_seconds: 134, call_type: 'audio' }, 'user-a').label,
+    'Appel audio · 02:14'
+  );
+
+  // Vérification structurelle & sécurité de la migration 202701010001
+  const directCallsSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202701010001_direct_messaging_calls.sql'),
+    'utf8'
+  );
+  assert.ok(!/DROP\s+TABLE/i.test(directCallsSql), 'Aucune suppression de table autorisée');
+  assert.ok(directCallsSql.includes('CREATE TABLE IF NOT EXISTS public.conversation_calls'));
+  assert.ok(directCallsSql.includes('ALTER TABLE public.conversation_calls ENABLE ROW LEVEL SECURITY'));
+  assert.ok(
+    directCallsSql.includes('REVOKE INSERT, UPDATE, DELETE ON public.conversation_calls FROM PUBLIC, anon, authenticated'),
+    'Aucune écriture client directe sur conversation_calls'
+  );
+  assert.ok(directCallsSql.includes('pg_advisory_xact_lock'), 'Verrou transactionnel anti-appels simultanés requis');
+  assert.ok(directCallsSql.includes('public.is_blocked_between('), 'Contrôle de blocage requis');
+  assert.ok(directCallsSql.includes('public.is_conversation_participant('), 'Contrôle strict de participation requis');
+  assert.ok(directCallsSql.includes("'busy'"), 'Gestion de l’état occupé requise');
+  assert.ok(directCallsSql.includes('ALTER PUBLICATION supabase_realtime ADD TABLE public.conversation_calls'));
+  for (const rpc of [
+    'initiate_direct_call(uuid, text)',
+    'respond_to_direct_call(uuid, text)',
+    'update_direct_call_state(uuid, text, text)',
+    'get_direct_call_access(uuid)',
+    'get_my_active_direct_call()',
+    'list_conversation_call_history(uuid, integer)',
+  ]) {
+    assert.ok(
+      directCallsSql.includes(`REVOKE ALL ON FUNCTION public.${rpc} FROM PUBLIC, anon`),
+      `REVOKE PUBLIC/anon manquant pour ${rpc}`
+    );
+  }
+
+  // Vérification ordre sécurité WebRTC, zéro MediaRecorder, suppression ancien message & palette
+  const directCallCtxSrc = fs.readFileSync(path.join(rootDir, 'src/contexts/DirectCallContext.tsx'), 'utf8');
+  assert.ok(
+    directCallCtxSrc.indexOf('getDirectCallAccess(') < directCallCtxSrc.indexOf('getUserMedia('),
+    'getDirectCallAccess doit être vérifié AVANT getUserMedia'
+  );
+  assert.ok(directCallCtxSrc.includes('buildRtcConfiguration'), 'Doit réutiliser buildRtcConfiguration');
+  assert.ok(!directCallCtxSrc.includes('MediaRecorder'), 'Aucun enregistrement MediaRecorder autorisé');
+
+  const directCallOverlaySrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/messaging/DirectCallOverlay.tsx'),
+    'utf8'
+  );
+  assert.ok(!directCallOverlaySrc.includes('MediaRecorder'), 'Aucun enregistrement MediaRecorder autorisé');
+  assert.ok(
+    directCallOverlaySrc.includes('#1B4332') &&
+      directCallOverlaySrc.includes('#F8F6F0') &&
+      directCallOverlaySrc.includes('#A68438'),
+    'Palette identitaire MUNE NDAHU MAHANG attendue dans DirectCallOverlay'
+  );
+
+  const messagingWsSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/messaging/MessagingWorkspace.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    !messagingWsSrc.includes('Les appels directs ne sont pas encore activés sur cette messagerie'),
+    'L’ancien message de désactivation des appels doit être supprimé'
+  );
+  assert.ok(messagingWsSrc.includes("startCall(activeConv, 'audio')"), 'Bouton appel audio requis');
+  assert.ok(messagingWsSrc.includes("startCall(activeConv, 'video')"), 'Bouton appel vidéo requis');
+
+  const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('<DirectCallProvider>') && appSrc.includes('<DirectCallOverlay />'));
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION & DIRECT CALLS TESTS PASSED (38/38)');
 }
 
 runTests();
