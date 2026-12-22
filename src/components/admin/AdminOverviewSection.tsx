@@ -286,7 +286,7 @@ export const AdminOverviewSection: React.FC<AdminOverviewSectionProps> = ({
           emptyText={
             analytics.appointmentsAccessible
               ? 'Aucun rendez-vous sur cette période.'
-              : 'L’accès détaillé aux rendez-vous est isolé au rôle responsible.'
+              : 'L’accès détaillé aux rendez-vous exige une autorisation explicite d’accompagnement.'
           }
         />
         <GroupedBarChart

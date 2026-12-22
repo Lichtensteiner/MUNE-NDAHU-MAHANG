@@ -1,6 +1,7 @@
 import type { User } from '@supabase/supabase-js';
 import { supabase } from './supabaseClient';
 import { getFirstZodErrorMessage, profileUpdateSchema } from '../utils/validation';
+import { normalizeAppRole, normalizeRoleList } from '../config/permissions';
 import type {
   AppRole,
   ConsentType,
@@ -13,15 +14,6 @@ import type {
   UserPreferences,
   UserRoleRecord,
 } from '../types/domain';
-
-const ALLOWED_ROLES = new Set<AppRole>([
-  'visitor',
-  'member',
-  'patient',
-  'responsible',
-  'editor',
-  'administrator',
-]);
 
 export function sanitizeAvatarUrl(rawUrl?: unknown): string | null {
   if (typeof rawUrl !== 'string') return null;
@@ -174,10 +166,14 @@ export async function fetchMemberBundle(user: User): Promise<MemberBundle> {
       }
     : fallbackProfile;
 
-  const roleRecords = ((rolesRes.data ?? []) as UserRoleRecord[]).filter((r) =>
-    ALLOWED_ROLES.has(r.role as AppRole)
-  );
-  const extractedRoles = roleRecords.map((r) => r.role as AppRole);
+  const roleRecords: UserRoleRecord[] = [];
+  for (const rawRecord of (rolesRes.data ?? []) as UserRoleRecord[]) {
+    const normalized = normalizeAppRole(rawRecord.role);
+    if (normalized) {
+      roleRecords.push({ ...rawRecord, role: normalized });
+    }
+  }
+  const extractedRoles = normalizeRoleList(roleRecords.map((r) => r.role));
   const resolvedRoles: AppRole[] = extractedRoles.length > 0 ? extractedRoles : ['member'];
 
   const prefsData = prefsRes.data as UserPreferences | null;

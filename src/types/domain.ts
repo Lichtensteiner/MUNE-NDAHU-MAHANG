@@ -1,10 +1,11 @@
-export type AppRole =
-  | 'visitor'
+export type OfficialRole =
   | 'member'
   | 'patient'
-  | 'responsible'
   | 'editor'
+  | 'spiritual_responsible'
   | 'administrator';
+
+export type AppRole = 'visitor' | OfficialRole;
 
 export type AccountStatus =
   | 'active'
@@ -301,7 +302,7 @@ export interface AppNotification {
 export interface LocationShare {
   id: string;
   user_id: string;
-  recipient_role: 'responsible';
+  recipient_role: 'spiritual_responsible';
   latitude: number;
   longitude: number;
   accuracy_meters: number | null;
@@ -388,7 +389,7 @@ export interface PrivateMessage {
   id: string;
   patient_id: string;
   sender_id: string;
-  sender_role: 'patient' | 'responsible';
+  sender_role: 'patient' | 'spiritual_responsible';
   body: string;
   read_at: string | null;
   created_at: string;
@@ -571,7 +572,7 @@ export interface CommunityReviewSummary {
 export interface CommunityUserNotification {
   id: string;
   recipient_user_id: string | null;
-  recipient_role: 'administrator' | 'responsible' | null;
+  recipient_role: 'administrator' | 'spiritual_responsible' | null;
   notification_type: CommunityNotificationType;
   title: string;
   body: string;
@@ -685,6 +686,72 @@ export interface AIServiceStatus {
   configuredProviders: AIProviderName[];
   diagnostic?: string;
 }
+export interface AuditLogEntry {
+  id: string;
+  actor_id: string | null;
+  actor_roles: string[];
+  target_user_id: string | null;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  previous_value: Record<string, unknown> | null;
+  new_value: Record<string, unknown> | null;
+  justification: string | null;
+  is_exceptional: boolean;
+  created_at: string;
+}
 
+export type DirectionChangeActionType =
+  | 'revoke_direction_role'
+  | 'suspend_direction_account'
+  | 'archive_direction_account';
 
+export interface DirectionChangeRequest {
+  id: string;
+  requested_by: string;
+  target_user_id: string;
+  action_type: DirectionChangeActionType;
+  target_role: 'spiritual_responsible' | 'administrator' | null;
+  justification: string;
+  status: 'pending' | 'approved' | 'rejected' | 'executed';
+  reviewed_by: string | null;
+  review_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+}
 
+export type PatientAccessScope =
+  | 'appointments'
+  | 'records'
+  | 'documents'
+  | 'messages'
+  | 'location';
+
+export interface PatientCareAssignment {
+  id: string;
+  patient_id: string;
+  assigned_user_id: string;
+  allowed_scopes: PatientAccessScope[];
+  patient_consented: boolean;
+  granted_by: string | null;
+  status: 'active' | 'revoked' | 'expired';
+  expires_at: string | null;
+  revoked_at: string | null;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PatientAccessRequest {
+  id: string;
+  actor_id: string;
+  patient_id: string;
+  requested_scopes: PatientAccessScope[];
+  justification: string;
+  status: 'pending' | 'approved' | 'denied' | 'expired';
+  reviewed_by: string | null;
+  review_note: string | null;
+  expires_at: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+}

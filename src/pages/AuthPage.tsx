@@ -29,6 +29,7 @@ import {
   signUpWithEmail,
   updatePasswordAndRevokeSessions,
 } from '../services/authService';
+import { resolvePostLoginDestination } from '../config/permissions';
 import { supabase } from '../services/supabaseClient';
 import { MIN_PASSWORD_LENGTH, safeEmailSchema } from '../utils/validation';
 
@@ -48,7 +49,7 @@ interface FieldErrors {
 export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = false }) => {
   const { t } = useTranslation();
   const location = useLocation();
-  const { user, loading, isSupabaseReady } = useAuth();
+  const { user, roles, rolesLoaded, loading, isSupabaseReady } = useAuth();
   const { isFeatureEnabled } = useSiteConfig();
   const registrationOpen = mode !== 'register' || isFeatureEnabled('member_registration');
   const requestedFrom = (location.state as { from?: string } | null)?.from;
@@ -139,8 +140,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ mode, initialRecovery = fals
     };
   }, [recoveryMode, recoveryChecked, loading, location.hash, location.search]);
 
-  if (!loading && user && !recoveryMode) {
-    return <Navigate to={safeRedirectTo} replace />;
+  if (!loading && user && rolesLoaded && !recoveryMode) {
+    const target = resolvePostLoginDestination(
+      roles,
+      requestedFrom ? safeRedirectTo : null
+    );
+    return <Navigate to={target} replace />;
   }
 
   const clearRecoveryUrl = () => {

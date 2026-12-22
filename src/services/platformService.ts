@@ -324,7 +324,7 @@ export async function createPatientAppointment(params: {
 export async function sendConfidentialMessage(params: {
   patientId: string;
   senderId: string;
-  senderRole: 'patient' | 'responsible';
+  senderRole: 'patient' | 'spiritual_responsible';
   body: string;
 }): Promise<void> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');

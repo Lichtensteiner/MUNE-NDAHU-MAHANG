@@ -37,7 +37,7 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
     title: 'Créer un compte — MUNE NDAHU MAHANG',
     description: 'Inscription sécurisée membre ou demande d’accès patient majeur (18+).',
   },
-  '/espace-client': {
+  '/espace-membre': {
     title: 'Espace Membre — MUNE NDAHU MAHANG',
     description: 'Tableau de bord personnel membre MUNE NDAHU MAHANG (C.I.T.R.A.B.).',
   },
@@ -45,7 +45,7 @@ const ROUTE_META: Record<string, { title: string; description: string }> = {
     title: 'Espace Patient Confidentiel — MUNE NDAHU MAHANG',
     description: 'Dossier confidentiel et consultations privées MUNE NDAHU MAHANG.',
   },
-  '/espace-responsable': {
+  '/espace-direction-spirituelle': {
     title: 'Espace Responsable Spirituel — MUNE NDAHU MAHANG',
     description: 'Interface dédiée à Papa Eli : validations, rendez-vous et accompagnement.',
   },

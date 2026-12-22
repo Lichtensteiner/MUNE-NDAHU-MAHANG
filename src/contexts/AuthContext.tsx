@@ -6,21 +6,37 @@ import { fetchMemberBundle } from '../services/memberService';
 import { supabase } from '../services/supabaseClient';
 import { normalizeLanguageCode, switchAppLanguage } from '../i18n/config';
 import { useTheme } from './ThemeContext';
+import {
+  getAccessibleSpaces,
+  hasPermission as checkRolePermission,
+  inferActiveRoleFromPath,
+  normalizeRoleList,
+  type PermissionKey,
+  type SpaceDescriptor,
+} from '../config/permissions';
 import type {
   AppRole,
   MemberBundle,
   MemberProfile,
+  OfficialRole,
   UserActivityLog,
   UserConsent,
   UserPreferences,
   UserRoleRecord,
 } from '../types/domain';
 
+const ACTIVE_ROLE_STORAGE_KEY = 'citrab_active_role_v1';
+
 interface AuthContextValue {
   user: User | null;
   session: Session | null;
   profile: MemberProfile | null;
   roles: AppRole[];
+  officialRoles: OfficialRole[];
+  activeRole: OfficialRole;
+  setActiveRole: (role: OfficialRole) => void;
+  accessibleSpaces: SpaceDescriptor[];
+  hasPermission: (permission: PermissionKey) => boolean;
   rolesLoaded: boolean;
   roleRecords: UserRoleRecord[];
   preferences: UserPreferences | null;
@@ -39,6 +55,11 @@ const AuthContext = createContext<AuthContextValue>({
   session: null,
   profile: null,
   roles: ['visitor'],
+  officialRoles: [],
+  activeRole: 'member',
+  setActiveRole: () => {},
+  accessibleSpaces: [],
+  hasPermission: () => false,
   rolesLoaded: true,
   roleRecords: [],
   preferences: null,
@@ -55,6 +76,23 @@ const AuthContext = createContext<AuthContextValue>({
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [bundle, setBundle] = useState<MemberBundle | null>(null);
+  const [activeRoleState, setActiveRoleState] = useState<OfficialRole>(() => {
+    try {
+      const saved = sessionStorage.getItem(ACTIVE_ROLE_STORAGE_KEY);
+      if (
+        saved === 'member' ||
+        saved === 'patient' ||
+        saved === 'editor' ||
+        saved === 'spiritual_responsible' ||
+        saved === 'administrator'
+      ) {
+        return saved;
+      }
+    } catch {
+      // sessionStorage indisponible
+    }
+    return 'member';
+  });
   const [loading, setLoading] = useState<boolean>(Boolean(supabase));
   const [memberLoading, setMemberLoading] = useState<boolean>(false);
   const [rolesLoaded, setRolesLoaded] = useState<boolean>(!supabase);
@@ -167,11 +205,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await signOutUser();
     setSession(null);
     setBundle(null);
+    setActiveRoleState('member');
+    try {
+      sessionStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     setRolesLoaded(true);
   }, []);
 
   const user = session?.user ?? null;
-  const roles: AppRole[] = user ? bundle?.roles ?? ['member'] : ['visitor'];
+  const officialRoles: OfficialRole[] = user
+    ? normalizeRoleList(bundle?.roles ?? ['member'])
+    : [];
+  const roles: AppRole[] = user
+    ? officialRoles.length > 0
+      ? officialRoles
+      : ['member']
+    : ['visitor'];
+  const accessibleSpaces = user ? getAccessibleSpaces(roles) : [];
+
+  const activeRole: OfficialRole =
+    officialRoles.includes(activeRoleState)
+      ? activeRoleState
+      : inferActiveRoleFromPath(
+          typeof window !== 'undefined' ? window.location.pathname : '/',
+          roles
+        );
+
+  const setActiveRole = useCallback((role: OfficialRole) => {
+    setActiveRoleState(role);
+    try {
+      sessionStorage.setItem(ACTIVE_ROLE_STORAGE_KEY, role);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const hasPermission = useCallback(
+    (permission: PermissionKey) => (user ? checkRolePermission(roles, permission) : false),
+    [roles, user]
+  );
 
   return (
     <AuthContext.Provider
@@ -180,6 +254,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         session,
         profile: bundle?.profile ?? null,
         roles,
+        officialRoles,
+        activeRole,
+        setActiveRole,
+        accessibleSpaces,
+        hasPermission,
         rolesLoaded,
         roleRecords: bundle?.roleRecords ?? [],
         preferences: bundle?.preferences ?? null,

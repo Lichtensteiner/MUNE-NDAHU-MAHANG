@@ -161,7 +161,7 @@ export async function createVoluntaryLocationShare(params: {
     .from('location_shares')
     .insert({
       user_id: params.userId,
-      recipient_role: 'responsible',
+      recipient_role: 'spiritual_responsible',
       latitude: params.coords.latitude,
       longitude: params.coords.longitude,
       accuracy_meters: params.coords.accuracyMeters,

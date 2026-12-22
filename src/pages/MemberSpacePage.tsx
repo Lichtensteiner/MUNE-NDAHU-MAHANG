@@ -28,6 +28,7 @@ import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { PasswordSecurityCard } from '../components/PasswordSecurityCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -102,7 +103,7 @@ const ROLE_LABELS: Record<AppRole, string> = {
   visitor: 'Visiteur',
   member: 'Membre',
   patient: 'Patient habilité',
-  responsible: 'Responsable spirituel',
+  spiritual_responsible: 'Responsable spirituel',
   editor: 'Éditeur validé',
   administrator: 'Administrateur',
 };
@@ -470,6 +471,7 @@ export const MemberSpacePage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto lg:shrink-0">
+          <SpaceSwitcher variant="dark" />
           {roles.includes('patient') && (
             <Link
               to="/espace-patient"
@@ -478,12 +480,12 @@ export const MemberSpacePage: React.FC = () => {
               Ouvrir l’Espace Patient
             </Link>
           )}
-          {roles.includes('responsible') && (
+          {roles.includes('spiritual_responsible') && (
             <Link
-              to="/espace-responsable"
+              to="/espace-direction-spirituelle"
               className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
             >
-              Espace Responsable
+              Direction spirituelle
             </Link>
           )}
           {roles.includes('editor') && (
@@ -494,7 +496,7 @@ export const MemberSpacePage: React.FC = () => {
               Espace Éditeur
             </Link>
           )}
-          {(roles.includes('responsible') || roles.includes('administrator')) && (
+          {(roles.includes('spiritual_responsible') || roles.includes('administrator')) && (
             <Link
               to="/administration"
               className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"

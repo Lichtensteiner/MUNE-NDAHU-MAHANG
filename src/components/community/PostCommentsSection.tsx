@@ -49,7 +49,7 @@ export const PostCommentsSection: React.FC<PostCommentsSectionProps> = ({
 }) => {
   const { user, profile, roles } = useAuth();
   const isModerator =
-    roles.includes('administrator') || roles.includes('responsible');
+    roles.includes('administrator') || roles.includes('spiritual_responsible');
   const isDark = variant === 'dark';
 
   const [comments, setComments] = useState<PostComment[]>([]);

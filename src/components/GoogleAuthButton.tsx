@@ -14,7 +14,7 @@ interface GoogleAuthButtonProps {
 }
 
 export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
-  redirectTo = '/espace-client',
+  redirectTo = '/espace-membre',
   label = 'Continuer avec Google',
   variant = 'light',
   size = 'md',

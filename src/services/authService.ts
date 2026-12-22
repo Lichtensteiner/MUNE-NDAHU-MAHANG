@@ -11,13 +11,13 @@ import {
 } from '../utils/validation';
 
 export function sanitizeRedirectPath(rawPath?: string | null): string {
-  if (!rawPath) return '/espace-client';
+  if (!rawPath) return '/espace-membre';
   const trimmed = rawPath.trim();
   if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
-    return '/espace-client';
+    return '/espace-membre';
   }
   if (trimmed.includes('\\') || /[\r\n]/.test(trimmed)) {
-    return '/espace-client';
+    return '/espace-membre';
   }
   const pathOnly = trimmed.split(/[?#]/, 1)[0];
   if (
@@ -25,7 +25,7 @@ export function sanitizeRedirectPath(rawPath?: string | null): string {
     pathOnly === '/inscription' ||
     pathOnly === '/reinitialiser-mot-de-passe'
   ) {
-    return '/espace-client';
+    return '/espace-membre';
   }
   return trimmed;
 }

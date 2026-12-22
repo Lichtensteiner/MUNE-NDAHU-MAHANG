@@ -12,6 +12,7 @@ import {
   Video,
 } from 'lucide-react';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
+import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import { useAuth } from '../contexts/AuthContext';
 import {
   createPatientAppointment,
@@ -145,19 +146,21 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
             Accompagnement privé de {profile?.full_name || user.email}
           </h1>
           <p className="text-xs text-[#F8F6F0]/75">
-            Accès chiffré RLS strict : votre dossier et vos échanges ne sont visibles que par
-            vous et Papa Eli (jamais par l’administration technique).
+            Accès chiffré RLS strict : votre dossier et vos échanges ne sont visibles que par vous
+            et les accompagnants explicitement autorisés (aucun accès automatique pour la direction
+            ni l’administration).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <SpaceSwitcher variant="dark" />
           <Link
-            to="/espace-client?tab=securite"
+            to="/espace-membre?tab=securite"
             className="px-4 py-2 text-xs font-medium border border-[#A68438]/40 text-[#F8F6F0] rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
           >
             Sécurité &amp; mot de passe
           </Link>
           <Link
-            to="/espace-client"
+            to="/espace-membre"
             className="px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
           >
             Mon espace membre

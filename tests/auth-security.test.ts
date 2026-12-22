@@ -22,6 +22,18 @@ import {
 } from '../src/services/memberService';
 import { evaluateRouteAccess } from '../src/routes/ProtectedRoute';
 import {
+  DIRECTION_ROLES,
+  getAccessibleSpaces,
+  getEffectivePermissions,
+  hasPermission,
+  isDirectionRole,
+  normalizeAppRole,
+  normalizeRoleList,
+  OFFICIAL_ROLES,
+  resolvePostLoginDestination,
+  ROLE_PERMISSIONS_MATRIX,
+} from '../src/config/permissions';
+import {
   createMapProviderAdapter,
   parseValidatedTempleCoords,
 } from '../src/services/geolocationService';
@@ -136,13 +148,14 @@ function runTests() {
   assert.equal(isValidPublicSupabaseKey('sb_publishable_of292ktG3odTY8huBanGsQ_pqfQEmgg'), true);
 
   // 1. Vérification des URLs de redirection (protection Open Redirect)
+  assert.equal(sanitizeRedirectPath('/espace-membre'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath('/espace-membre?tab=profil'), '/espace-membre?tab=profil');
   assert.equal(sanitizeRedirectPath('/espace-client'), '/espace-client');
-  assert.equal(sanitizeRedirectPath('/espace-client?tab=profil'), '/espace-client?tab=profil');
-  assert.equal(sanitizeRedirectPath('https://evil.example/phish'), '/espace-client');
-  assert.equal(sanitizeRedirectPath('//evil.example/phish'), '/espace-client');
-  assert.equal(sanitizeRedirectPath('/connexion'), '/espace-client');
-  assert.equal(sanitizeRedirectPath('/inscription'), '/espace-client');
-  assert.equal(sanitizeRedirectPath(undefined), '/espace-client');
+  assert.equal(sanitizeRedirectPath('https://evil.example/phish'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath('//evil.example/phish'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath('/connexion'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath('/inscription'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath(undefined), '/espace-membre');
 
   // 2. Vérification de la validation stricte des avatars Google (HTTPS uniquement)
   assert.equal(
@@ -292,8 +305,8 @@ function runTests() {
     }),
     { allowed: false, reason: 'account_inactive' }
   );
-  // Membre ne peut accéder ni à Patient, ni à Responsable, ni à Éditeur, ni à Admin
-  for (const restricted of [['patient'], ['responsible'], ['editor'], ['administrator']] as const) {
+  // Membre ne peut accéder ni à Patient, ni à Responsable spirituel, ni à Éditeur, ni à Admin
+  for (const restricted of [['patient'], ['spiritual_responsible'], ['editor'], ['administrator']] as const) {
     assert.equal(
       evaluateRouteAccess({
         isAuthenticated: true,
@@ -304,13 +317,13 @@ function runTests() {
       'insufficient_role'
     );
   }
-  // Patient peut accéder à /espace-patient mais pas à /administration ou /espace-responsable
+  // Patient peut accéder à /espace-patient mais pas à /administration ou /espace-direction-spirituelle
   assert.equal(
     evaluateRouteAccess({
       isAuthenticated: true,
       accountStatus: 'active',
       userRoles: ['member', 'patient'],
-      requiredRoles: ['patient', 'responsible'],
+      requiredRoles: ['patient'],
     }).allowed,
     true
   );
@@ -319,7 +332,7 @@ function runTests() {
       isAuthenticated: true,
       accountStatus: 'active',
       userRoles: ['member', 'patient'],
-      requiredRoles: ['administrator', 'responsible'],
+      requiredRoles: ['administrator', 'spiritual_responsible'],
     }).reason,
     'insufficient_role'
   );
@@ -329,7 +342,7 @@ function runTests() {
       isAuthenticated: true,
       accountStatus: 'active',
       userRoles: ['member', 'editor'],
-      requiredRoles: ['editor', 'responsible', 'administrator'],
+      requiredRoles: ['editor', 'spiritual_responsible', 'administrator'],
     }).allowed,
     true
   );
@@ -342,23 +355,23 @@ function runTests() {
     }).reason,
     'insufficient_role'
   );
-  // Administrateur technique est bloqué sur l'espace patient confidentiel (sauf s'il possède aussi le rôle patient)
+  // Direction (administrator et spiritual_responsible) n'a pas accès automatique à l'espace patient confidentiel sans rôle patient
   assert.equal(
     evaluateRouteAccess({
       isAuthenticated: true,
       accountStatus: 'active',
       userRoles: ['member', 'administrator'],
-      requiredRoles: ['patient', 'responsible'],
+      requiredRoles: ['patient'],
     }).reason,
     'insufficient_role'
   );
-  // Responsable spirituel accède à /espace-responsable et /administration
+  // Responsable spirituel accède à /espace-direction-spirituelle et /administration
   assert.equal(
     evaluateRouteAccess({
       isAuthenticated: true,
       accountStatus: 'active',
-      userRoles: ['member', 'responsible'],
-      requiredRoles: ['responsible'],
+      userRoles: ['member', 'spiritual_responsible'],
+      requiredRoles: ['spiritual_responsible'],
     }).allowed,
     true
   );
@@ -461,8 +474,8 @@ function runTests() {
   assert.equal(sanitizeExternalHttpsUrl('data:text/html,<script>1</script>'), null);
   assert.equal(sanitizeExternalHttpsUrl('http://insecure.example'), null);
 
-  assert.equal(sanitizeRedirectPath('/\\evil.example'), '/espace-client');
-  assert.equal(sanitizeRedirectPath('/espace-client\r\nLocation: https://evil.example'), '/espace-client');
+  assert.equal(sanitizeRedirectPath('/\\evil.example'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath('/espace-membre\r\nLocation: https://evil.example'), '/espace-membre');
 
   assert.equal(
     registerFormSchema.safeParse({
@@ -793,7 +806,7 @@ function runTests() {
     extractOAuthErrorFromUrl('?error=access_denied&error_code=otp_expired', '')?.includes('expiré'),
     true
   );
-  assert.equal(sanitizeRedirectPath('/reinitialiser-mot-de-passe'), '/espace-client');
+  assert.equal(sanitizeRedirectPath('/reinitialiser-mot-de-passe'), '/espace-membre');
   assert.equal(shouldShowAutoInstallPromptOnPath('/reinitialiser-mot-de-passe'), false);
   assert.ok(
     viteConfigContent.includes('/^\\/reinitialiser-mot-de-passe/'),
@@ -910,7 +923,8 @@ function runTests() {
     assert.ok(authPageContent.includes(icon), `Icône Lucide manquante dans AuthPage : ${icon}`);
   }
   assert.ok(
-    authPageContent.includes('<Navigate to={safeRedirectTo} replace />'),
+    authPageContent.includes('resolvePostLoginDestination(') &&
+      authPageContent.includes('safeRedirectTo'),
     'La redirection interne sécurisée doit être conservée après authentification'
   );
 
@@ -1010,8 +1024,8 @@ function runTests() {
     'utf8'
   );
   assert.ok(
-    adminDashContent.includes('canDelete={isAdministrator || isResponsible}'),
-    'AdminDashboardPage doit réserver la suppression galerie à administrator et responsible'
+    adminDashContent.includes('canDelete={isDirection}'),
+    'AdminDashboardPage doit réserver la suppression galerie à la direction (administrator et spiritual_responsible)'
   );
 
   const cmsPublicContent = fs.readFileSync(
@@ -1386,9 +1400,9 @@ function runTests() {
   for (const flag of ['persistSession: true', 'autoRefreshToken: true', 'detectSessionInUrl: true']) {
     assert.ok(supabaseClientContent.includes(flag), `Option Supabase Auth manquante : ${flag}`);
   }
-  assert.equal(sanitizeRedirectPath('https://evil.example/phish'), '/espace-client');
-  assert.equal(sanitizeRedirectPath('//evil.example/phish'), '/espace-client');
-  assert.equal(sanitizeRedirectPath('/connexion?recovery=1'), '/espace-client');
+  assert.equal(sanitizeRedirectPath('https://evil.example/phish'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath('//evil.example/phish'), '/espace-membre');
+  assert.equal(sanitizeRedirectPath('/connexion?recovery=1'), '/espace-membre');
   assert.equal(sanitizeRedirectPath('/administration?section=media'), '/administration?section=media');
 
   // 28. Médiathèque centralisée, éditeur de texte riche sécurisé & page d'accueil dynamique
@@ -2315,7 +2329,194 @@ function runTests() {
     assert.ok(dict.includes('MUNE NDAHU MAHANG'), `MUNE NDAHU MAHANG doit être préservé en ${langCode}`);
   }
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS & INSTANT MESSAGING/CITRAB TESTS PASSED (32/32)');
+  // 33. Restructuration RBAC 5 rôles officiels, égalité direction, confidentialité patient & audit
+  assert.deepEqual(OFFICIAL_ROLES, [
+    'member',
+    'patient',
+    'editor',
+    'spiritual_responsible',
+    'administrator',
+  ]);
+  assert.deepEqual(DIRECTION_ROLES, ['spiritual_responsible', 'administrator']);
+
+  // Égalité stricte entre spiritual_responsible et administrator
+  const spiritualPerms = [...ROLE_PERMISSIONS_MATRIX.spiritual_responsible].sort();
+  const adminPerms = [...ROLE_PERMISSIONS_MATRIX.administrator].sort();
+  assert.deepEqual(
+    spiritualPerms,
+    adminPerms,
+    'spiritual_responsible et administrator doivent disposer exactement des mêmes permissions'
+  );
+
+  // Aucun accès automatique aux dossiers patients ni aux messages privés pour la direction
+  for (const dirRole of DIRECTION_ROLES) {
+    assert.equal(hasPermission([dirRole], 'patient:own_records'), false);
+    assert.equal(hasPermission([dirRole], 'patient:own_documents'), false);
+    assert.equal(hasPermission([dirRole], 'patient:own_appointments'), false);
+    assert.equal(hasPermission([dirRole], 'patient:own_messages'), false);
+    assert.equal(hasPermission([dirRole], 'direction:request_exceptional_access'), true);
+    assert.equal(hasPermission([dirRole], 'direction:request_direction_change'), true);
+    assert.equal(hasPermission([dirRole], 'direction:manage_users'), true);
+    assert.equal(hasPermission([dirRole], 'direction:manage_roles'), true);
+    assert.equal(hasPermission([dirRole], 'direction:manage_settings'), true);
+    assert.equal(hasPermission([dirRole], 'direction:view_audit_logs'), true);
+  }
+  assert.equal(isDirectionRole(['spiritual_responsible']), true);
+  assert.equal(isDirectionRole(['administrator']), true);
+  assert.equal(isDirectionRole(['member', 'editor']), false);
+
+  // Cloisonnement strict éditeur / membre / patient
+  assert.equal(hasPermission(['member', 'editor'], 'direction:manage_roles'), false);
+  assert.equal(hasPermission(['member', 'editor'], 'direction:manage_settings'), false);
+  assert.equal(hasPermission(['member', 'editor'], 'direction:view_audit_logs'), false);
+  assert.equal(hasPermission(['member', 'editor'], 'editorial:draft_content'), true);
+  assert.equal(hasPermission(['member', 'editor'], 'editorial:publish'), false);
+  assert.equal(hasPermission(['member', 'patient'], 'space:administrator'), false);
+  assert.equal(hasPermission(['member', 'patient'], 'patient:own_records'), true);
+  assert.equal(hasPermission(['member'], 'patient:own_records'), false);
+
+  // Normalisation de compatibilité avant exécution SQL
+  assert.equal(normalizeAppRole('responsible'), 'spiritual_responsible');
+  assert.equal(normalizeAppRole('spiritual_responsible'), 'spiritual_responsible');
+  assert.equal(normalizeAppRole('visitor'), null);
+  assert.deepEqual(normalizeRoleList(['visitor', 'responsible', 'member', 'responsible']), [
+    'member',
+    'spiritual_responsible',
+  ]);
+
+  // Cumul de plusieurs rôles sans conflit
+  const multiRoles = normalizeRoleList(['member', 'patient', 'editor']);
+  const multiPerms = getEffectivePermissions(multiRoles);
+  assert.ok(multiPerms.has('space:member') && multiPerms.has('patient:own_records') && multiPerms.has('space:editor'));
+  assert.equal(multiPerms.has('direction:manage_roles'), false);
+
+  // Routage post-connexion selon nombre d'espaces autorisés
+  assert.equal(resolvePostLoginDestination(['member']), '/espace-membre');
+  assert.equal(resolvePostLoginDestination(['member', 'patient']), '/choisir-espace');
+  assert.equal(resolvePostLoginDestination(['member', 'editor'], '/espace-editeur'), '/espace-editeur');
+  assert.equal(resolvePostLoginDestination(['member', 'editor'], '/administration'), '/choisir-espace');
+  assert.equal(resolvePostLoginDestination(['member', 'patient'], '/espace-patient'), '/espace-patient');
+  assert.equal(resolvePostLoginDestination(['member', 'spiritual_responsible']).startsWith('/choisir-espace'), true);
+  assert.ok(getAccessibleSpaces(['member', 'patient', 'editor', 'spiritual_responsible', 'administrator']).length === 5);
+
+  // Vérification redirections rétrocompatibles dans AppRoutes.tsx
+  assert.ok(appRoutesContent.includes('path="/espace-membre"'));
+  assert.ok(appRoutesContent.includes('path="/espace-direction-spirituelle"'));
+  assert.ok(appRoutesContent.includes('path="/choisir-espace"'));
+  assert.ok(appRoutesContent.includes('<Route path="/espace-client" element={<Navigate to="/espace-membre" replace />} />'));
+  assert.ok(appRoutesContent.includes('path="/espace-responsable"'));
+
+  // Vérification invariants SQL non destructifs (202612270001 + .down.sql)
+  const rbacSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612270001_rbac_five_roles_and_audit.sql'),
+    'utf8'
+  );
+  const rbacDownSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612270001_rbac_five_roles_and_audit.down.sql'),
+    'utf8'
+  );
+  for (const requiredToken of [
+    'public.is_direction_role',
+    'public.audit_logs',
+    'public.direction_change_requests',
+    'public.protect_direction_accounts',
+    'public.patient_care_assignments',
+    'public.patient_access_requests',
+    'public.has_authorized_patient_access',
+    'public.direction_manage_user_role',
+    'public.direction_set_account_status',
+    'public.direction_request_exceptional_change',
+    'public.direction_review_exceptional_change',
+    'public.request_exceptional_patient_access',
+    'public.review_exceptional_patient_access',
+    'public.trg_post_comments_before_update',
+    'public.trg_community_reviews_before_update',
+    'REVOKE INSERT, UPDATE, DELETE ON public.audit_logs',
+  ]) {
+    assert.ok(rbacSql.includes(requiredToken), `Élément manquant dans 202612270001 : ${requiredToken}`);
+  }
+  assert.ok(
+    !/DROP\s+TABLE\s+(IF\s+EXISTS\s+)?(public\.)?(profiles|user_roles|patient_records|messages|conversations)/i.test(rbacSql),
+    'La migration RBAC ne doit supprimer aucune table de comptes, patients ou messages'
+  );
+  assert.ok(
+    !/DROP\s+TABLE\s+(IF\s+EXISTS\s+)?public\.audit_logs/i.test(rbacDownSql),
+    'Le rollback ne doit jamais supprimer audit_logs'
+  );
+  assert.ok(
+    rbacDownSql.includes("INSERT INTO public.user_roles") &&
+      rbacDownSql.includes("'responsible'") &&
+      rbacDownSql.includes("prevent_last_admin_removal"),
+    'Le rollback doit restaurer responsible et prevent_last_admin_removal sans perte de comptes'
+  );
+
+  // Vérification adaptation dynamique au schéma réel (pas de 42P01 ni de tables fictives)
+  for (const guardedTable of [
+    'public.notifications',
+    'public.user_notifications',
+    'public.ai_knowledge_items',
+    'public.appointments',
+    'public.patient_records',
+    'public.patient_documents',
+    'public.location_shares',
+    'public.private_messages',
+  ]) {
+    assert.ok(
+      rbacSql.includes(`to_regclass('${guardedTable}') IS NOT NULL`),
+      `Garde to_regclass manquante dans 202612270001 pour ${guardedTable}`
+    );
+  }
+  const stripSqlComments = (sql: string) =>
+    sql.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(
+    !/\bai_knowledge_base\b/i.test(stripSqlComments(rbacSql)),
+    '202612270001 ne doit pas référencer ai_knowledge_base dans du code SQL'
+  );
+  assert.ok(
+    !/\bai_knowledge_base\b/i.test(stripSqlComments(rbacDownSql)),
+    '202612270001.down ne doit pas référencer ai_knowledge_base dans du code SQL'
+  );
+  assert.ok(
+    !/CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?(public\.)?notifications\b/i.test(stripSqlComments(rbacSql)),
+    '202612270001 ne doit jamais créer artificiellement public.notifications'
+  );
+  assert.ok(
+    /DROP\s+POLICY\s+IF\s+EXISTS\s+"?media_items_manage_admin"?\s+ON\s+public\.media_items/i.test(rbacSql),
+    '202612270001 doit supprimer l’ancienne politique media_items_manage_admin'
+  );
+  for (const [label, sqlContent] of [
+    ['202612270001.sql', rbacSql],
+    ['202612270001.down.sql', rbacDownSql],
+  ] as const) {
+    const codeOnly = stripSqlComments(sqlContent);
+    const beginCount = (codeOnly.match(/^\s*BEGIN\s*;/gim) || []).length;
+    const commitCount = (codeOnly.match(/^\s*COMMIT\s*;/gim) || []).length;
+    assert.equal(beginCount, 1, `${label} doit contenir exactement 1 instruction BEGIN;`);
+    assert.equal(commitCount, 1, `${label} doit contenir exactement 1 instruction COMMIT;`);
+
+    const tagCounts = new Map<string, number>();
+    for (const match of codeOnly.matchAll(/\$[a-zA-Z_]*\$/g)) {
+      const tag = match[0];
+      tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    }
+    for (const [tag, count] of tagCounts.entries()) {
+      assert.equal(count % 2, 0, `${label} a un délimiteur dollar-quote non équilibré : ${tag} (${count})`);
+    }
+  }
+
+  // Vérification gouvernance & SpaceSwitcher dans l'interface
+  const govPanel = fs.readFileSync(
+    path.join(rootDir, 'src/components/rbac/DirectionGovernancePanel.tsx'),
+    'utf8'
+  );
+  assert.ok(govPanel.includes('audit_logs') || govPanel.includes('fetchAuditLogs'));
+  assert.ok(adminPageContent.includes('DirectionGovernancePanel') && adminPageContent.includes('SpaceSwitcher'));
+  const respSpace = fs.readFileSync(path.join(rootDir, 'src/pages/ResponsibleSpacePage.tsx'), 'utf8');
+  assert.ok(respSpace.includes('DirectionGovernancePanel') && respSpace.includes('SpaceSwitcher'));
+  const editorSpace = fs.readFileSync(path.join(rootDir, 'src/pages/EditorSpacePage.tsx'), 'utf8');
+  assert.ok(editorSpace.includes('fetchEditorWorkspace') && editorSpace.includes('SpaceSwitcher'));
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB & 5-ROLE RBAC/AUDIT TESTS PASSED (33/33)');
 }
 
 runTests();

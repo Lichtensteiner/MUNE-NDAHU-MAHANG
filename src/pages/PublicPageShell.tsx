@@ -430,7 +430,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   {!user ? (
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <GoogleAuthButton
-                        redirectTo="/espace-client"
+                        redirectTo="/espace-membre"
                         size="sm"
                         variant="light"
                         label="Continuer avec Google"
@@ -452,7 +452,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                   ) : (
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <Link
-                        to="/espace-client"
+                        to="/espace-membre"
                         className="px-4 py-2 text-xs font-medium bg-[#A68438] text-[#111411] rounded-md hover:bg-[#B89548] transition-colors"
                       >
                         Accéder à Mon espace membre

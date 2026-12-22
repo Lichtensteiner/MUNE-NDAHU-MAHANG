@@ -196,7 +196,10 @@ Deno.serve(async (request) => {
       .select('role')
       .eq('user_id', userData.user.id);
     const allowed = (roleRows ?? []).some(
-      (r: { role: string }) => r.role === 'administrator' || r.role === 'responsible'
+      (r: { role: string }) =>
+        r.role === 'administrator' ||
+        r.role === 'spiritual_responsible' ||
+        r.role === 'responsible'
     );
     if (!allowed) {
       return jsonResp(request, 403, { error: 'Accès réservé à l’administration.' });

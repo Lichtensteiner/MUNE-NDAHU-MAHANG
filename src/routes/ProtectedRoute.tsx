@@ -3,11 +3,17 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { Home, Lock, LogOut, ShieldAlert, WifiOff } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
+import {
+  hasAnyRole,
+  hasPermission,
+  type PermissionKey,
+} from '../config/permissions';
 import type { AccountStatus, AppRole } from '../types/domain';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
   requiredRoles?: AppRole[];
+  requiredPermission?: PermissionKey;
 }
 
 export function evaluateRouteAccess(params: {
@@ -15,6 +21,7 @@ export function evaluateRouteAccess(params: {
   accountStatus?: AccountStatus | null;
   userRoles: AppRole[];
   requiredRoles?: AppRole[];
+  requiredPermission?: PermissionKey;
 }): { allowed: boolean; reason: 'unauthenticated' | 'account_inactive' | 'insufficient_role' | 'ok' } {
   if (!params.isAuthenticated) {
     return { allowed: false, reason: 'unauthenticated' };
@@ -22,9 +29,11 @@ export function evaluateRouteAccess(params: {
   if (params.accountStatus && params.accountStatus !== 'active') {
     return { allowed: false, reason: 'account_inactive' };
   }
+  if (params.requiredPermission && !hasPermission(params.userRoles, params.requiredPermission)) {
+    return { allowed: false, reason: 'insufficient_role' };
+  }
   if (params.requiredRoles && params.requiredRoles.length > 0) {
-    const hasAccess = params.requiredRoles.some((r) => params.userRoles.includes(r));
-    if (!hasAccess) {
+    if (!hasAnyRole(params.userRoles, params.requiredRoles)) {
       return { allowed: false, reason: 'insufficient_role' };
     }
   }
@@ -34,6 +43,7 @@ export function evaluateRouteAccess(params: {
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   requiredRoles,
+  requiredPermission,
 }) => {
   const { user, profile, roles, rolesLoaded, loading, signOut } = useAuth();
   const isOnline = useOnlineStatus();
@@ -84,6 +94,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
     accountStatus: profile?.account_status,
     userRoles: roles,
     requiredRoles,
+    requiredPermission,
   });
 
   if (evaluation.reason === 'unauthenticated') {
@@ -164,7 +175,7 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <Link
-              to="/espace-client"
+              to="/espace-membre"
               className="px-4 py-2.5 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors"
             >
               Revenir à Mon espace membre

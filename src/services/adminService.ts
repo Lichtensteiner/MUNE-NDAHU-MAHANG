@@ -1,3 +1,4 @@
+import { isProtectedDirectionRole, normalizeAppRole, normalizeRoleList } from '../config/permissions';
 import { sanitizeMediaOrLocalUrl } from './cmsPublicService';
 import { logSafeActivity, sanitizeTextField } from './memberService';
 import { supabase } from './supabaseClient';
@@ -193,15 +194,22 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
   const roleRows = (rolesRes.data ?? []) as UserRoleRecord[];
   const rolesByUser = new Map<string, AppRole[]>();
   for (const row of roleRows) {
+    const normalized = normalizeAppRole(row.role);
+    if (!normalized) continue;
     const existing = rolesByUser.get(row.user_id) ?? [];
-    existing.push(row.role as AppRole);
+    if (!existing.includes(normalized)) {
+      existing.push(normalized);
+    }
     rolesByUser.set(row.user_id, existing);
   }
 
-  const members: AdminMemberSummary[] = profiles.map((profile) => ({
-    profile,
-    roles: rolesByUser.get(profile.id) ?? ['member'],
-  }));
+  const members: AdminMemberSummary[] = profiles.map((profile) => {
+    const norm = normalizeRoleList(rolesByUser.get(profile.id) ?? ['member']);
+    return {
+      profile,
+      roles: norm.length > 0 ? norm : ['member'],
+    };
+  });
 
   return {
     contents: cmsMissing ? [] : ((contentsRes.data ?? []) as SiteContentItem[]),
@@ -212,6 +220,49 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
     members,
     cmsMigrationPending: cmsMissing,
     extendedSettingsReady,
+  };
+}
+
+/**
+ * Charge exclusivement les ressources éditoriales (contenus, événements, médias).
+ * Ne lit jamais profiles, user_roles, site_settings ni site_features.
+ */
+export async function fetchEditorWorkspace(): Promise<{
+  contents: SiteContentItem[];
+  events: TempleEvent[];
+  media: MediaItem[];
+  cmsMigrationPending: boolean;
+}> {
+  if (!supabase) {
+    return { contents: [], events: [], media: [], cmsMigrationPending: true };
+  }
+  const [contentsRes, eventsRes, mediaRes] = await Promise.all([
+    supabase
+      .from('site_contents')
+      .select('id, slug, category, title, subtitle, body, image_url, status, display_order, created_by, updated_by, published_at, created_at, updated_at')
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('temple_events')
+      .select('id, title, description, event_date, location, capacity, registration_open, status, created_by, updated_by, created_at, updated_at')
+      .order('event_date', { ascending: false }),
+    supabase
+      .from('media_items')
+      .select('id, title, subtitle, media_type, media_url, thumbnail_url, status, display_order, created_by, updated_by, created_at, updated_at')
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: false }),
+  ]);
+
+  const cmsMissing =
+    isMissingCmsTableError(contentsRes.error) ||
+    isMissingCmsTableError(eventsRes.error) ||
+    isMissingCmsTableError(mediaRes.error);
+
+  return {
+    contents: cmsMissing ? [] : ((contentsRes.data ?? []) as SiteContentItem[]),
+    events: cmsMissing ? [] : ((eventsRes.data ?? []) as TempleEvent[]),
+    media: cmsMissing ? [] : ((mediaRes.data ?? []) as MediaItem[]),
+    cmsMigrationPending: cmsMissing,
   };
 }
 
@@ -506,23 +557,24 @@ export async function grantUserRole(
   role: AppRole
 ): Promise<void> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
-  if (role === 'visitor') return;
+  const normalizedRole = normalizeAppRole(role);
+  if (!normalizedRole) return;
 
-  const { error } = await supabase.from('user_roles').upsert(
-    {
-      user_id: targetUserId,
-      role,
-      granted_by: adminId,
-    },
-    { onConflict: 'user_id,role' }
-  );
+  const { error: rpcError } = await supabase.rpc('direction_manage_user_role', {
+    _target_user_id: targetUserId,
+    _role: normalizedRole,
+    _operation: 'grant',
+    _justification: null,
+  });
 
-  if (error) throw new Error(error.message);
+  if (rpcError) {
+    throw new Error(rpcError.message);
+  }
   await logSafeActivity(
     adminId,
-    'admin_role_granted',
-    `Attribution du rôle ${role} à l’utilisateur ${targetUserId}.`
-  );
+    'admin_action',
+    `Attribution du rôle ${normalizedRole} à l’utilisateur ${targetUserId}.`
+  ).catch(() => {});
 }
 
 export async function revokeUserRole(
@@ -531,27 +583,38 @@ export async function revokeUserRole(
   role: AppRole
 ): Promise<void> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
-  if (adminId === targetUserId && role === 'administrator') {
+  const normalizedRole = normalizeAppRole(role);
+  if (!normalizedRole) return;
+
+  if (adminId === targetUserId && isProtectedDirectionRole(normalizedRole)) {
     throw new Error(
-      'Par sécurité, vous ne pouvez pas retirer votre propre rôle administrator.'
+      'Par sécurité, vous ne pouvez pas retirer votre propre rôle de direction.'
     );
   }
-  if (role === 'member') {
+  if (isProtectedDirectionRole(normalizedRole)) {
+    throw new Error(
+      'Le retrait d’un rôle de direction (administrator / spiritual_responsible) exige la procédure exceptionnelle auditée.'
+    );
+  }
+  if (normalizedRole === 'member') {
     throw new Error('Le rôle de base member est conservé pour tout compte actif.');
   }
 
-  const { error } = await supabase
-    .from('user_roles')
-    .delete()
-    .eq('user_id', targetUserId)
-    .eq('role', role);
+  const { error: rpcError } = await supabase.rpc('direction_manage_user_role', {
+    _target_user_id: targetUserId,
+    _role: normalizedRole,
+    _operation: 'revoke',
+    _justification: null,
+  });
 
-  if (error) throw new Error(error.message);
+  if (rpcError) {
+    throw new Error(rpcError.message);
+  }
   await logSafeActivity(
     adminId,
-    'admin_role_revoked',
-    `Retrait du rôle ${role} pour l’utilisateur ${targetUserId}.`
-  );
+    'admin_action',
+    `Retrait du rôle ${normalizedRole} pour l’utilisateur ${targetUserId}.`
+  ).catch(() => {});
 }
 
 export async function updateMemberAccountStatus(
@@ -561,18 +624,21 @@ export async function updateMemberAccountStatus(
 ): Promise<void> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
   if (adminId === targetUserId && status !== 'active') {
-    throw new Error('Vous ne pouvez pas suspendre ou archiver votre propre compte administrateur.');
+    throw new Error('Vous ne pouvez pas suspendre ou archiver votre propre compte.');
   }
 
-  const { error } = await supabase
-    .from('profiles')
-    .update({ account_status: status })
-    .eq('id', targetUserId);
+  const { error: rpcError } = await supabase.rpc('direction_set_account_status', {
+    _target_user_id: targetUserId,
+    _new_status: status,
+    _justification: null,
+  });
 
-  if (error) throw new Error(error.message);
+  if (rpcError) {
+    throw new Error(rpcError.message);
+  }
   await logSafeActivity(
     adminId,
-    'admin_account_status_updated',
+    'admin_action',
     `Statut du compte ${targetUserId} modifié vers ${status}.`
-  );
+  ).catch(() => {});
 }

@@ -298,11 +298,11 @@ export const appointmentRequestSchema = z.object({
 export const confidentialMessageSchema = z.object({
   patientId: safeUuidSchema,
   senderId: safeUuidSchema,
-  senderRole: z.enum(['patient', 'responsible']),
+  senderRole: z.enum(['patient', 'spiritual_responsible']),
   body: z.string().trim().min(1, 'Le message ne peut pas être vide.').max(3000, 'Message trop long.'),
 });
 
-export const roleSchema = z.enum(['member', 'patient', 'responsible', 'editor', 'administrator']);
+export const roleSchema = z.enum(['member', 'patient', 'spiritual_responsible', 'editor', 'administrator']);
 
 export function getFirstZodErrorMessage(error: z.ZodError): string {
   return error.issues[0]?.message ?? 'Données saisies invalides.';

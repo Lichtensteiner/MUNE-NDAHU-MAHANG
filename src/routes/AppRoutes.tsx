@@ -1,12 +1,13 @@
 import React, { Suspense, lazy } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { PublicLayout } from '../layouts/PublicLayout';
 import { AuthPage } from '../pages/AuthPage';
 import { LegalPage } from '../pages/LegalPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { PublicPageShell } from '../pages/PublicPageShell';
+import { SpaceSelectorPage } from '../pages/SpaceSelectorPage';
 import { ProtectedRoute } from './ProtectedRoute';
 
 const MemberSpacePage = lazy(() =>
@@ -88,22 +89,28 @@ export const AppRoutes: React.FC = () => {
                 element={<AuthPage mode="login" initialRecovery />}
               />
 
-              {/* Espaces privés strictement séparés et protégés */}
+              {/* Sélecteur d'espace multi-rôles */}
               <Route
-                path="/espace-client"
+                path="/choisir-espace"
                 element={
-                  <ProtectedRoute
-                    requiredRoles={['member', 'patient', 'responsible', 'editor', 'administrator']}
-                  >
-                    <MemberSpacePage />
+                  <ProtectedRoute>
+                    <SpaceSelectorPage />
                   </ProtectedRoute>
                 }
               />
+
+              {/* Les 5 espaces officiels distincts et protégés */}
               <Route
                 path="/espace-membre"
                 element={
                   <ProtectedRoute
-                    requiredRoles={['member', 'patient', 'responsible', 'editor', 'administrator']}
+                    requiredRoles={[
+                      'member',
+                      'patient',
+                      'editor',
+                      'spiritual_responsible',
+                      'administrator',
+                    ]}
                   >
                     <MemberSpacePage />
                   </ProtectedRoute>
@@ -120,16 +127,8 @@ export const AppRoutes: React.FC = () => {
               <Route
                 path="/visioconference"
                 element={
-                  <ProtectedRoute requiredRoles={['patient', 'responsible']}>
+                  <ProtectedRoute requiredRoles={['patient', 'spiritual_responsible']}>
                     <PatientSpacePage initialView="video" />
-                  </ProtectedRoute>
-                }
-              />
-              <Route
-                path="/espace-responsable"
-                element={
-                  <ProtectedRoute requiredRoles={['responsible']}>
-                    <ResponsibleSpacePage />
                   </ProtectedRoute>
                 }
               />
@@ -142,12 +141,27 @@ export const AppRoutes: React.FC = () => {
                 }
               />
               <Route
+                path="/espace-direction-spirituelle"
+                element={
+                  <ProtectedRoute requiredRoles={['spiritual_responsible', 'administrator']}>
+                    <ResponsibleSpacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/administration"
                 element={
-                  <ProtectedRoute requiredRoles={['responsible', 'administrator']}>
+                  <ProtectedRoute requiredRoles={['spiritual_responsible', 'administrator']}>
                     <AdminDashboardPage />
                   </ProtectedRoute>
                 }
+              />
+
+              {/* Redirections rétrocompatibles (anciennes URL préservées) */}
+              <Route path="/espace-client" element={<Navigate to="/espace-membre" replace />} />
+              <Route
+                path="/espace-responsable"
+                element={<Navigate to="/espace-direction-spirituelle" replace />}
               />
 
               <Route path="*" element={<NotFoundPage />} />

@@ -86,7 +86,7 @@ const REPORT_REASONS: Array<{ value: ReportReason; label: string }> = [
 ];
 
 const ROLE_DISPLAY: Record<string, string> = {
-  responsible: 'Responsable spirituel',
+  spiritual_responsible: 'Responsable spirituel',
   administrator: 'Administration',
   editor: 'Éditeur',
   patient: 'Client / Patient',

@@ -61,6 +61,9 @@ import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { MessagingSupervisionSection } from '../components/messaging/MessagingSupervisionSection';
+import { DirectionGovernancePanel } from '../components/rbac/DirectionGovernancePanel';
+import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
+import { isDirectionRole, isProtectedDirectionRole } from '../config/permissions';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { useAdminRealtime, type RealtimeStatus } from '../hooks/useAdminRealtime';
@@ -180,7 +183,7 @@ const ASSIGNABLE_ROLES: { role: AppRole; label: string }[] = [
   { role: 'member', label: 'Membre' },
   { role: 'patient', label: 'Patient' },
   { role: 'editor', label: 'Éditeur' },
-  { role: 'responsible', label: 'Responsable spirituel' },
+  { role: 'spiritual_responsible', label: 'Responsable spirituel' },
   { role: 'administrator', label: 'Administrateur' },
 ];
 
@@ -246,7 +249,7 @@ const RBAC_MATRIX: {
   member: string;
   patient: string;
   editor: string;
-  responsible: string;
+  spiritual_responsible: string;
   administrator: string;
 }[] = [
   {
@@ -254,31 +257,31 @@ const RBAC_MATRIX: {
     member: 'Lecture',
     patient: 'Lecture',
     editor: 'Création / édition',
-    responsible: 'Validation finale',
+    spiritual_responsible: 'Gestion complète',
     administrator: 'Gestion complète',
   },
   {
-    area: 'Dossiers cliniques patients',
+    area: 'Dossiers cliniques & documents patients',
     member: 'Aucun',
     patient: 'Son dossier seul',
     editor: 'Aucun',
-    responsible: 'Accès autorisé',
-    administrator: 'Isolé (comptage seul)',
+    spiritual_responsible: 'Autorisation explicite / audit',
+    administrator: 'Autorisation explicite / audit',
   },
   {
-    area: 'Messagerie confidentielle',
-    member: 'Aucun',
+    area: 'Messagerie instantanée privée',
+    member: 'Ses échanges',
     patient: 'Ses échanges',
-    editor: 'Aucun',
-    responsible: 'Ses échanges',
-    administrator: 'Aucun',
+    editor: 'Ses échanges',
+    spiritual_responsible: 'Ses échanges seuls',
+    administrator: 'Ses échanges seuls',
   },
   {
     area: 'Paramètres & feature flags',
     member: 'Aucun',
     patient: 'Aucun',
     editor: 'Aucun',
-    responsible: 'Lecture',
+    spiritual_responsible: 'Écriture + historique',
     administrator: 'Écriture + historique',
   },
   {
@@ -286,15 +289,15 @@ const RBAC_MATRIX: {
     member: 'Aucun',
     patient: 'Aucun',
     editor: 'Aucun',
-    responsible: 'Lecture',
-    administrator: 'Gestion complète',
+    spiritual_responsible: 'Gestion (double validation direction)',
+    administrator: 'Gestion (double validation direction)',
   },
   {
-    area: 'Journal d’audit & sécurité',
+    area: 'Journal d’audit immuable & sécurité',
     member: 'Ses logs',
     patient: 'Ses logs',
     editor: 'Ses logs',
-    responsible: 'Lecture',
+    spiritual_responsible: 'Lecture complète',
     administrator: 'Lecture complète',
   },
 ];
@@ -327,8 +330,8 @@ export const AdminDashboardPage: React.FC = () => {
   const { user, profile, roles, refreshMemberData, signOut } = useAuth();
   const { refreshSiteConfig } = useSiteConfig();
 
-  const isAdministrator = roles.includes('administrator');
-  const isResponsible = roles.includes('responsible');
+  const isResponsible = roles.includes('spiritual_responsible');
+  const isDirection = isDirectionRole(roles);
   const isEditor = roles.includes('editor');
 
   const [activeSection, setActiveSection] = useState<AdminSection>(() => {
@@ -653,7 +656,7 @@ export const AdminDashboardPage: React.FC = () => {
     [workspace.members]
   );
   const responsibleMembers = useMemo(
-    () => workspace.members.filter((m) => m.roles.includes('responsible')),
+    () => workspace.members.filter((m) => m.roles.includes('spiritual_responsible')),
     [workspace.members]
   );
   const editorMembers = useMemo(
@@ -1467,10 +1470,9 @@ export const AdminDashboardPage: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
                   {ASSIGNABLE_ROLES.map(({ role, label }) => {
                     const active = mRoles.includes(role);
-                    const locked =
-                      !isAdministrator ||
-                      role === 'member' ||
-                      (m.id === user.id && role === 'administrator');
+                    const isSelfProtected =
+                      m.id === user.id && isProtectedDirectionRole(role);
+                    const locked = !isDirection || role === 'member' || isSelfProtected;
                     return (
                       <button
                         key={role}
@@ -1488,7 +1490,7 @@ export const AdminDashboardPage: React.FC = () => {
                     );
                   })}
 
-                  {isAdministrator && m.id !== user.id && (
+                  {isDirection && m.id !== user.id && (
                     <button
                       type="button"
                       disabled={busyKey === `status:${m.id}`}
@@ -1841,7 +1843,7 @@ export const AdminDashboardPage: React.FC = () => {
 
       <div className="p-3 border-t border-[#253B2F] shrink-0 space-y-1.5">
         <Link
-          to="/espace-client"
+          to="/espace-membre"
           className={`flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 transition-colors ${
             collapsed ? 'justify-center' : ''
           }`}
@@ -1851,13 +1853,13 @@ export const AdminDashboardPage: React.FC = () => {
         </Link>
         {isResponsible && (
           <Link
-            to="/espace-responsable"
+            to="/espace-direction-spirituelle"
             className={`flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 transition-colors ${
               collapsed ? 'justify-center' : ''
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#A68438]" />
-            {!collapsed && <span className="truncate">Espace responsable</span>}
+            {!collapsed && <span className="truncate">Direction spirituelle</span>}
           </Link>
         )}
       </div>
@@ -1956,6 +1958,9 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <div className="hidden md:block">
+              <SpaceSwitcher variant="light" />
+            </div>
             {/* Statut Realtime discret */}
             <div
               title={
@@ -2089,7 +2094,7 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                   <div className="p-1.5 space-y-0.5">
                     <Link
-                      to="/espace-client"
+                      to="/espace-membre"
                       onClick={() => setProfileDropdownOpen(false)}
                       className="flex items-center gap-2 px-2.5 py-2 rounded-md hover:bg-[#F8F6F0] dark:hover:bg-[#1E251F]"
                     >
@@ -2097,11 +2102,11 @@ export const AdminDashboardPage: React.FC = () => {
                     </Link>
                     {isResponsible && (
                       <Link
-                        to="/espace-responsable"
+                        to="/espace-direction-spirituelle"
                         onClick={() => setProfileDropdownOpen(false)}
                         className="flex items-center gap-2 px-2.5 py-2 rounded-md hover:bg-[#F8F6F0] dark:hover:bg-[#1E251F]"
                       >
-                        <ShieldCheck className="w-3.5 h-3.5" /> Espace responsable
+                        <ShieldCheck className="w-3.5 h-3.5" /> Direction spirituelle
                       </Link>
                     )}
                     {isEditor && (
@@ -2213,7 +2218,7 @@ export const AdminDashboardPage: React.FC = () => {
             {activeSection === 'members' &&
               renderMemberDirectory(
                 'Membres inscrits et gestion des autorisations',
-                'Seul l’administrateur peut attribuer ou retirer les rôles (patient, éditeur, responsable spirituel, administrateur) ou suspendre un compte.',
+                'Les administrateurs et responsables spirituels disposent des mêmes privilèges de gestion des rôles (patient, éditeur, responsable spirituel, administrateur), avec double validation pour les actions critiques.',
                 workspace.members
               )}
 
@@ -2226,10 +2231,10 @@ export const AdminDashboardPage: React.FC = () => {
                 <div className="p-3 rounded-lg bg-[#F8F6F0] dark:bg-[#101410] border border-[#A68438]/40 text-xs text-[#5C4033] dark:text-[#D5CFC2] flex items-start gap-2.5">
                   <ShieldAlert className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
                   <p>
-                    <strong>Confidentialité médicale respectée :</strong> les dossiers cliniques,
-                    documents patients et messages privés restent strictement isolés dans l’espace{' '}
-                    <span className="font-mono">responsible</span> et ne sont jamais chargés dans
-                    cette console technique.
+                    <strong>Confidentialité médicale stricte :</strong> les dossiers cliniques,
+                    documents patients et messages privés ne sont jamais accessibles automatiquement
+                    (ni à l’administrateur ni au responsable spirituel). Seule une autorisation
+                    explicite ou une procédure exceptionnelle auditée permet un accès ciblé.
                   </p>
                 </div>
               )}
@@ -2238,7 +2243,7 @@ export const AdminDashboardPage: React.FC = () => {
             {activeSection === 'responsibles' &&
               renderMemberDirectory(
                 'Responsables spirituels',
-                'Comptes disposant du rôle responsible et d’un accès au suivi confidentiel.',
+                'Comptes disposant du rôle spiritual_responsible (autorité administrative égale à administrator, sans accès automatique aux dossiers patients).',
                 responsibleMembers
               )}
 
@@ -2466,7 +2471,7 @@ export const AdminDashboardPage: React.FC = () => {
               <MediaManagerSection
                 adminId={user.id}
                 media={workspace.media}
-                canDelete={isAdministrator || isResponsible}
+                canDelete={isDirection}
                 onRefresh={() => loadWorkspace(true)}
                 onFeedback={setFeedback}
               />
@@ -2497,10 +2502,10 @@ export const AdminDashboardPage: React.FC = () => {
                     </div>
                     {isResponsible && (
                       <Link
-                        to="/espace-responsable"
+                        to="/espace-direction-spirituelle"
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326]"
                       >
-                        Ouvrir la gestion complète
+                        Ouvrir la direction spirituelle
                         <ExternalLink className="w-3.5 h-3.5" />
                       </Link>
                     )}
@@ -2511,9 +2516,9 @@ export const AdminDashboardPage: React.FC = () => {
                       <ShieldAlert className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
                       <p>
                         Les politiques RLS réservent la lecture de la table{' '}
-                        <span className="font-mono">appointments</span> au rôle{' '}
-                        <span className="font-mono">responsible</span> et aux patients concernés.
-                        L’administrateur technique n’a pas accès aux motifs de consultation.
+                        <span className="font-mono">appointments</span> au patient concerné et aux
+                        accompagnants explicitement autorisés. Ni l’administrateur ni le responsable
+                        spirituel n’ont d’accès automatique aux motifs de consultation.
                       </p>
                     </div>
                   ) : (
@@ -2636,7 +2641,7 @@ export const AdminDashboardPage: React.FC = () => {
                 <LoginNotificationsPanel
                   adminId={user?.id ?? ''}
                   settings={workspace.settings}
-                  isAdministrator={isAdministrator}
+                  isAdministrator={isDirection}
                   onRefreshSettings={async () => {
                     await Promise.all([loadWorkspace(true), refreshSiteConfig()]);
                   }}
@@ -2666,7 +2671,7 @@ export const AdminDashboardPage: React.FC = () => {
                       <option value="member">Tous les membres</option>
                       <option value="patient">Patients</option>
                       <option value="editor">Éditeurs</option>
-                      <option value="responsible">Responsables spirituels</option>
+                      <option value="spiritual_responsible">Responsables spirituels</option>
                       <option value="administrator">Administrateurs</option>
                     </select>
                   </div>
@@ -2868,7 +2873,7 @@ export const AdminDashboardPage: React.FC = () => {
                         </div>
                         <button
                           type="button"
-                          disabled={!isAdministrator || busyKey === feat.key}
+                          disabled={!isDirection || busyKey === feat.key}
                           onClick={() => void handleToggleFeature(feat.key, feat.is_enabled)}
                           className={`px-3.5 py-2 rounded-md font-medium shrink-0 cursor-pointer disabled:opacity-50 ${
                             feat.is_enabled
@@ -3103,7 +3108,7 @@ export const AdminDashboardPage: React.FC = () => {
                 contents={workspace.contents}
                 events={workspace.events}
                 media={workspace.media}
-                canValidateAndPublish={isAdministrator || isResponsible}
+                canValidateAndPublish={isDirection}
                 onFeedback={setFeedback}
               />
             )}
@@ -3113,7 +3118,7 @@ export const AdminDashboardPage: React.FC = () => {
               <CommunityManagerSection
                 media={workspace.media}
                 contents={workspace.contents}
-                canModerate={isAdministrator || isResponsible}
+                canModerate={isDirection}
                 onFeedback={setFeedback}
               />
             )}
@@ -3140,7 +3145,7 @@ export const AdminDashboardPage: React.FC = () => {
             {/* 15f. SUPERVISION MESSAGERIE (SANS ACCÈS AUTOMATIQUE AUX CONVERSATIONS PRIVÉES) */}
             {activeSection === 'messaging_supervision' && (
               <MessagingSupervisionSection
-                isAdministrator={isAdministrator}
+                isAdministrator={isDirection}
                 onFeedback={setFeedback}
               />
             )}
@@ -3396,7 +3401,7 @@ export const AdminDashboardPage: React.FC = () => {
                                 {formatGabonDateTime(h.created_at)} {h.note ? `· ${h.note}` : ''}
                               </p>
                             </div>
-                            {isAdministrator && h.old_value !== null && (
+                            {isDirection && h.old_value !== null && (
                               <button
                                 type="button"
                                 disabled={busyKey === `restore:${h.id}`}
@@ -3418,7 +3423,7 @@ export const AdminDashboardPage: React.FC = () => {
                   <LoginNotificationsPanel
                     adminId={user?.id ?? ''}
                     settings={workspace.settings}
-                    isAdministrator={isAdministrator}
+                    isAdministrator={isDirection}
                     onRefreshSettings={async () => {
                       await Promise.all([loadWorkspace(true), refreshSiteConfig()]);
                     }}
@@ -3434,7 +3439,7 @@ export const AdminDashboardPage: React.FC = () => {
                 <LoginNotificationsPanel
                   adminId={user?.id ?? ''}
                   settings={workspace.settings}
-                  isAdministrator={isAdministrator}
+                  isAdministrator={isDirection}
                   onRefreshSettings={async () => {
                     await Promise.all([loadWorkspace(true), refreshSiteConfig()]);
                   }}
@@ -3448,6 +3453,13 @@ export const AdminDashboardPage: React.FC = () => {
             {activeSection === 'security' && (
               <div className="space-y-6">
                 <MfaSecurityCard />
+
+                <DirectionGovernancePanel
+                  members={workspace.members}
+                  onRefreshMembers={async () => {
+                    await Promise.all([loadWorkspace(true), refreshMemberData()]);
+                  }}
+                />
 
                 <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
                   <div className="space-y-1">
@@ -3487,8 +3499,8 @@ export const AdminDashboardPage: React.FC = () => {
                             <td className="py-2.5 px-3 text-[#5C4033] dark:text-[#D5CFC2]">
                               {row.editor}
                             </td>
-                            <td className="py-2.5 px-3 text-[#5C4033] dark:text-[#D5CFC2]">
-                              {row.responsible}
+                            <td className="py-2.5 px-3 font-medium text-[#1B4332] dark:text-[#A68438]">
+                              {row.spiritual_responsible}
                             </td>
                             <td className="py-2.5 pl-3 font-medium text-[#1B4332] dark:text-[#A68438]">
                               {row.administrator}

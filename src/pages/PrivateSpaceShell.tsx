@@ -39,7 +39,7 @@ export const PrivateSpaceShell: React.FC<PrivateSpaceShellProps> = ({ space }) =
             </span>
           </div>
           <Link
-            to="/espace-client"
+            to="/espace-membre"
             className="text-[#1B4332] font-medium hover:underline"
           >
             {t('spaces.backToMember')}
@@ -52,7 +52,7 @@ export const PrivateSpaceShell: React.FC<PrivateSpaceShellProps> = ({ space }) =
             <p className="leading-relaxed">
               Cet espace d’administration est strictement réservé aux comptes disposant du rôle{' '}
               <span className="font-mono text-[#111411]">administrator</span> ou{' '}
-              <span className="font-mono text-[#111411]">responsible</span> dans{' '}
+              <span className="font-mono text-[#111411]">spiritual_responsible</span> dans{' '}
               <span className="font-mono text-[#111411]">public.user_roles</span>. Aucun rôle
               administrateur n’est jamais accordé côté navigateur.
             </p>

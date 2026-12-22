@@ -484,7 +484,10 @@ Deno.serve(async (request: Request) => {
       .from('user_roles')
       .select('role')
       .eq('user_id', verifiedUser.id);
-    isAdmin = (roleRows ?? []).some((r) => String((r as { role: string }).role) === 'administrator');
+    isAdmin = (roleRows ?? []).some((r) => {
+      const role = String((r as { role: string }).role);
+      return role === 'administrator' || role === 'spiritual_responsible' || role === 'responsible';
+    });
   }
 
   // ---- ACTION 1 : STATUS (admin uniquement) ----

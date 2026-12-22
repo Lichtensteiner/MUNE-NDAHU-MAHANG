@@ -89,9 +89,9 @@ export const DynamicFooter: React.FC = () => {
           <ul className="space-y-1.5 text-[#F8F6F0]/75">
             <li><Link to="/connexion" className="hover:text-[#A68438]">{t('footer.spaceLinks.login')}</Link></li>
             <li><Link to="/inscription" className="hover:text-[#A68438]">{t('footer.spaceLinks.register')}</Link></li>
-            <li><Link to="/espace-client" className="hover:text-[#A68438]">{t('footer.spaceLinks.member')}</Link></li>
+            <li><Link to="/espace-membre" className="hover:text-[#A68438]">{t('footer.spaceLinks.member')}</Link></li>
             <li><Link to="/espace-patient" className="hover:text-[#A68438]">{t('footer.spaceLinks.patient')}</Link></li>
-            <li><Link to="/espace-responsable" className="hover:text-[#A68438]">{t('footer.spaceLinks.responsible')}</Link></li>
+            <li><Link to="/espace-direction-spirituelle" className="hover:text-[#A68438]">{t('footer.spaceLinks.responsible')}</Link></li>
             <li><Link to="/espace-editeur" className="hover:text-[#A68438]">{t('footer.spaceLinks.editor')}</Link></li>
             <li><Link to="/administration" className="hover:text-[#A68438]">{t('footer.spaceLinks.admin')}</Link></li>
           </ul>

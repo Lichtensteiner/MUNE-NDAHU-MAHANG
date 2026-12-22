@@ -194,7 +194,7 @@ const MON_ESPACE_ITEMS: DropdownSubItem[] = [
     icon: <UserPlus className="w-4 h-4 text-[#A68438]" />,
   },
   {
-    to: '/espace-client',
+    to: '/espace-membre',
     label: 'Espace membre',
     description: 'Inscriptions, paiements FCFA et reçus officiels',
     icon: <User className="w-4 h-4 text-[#A68438]" />,
@@ -229,7 +229,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const navContainerRef = useRef<HTMLElement | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const location = useLocation();
-  const { user, profile, roles, signOut } = useAuth();
+  const { user, profile, roles, accessibleSpaces, signOut } = useAuth();
   const { themeMode, setThemeMode } = useTheme();
 
   const dropdownGroups: NavDropdownGroup[] = [
@@ -278,7 +278,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
   const monEspaceItems: DropdownSubItem[] = [
     { to: '/connexion', label: t('nav.account.login.label'), description: t('nav.account.login.description'), icon: <LogIn className="w-4 h-4 text-[#A68438]" /> },
     { to: '/inscription', label: t('nav.account.register.label'), description: t('nav.account.register.description'), icon: <UserPlus className="w-4 h-4 text-[#A68438]" /> },
-    { to: '/espace-client', label: t('nav.account.memberSpace.label'), description: t('nav.account.memberSpace.description'), icon: <User className="w-4 h-4 text-[#A68438]" /> },
+    { to: '/espace-membre', label: t('nav.account.memberSpace.label'), description: t('nav.account.memberSpace.description'), icon: <User className="w-4 h-4 text-[#A68438]" /> },
     { to: '/espace-patient', label: t('nav.account.patientSpace.label'), description: t('nav.account.patientSpace.description'), icon: <Lock className="w-4 h-4 text-[#A68438]" /> },
     { to: '/administration', label: t('nav.account.adminAccess.label'), description: t('nav.account.adminAccess.description'), icon: <FileText className="w-4 h-4 text-[#A68438]" /> },
   ];
@@ -591,7 +591,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                         </div>
 
                         <Link
-                          to="/espace-client?tab=profil"
+                          to="/espace-membre?tab=profil"
                           onClick={() => setOpenDropdown(null)}
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
@@ -599,7 +599,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           <span>{t('nav.account.profile')}</span>
                         </Link>
                         <Link
-                          to="/espace-client"
+                          to="/espace-membre"
                           onClick={() => setOpenDropdown(null)}
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
@@ -607,7 +607,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           <span>{t('nav.account.memberSpace.label')}</span>
                         </Link>
                         <Link
-                          to="/espace-client?tab=notifications"
+                          to="/espace-membre?tab=notifications"
                           onClick={() => setOpenDropdown(null)}
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
@@ -615,7 +615,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           <span>{t('nav.account.notifications')}</span>
                         </Link>
                         <Link
-                          to="/espace-client?tab=parametres"
+                          to="/espace-membre?tab=parametres"
                           onClick={() => setOpenDropdown(null)}
                           className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                         >
@@ -623,6 +623,16 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           <span>{t('nav.account.settings')}</span>
                         </Link>
 
+                        {accessibleSpaces.length > 1 && (
+                          <Link
+                            to="/choisir-espace"
+                            onClick={() => setOpenDropdown(null)}
+                            className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#A68438] text-xs font-semibold transition-colors border-t border-[#253B2F] mt-1 pt-2.5"
+                          >
+                            <ShieldCheck className="w-4 h-4 text-[#A68438] shrink-0" />
+                            <span>Changer d’espace ({accessibleSpaces.length})</span>
+                          </Link>
+                        )}
                         {roles.includes('patient') && (
                           <Link
                             to="/espace-patient"
@@ -633,9 +643,9 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             <span>{t('nav.account.confidentialPatient')}</span>
                           </Link>
                         )}
-                        {roles.includes('responsible') && (
+                        {roles.includes('spiritual_responsible') && (
                           <Link
-                            to="/espace-responsable"
+                            to="/espace-direction-spirituelle"
                             onClick={() => setOpenDropdown(null)}
                             className="flex items-center gap-3 p-2.5 rounded-lg hover:bg-[#1E261E] text-[#F8F6F0] text-xs font-medium transition-colors"
                           >
@@ -653,7 +663,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                             <span>{t('nav.account.editorSpace')}</span>
                           </Link>
                         )}
-                        {(roles.includes('responsible') || roles.includes('administrator')) && (
+                        {(roles.includes('spiritual_responsible') || roles.includes('administrator')) && (
                           <Link
                             to="/administration"
                             onClick={() => setOpenDropdown(null)}
@@ -680,7 +690,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                       <div className="space-y-1">
                         <div className="p-2 border-b border-[#253B2F] mb-1 space-y-2">
                           <GoogleAuthButton
-                            redirectTo="/espace-client"
+                            redirectTo="/espace-membre"
                             size="sm"
                             fullWidth
                             variant="light"
@@ -889,33 +899,42 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                         {user ? (
                           <>
                             <NavLink
-                              to="/espace-client?tab=profil"
+                              to="/espace-membre?tab=profil"
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <IdCard className="w-4 h-4 text-[#A68438]" />
                               <span>{t('nav.account.profile')}</span>
                             </NavLink>
                             <NavLink
-                              to="/espace-client"
+                              to="/espace-membre"
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <User className="w-4 h-4 text-[#A68438]" />
                               <span>{t('nav.account.memberSpace.label')}</span>
                             </NavLink>
                             <NavLink
-                              to="/espace-client?tab=notifications"
+                              to="/espace-membre?tab=notifications"
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <Bell className="w-4 h-4 text-[#A68438]" />
                               <span>{t('nav.account.notifications')}</span>
                             </NavLink>
                             <NavLink
-                              to="/espace-client?tab=parametres"
+                              to="/espace-membre?tab=parametres"
                               className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#F8F6F0]/90 hover:bg-[#1E261E]"
                             >
                               <Settings className="w-4 h-4 text-[#A68438]" />
                               <span>{t('nav.account.settings')}</span>
                             </NavLink>
+                            {accessibleSpaces.length > 1 && (
+                              <NavLink
+                                to="/choisir-espace"
+                                className="min-h-[44px] px-3 py-2 rounded-md flex items-center gap-3 text-xs text-[#A68438] font-semibold hover:bg-[#1E261E]"
+                              >
+                                <ShieldCheck className="w-4 h-4 text-[#A68438]" />
+                                <span>Changer d’espace ({accessibleSpaces.length})</span>
+                              </NavLink>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -932,7 +951,7 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
                           <>
                             <div className="py-1.5 space-y-2">
                               <GoogleAuthButton
-                                redirectTo="/espace-client"
+                                redirectTo="/espace-membre"
                                 size="sm"
                                 fullWidth
                                 label={t('common.continueWithGoogle')}
