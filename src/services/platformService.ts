@@ -1,3 +1,4 @@
+import { ENV_CONFIG } from '../config/env';
 import { supabase } from './supabaseClient';
 import { sanitizeTextField } from './memberService';
 import {
@@ -25,16 +26,116 @@ import type {
   SystemErrorLog,
 } from '../types/domain';
 
-function isMissingTable(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const code = 'code' in error ? String((error as { code?: unknown }).code) : '';
-  const msg = 'message' in error ? String((error as { message?: unknown }).message).toLowerCase() : '';
-  return (
-    code === 'PGRST205' ||
+export type SupabaseErrorKind =
+  | 'config_error'
+  | 'missing_table'
+  | 'permission_denied'
+  | 'auth_expired'
+  | 'schema_mismatch'
+  | 'network'
+  | 'unknown';
+
+export interface PatientTableError {
+  table: string;
+  kind: SupabaseErrorKind;
+  code: string | null;
+  message: string;
+}
+
+export interface PatientSpaceDiagnostic {
+  configError: string | null;
+  missingTables: string[];
+  permissionErrors: PatientTableError[];
+  otherErrors: PatientTableError[];
+}
+
+function getErrorMeta(error: unknown): { code: string; message: string; lower: string } {
+  if (!error || typeof error !== 'object') {
+    const message = typeof error === 'string' ? error : '';
+    return { code: '', message, lower: message.toLowerCase() };
+  }
+  const code = 'code' in error && error.code != null ? String(error.code) : '';
+  const message = 'message' in error && error.message != null ? String(error.message) : '';
+  return { code, message, lower: message.toLowerCase() };
+}
+
+export function classifySupabaseError(error: unknown): SupabaseErrorKind {
+  const { code, lower } = getErrorMeta(error);
+
+  if (
     code === '42P01' ||
-    msg.includes('could not find') ||
-    msg.includes('does not exist')
-  );
+    code === 'PGRST205' ||
+    /relation\s+"?[^"]+"?\s+does not exist/i.test(lower) ||
+    lower.includes('could not find the table')
+  ) {
+    return 'missing_table';
+  }
+
+  if (
+    code === '42501' ||
+    lower.includes('row-level security') ||
+    lower.includes('permission denied')
+  ) {
+    return 'permission_denied';
+  }
+
+  if (
+    code === 'PGRST301' ||
+    lower.includes('jwt expired') ||
+    lower.includes('invalid jwt') ||
+    lower.includes('invalid api key') ||
+    lower.includes('not authenticated')
+  ) {
+    return 'auth_expired';
+  }
+
+  if (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    code === '42883' ||
+    /column\s+"?[^"]+"?\s+does not exist/i.test(lower) ||
+    /could not find the\s+'[^']+'\s+column/i.test(lower) ||
+    /function\s+.+\s+does not exist/i.test(lower)
+  ) {
+    return 'schema_mismatch';
+  }
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed')
+  ) {
+    return 'network';
+  }
+
+  return 'unknown';
+}
+
+function isMissingTable(error: unknown): boolean {
+  if (!error) return false;
+  return classifySupabaseError(error) === 'missing_table';
+}
+
+function formatPatientSupabaseError(error: unknown, tableName: string): string {
+  const { code, message } = getErrorMeta(error);
+  const kind = classifySupabaseError(error);
+
+  switch (kind) {
+    case 'missing_table':
+      return `La table « ${tableName} » n’existe pas encore dans Supabase (${code || '42P01'}). Exécutez manuellement la migration 202612180001 puis 202612270001 dans Supabase SQL Editor.`;
+    case 'permission_denied':
+      return `Accès refusé par la politique de sécurité RLS sur « ${tableName} » (${code || '42501'}). Vérifiez que votre compte dispose bien du rôle « patient » et que vous agissez uniquement sur votre propre dossier.`;
+    case 'auth_expired':
+      return `Votre session Supabase a expiré ou la clé API est invalide (${code || 'AUTH'}). Reconnectez-vous puis réessayez.`;
+    case 'schema_mismatch':
+      return `Incompatibilité de schéma détectée sur « ${tableName} » (${code || 'SCHEMA'}) : ${message || 'colonne ou fonction attendue absente'}.`;
+    case 'network':
+      return `Impossible de joindre Supabase pour accéder à « ${tableName} ». Vérifiez votre connexion réseau et l’URL du projet.`;
+    default:
+      return message
+        ? `Erreur Supabase sur « ${tableName} »${code ? ` (${code})` : ''} : ${message}`
+        : `Opération impossible sur « ${tableName} ».`;
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -215,6 +316,7 @@ export async function fetchMyPatientSpace(patientId: string): Promise<{
   messages: PrivateMessage[];
   availability: AppointmentAvailability[];
   migrationPending: boolean;
+  diagnostic: PatientSpaceDiagnostic;
 }> {
   if (!supabase) {
     return {
@@ -223,7 +325,15 @@ export async function fetchMyPatientSpace(patientId: string): Promise<{
       documents: [],
       messages: [],
       availability: [],
-      migrationPending: true,
+      migrationPending: false,
+      diagnostic: {
+        configError:
+          ENV_CONFIG.configDiagnostic ||
+          'Le client Supabase n’est pas initialisé (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY manquantes ou invalides).',
+        missingTables: [],
+        permissionErrors: [],
+        otherErrors: [],
+      },
     };
   }
 
@@ -252,19 +362,42 @@ export async function fetchMyPatientSpace(patientId: string): Promise<{
       .order('start_at', { ascending: true }),
   ]);
 
-  const missing =
-    isMissingTable(recRes.error) ||
-    isMissingTable(apptRes.error) ||
-    isMissingTable(docRes.error) ||
-    isMissingTable(msgRes.error);
+  const diagnostic: PatientSpaceDiagnostic = {
+    configError: null,
+    missingTables: [],
+    permissionErrors: [],
+    otherErrors: [],
+  };
+
+  const results: Array<{ table: string; error: unknown }> = [
+    { table: 'patient_records', error: recRes.error },
+    { table: 'appointments', error: apptRes.error },
+    { table: 'patient_documents', error: docRes.error },
+    { table: 'private_messages', error: msgRes.error },
+    { table: 'appointment_availability', error: availRes.error },
+  ];
+
+  for (const { table, error } of results) {
+    if (!error) continue;
+    const { code, message } = getErrorMeta(error);
+    const kind = classifySupabaseError(error);
+    if (kind === 'missing_table') {
+      diagnostic.missingTables.push(table);
+    } else if (kind === 'permission_denied') {
+      diagnostic.permissionErrors.push({ table, kind, code: code || null, message });
+    } else {
+      diagnostic.otherErrors.push({ table, kind, code: code || null, message });
+    }
+  }
 
   return {
-    record: (recRes.data as PatientRecord | null) ?? null,
-    appointments: (apptRes.data ?? []) as AppointmentItem[],
-    documents: (docRes.data ?? []) as PatientDocument[],
-    messages: (msgRes.data ?? []) as PrivateMessage[],
-    availability: (availRes.data ?? []) as AppointmentAvailability[],
-    migrationPending: missing,
+    record: recRes.error ? null : ((recRes.data as PatientRecord | null) ?? null),
+    appointments: apptRes.error ? [] : ((apptRes.data ?? []) as AppointmentItem[]),
+    documents: docRes.error ? [] : ((docRes.data ?? []) as PatientDocument[]),
+    messages: msgRes.error ? [] : ((msgRes.data ?? []) as PrivateMessage[]),
+    availability: availRes.error ? [] : ((availRes.data ?? []) as AppointmentAvailability[]),
+    migrationPending: diagnostic.missingTables.length > 0,
+    diagnostic,
   };
 }
 
@@ -273,7 +406,9 @@ export async function saveOwnPatientRecord(params: {
   isAdultAttested: boolean;
   intakeNotes: string;
 }): Promise<void> {
-  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  if (!supabase) {
+    throw new Error(ENV_CONFIG.configDiagnostic || 'Client Supabase non initialisé.');
+  }
   const parsed = patientRecordSchema.safeParse({
     patientId: params.patientId,
     isAdultAttested: params.isAdultAttested,
@@ -290,7 +425,7 @@ export async function saveOwnPatientRecord(params: {
     },
     { onConflict: 'patient_id' }
   );
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(formatPatientSupabaseError(error, 'patient_records'));
 }
 
 export async function createPatientAppointment(params: {
@@ -299,7 +434,9 @@ export async function createPatientAppointment(params: {
   preferredDate?: string;
   motifSummary: string;
 }): Promise<void> {
-  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  if (!supabase) {
+    throw new Error(ENV_CONFIG.configDiagnostic || 'Client Supabase non initialisé.');
+  }
   const parsed = appointmentRequestSchema.safeParse({
     patientId: params.patientId,
     mode: params.mode,
@@ -318,7 +455,7 @@ export async function createPatientAppointment(params: {
       : null,
     motif_summary: parsed.data.motifSummary,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(formatPatientSupabaseError(error, 'appointments'));
 }
 
 export async function sendConfidentialMessage(params: {
@@ -327,7 +464,9 @@ export async function sendConfidentialMessage(params: {
   senderRole: 'patient' | 'spiritual_responsible';
   body: string;
 }): Promise<void> {
-  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  if (!supabase) {
+    throw new Error(ENV_CONFIG.configDiagnostic || 'Client Supabase non initialisé.');
+  }
   const parsed = confidentialMessageSchema.safeParse({
     patientId: params.patientId,
     senderId: params.senderId,
@@ -344,7 +483,7 @@ export async function sendConfidentialMessage(params: {
     sender_role: parsed.data.senderRole,
     body: parsed.data.body,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(formatPatientSupabaseError(error, 'private_messages'));
 }
 
 export async function fetchResponsibleQueue(): Promise<{
@@ -354,7 +493,7 @@ export async function fetchResponsibleQueue(): Promise<{
   migrationPending: boolean;
 }> {
   if (!supabase) {
-    return { appointments: [], messages: [], availability: [], migrationPending: true };
+    return { appointments: [], messages: [], availability: [], migrationPending: false };
   }
   const [apptRes, msgRes, availRes] = await Promise.all([
     supabase.from('appointments').select('*').order('created_at', { ascending: false }).limit(50),
@@ -362,11 +501,14 @@ export async function fetchResponsibleQueue(): Promise<{
     supabase.from('appointment_availability').select('*').order('start_at', { ascending: true }).limit(40),
   ]);
 
-  const missing = isMissingTable(apptRes.error) || isMissingTable(msgRes.error);
+  const missing =
+    isMissingTable(apptRes.error) ||
+    isMissingTable(msgRes.error) ||
+    isMissingTable(availRes.error);
   return {
-    appointments: (apptRes.data ?? []) as AppointmentItem[],
-    messages: (msgRes.data ?? []) as PrivateMessage[],
-    availability: (availRes.data ?? []) as AppointmentAvailability[],
+    appointments: apptRes.error ? [] : ((apptRes.data ?? []) as AppointmentItem[]),
+    messages: msgRes.error ? [] : ((msgRes.data ?? []) as PrivateMessage[]),
+    availability: availRes.error ? [] : ((availRes.data ?? []) as AppointmentAvailability[]),
     migrationPending: missing,
   };
 }
@@ -377,7 +519,9 @@ export async function updateAppointmentDecision(params: {
   status: AppointmentStatus;
   responsibleNote?: string;
 }): Promise<void> {
-  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  if (!supabase) {
+    throw new Error(ENV_CONFIG.configDiagnostic || 'Client Supabase non initialisé.');
+  }
   const { error } = await supabase
     .from('appointments')
     .update({
@@ -386,7 +530,7 @@ export async function updateAppointmentDecision(params: {
       responsible_note: sanitizeTextField(params.responsibleNote, 1500),
     })
     .eq('id', params.appointmentId);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(formatPatientSupabaseError(error, 'appointments'));
 }
 
 // -----------------------------------------------------------------------------

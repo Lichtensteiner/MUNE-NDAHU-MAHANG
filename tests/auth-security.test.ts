@@ -38,7 +38,7 @@ import {
   parseValidatedTempleCoords,
 } from '../src/services/geolocationService';
 import { isPotentiallySecretSettingKey } from '../src/services/settingsService';
-import { buildSafeCsvContent } from '../src/services/platformService';
+import { buildSafeCsvContent, classifySupabaseError } from '../src/services/platformService';
 import {
   evaluatePasswordStrength,
   isWeakPassword,
@@ -2516,7 +2516,23 @@ function runTests() {
   const editorSpace = fs.readFileSync(path.join(rootDir, 'src/pages/EditorSpacePage.tsx'), 'utf8');
   assert.ok(editorSpace.includes('fetchEditorWorkspace') && editorSpace.includes('SpaceSwitcher'));
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB & 5-ROLE RBAC/AUDIT TESTS PASSED (33/33)');
+  // 34. Diagnostic précis des erreurs de l'Espace Patient (config vs table absente vs RLS vs schéma)
+  assert.equal(classifySupabaseError({ code: '42P01', message: 'relation "public.patient_records" does not exist' }), 'missing_table');
+  assert.equal(classifySupabaseError({ code: 'PGRST205', message: "Could not find the table 'public.appointments' in the schema cache" }), 'missing_table');
+  assert.equal(classifySupabaseError({ code: '42501', message: 'new row violates row-level security policy for table "patient_records"' }), 'permission_denied');
+  assert.equal(classifySupabaseError({ code: '42501', message: 'permission denied for table appointments' }), 'permission_denied');
+  assert.equal(classifySupabaseError({ code: '42703', message: 'column patient_records.intake_notes does not exist' }), 'schema_mismatch');
+  assert.equal(classifySupabaseError({ code: '42883', message: 'function public.has_authorized_patient_access(uuid) does not exist' }), 'schema_mismatch');
+  assert.equal(classifySupabaseError({ code: 'PGRST301', message: 'JWT expired' }), 'auth_expired');
+  assert.equal(classifySupabaseError({ message: 'TypeError: Failed to fetch' }), 'network');
+  assert.ok(patientPageText.includes('diagnostic.configError'));
+  assert.ok(patientPageText.includes('diagnostic.missingTables'));
+  assert.ok(patientPageText.includes('diagnostic.permissionErrors'));
+  assert.ok(patientPageText.includes("isTableUnavailable('patient_records')"));
+  assert.ok(patientPageText.includes("isTableUnavailable('appointments')"));
+  assert.ok(patientPageText.includes("isTableUnavailable('private_messages')"));
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT & PATIENT DIAGNOSTIC TESTS PASSED (34/34)');
 }
 
 runTests();

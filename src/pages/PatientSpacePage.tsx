@@ -7,7 +7,9 @@ import {
   Lock,
   MessageCircle,
   MessageSquare,
+  RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Video,
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import {
   fetchMyPatientSpace,
   saveOwnPatientRecord,
   sendConfidentialMessage,
+  type PatientSpaceDiagnostic,
 } from '../services/platformService';
 import type {
   AppointmentAvailability,
@@ -43,7 +46,12 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
   );
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [migrationPending, setMigrationPending] = useState(false);
+  const [diagnostic, setDiagnostic] = useState<PatientSpaceDiagnostic>({
+    configError: null,
+    missingTables: [],
+    permissionErrors: [],
+    otherErrors: [],
+  });
   const [record, setRecord] = useState<PatientRecord | null>(null);
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [documents, setDocuments] = useState<PatientDocument[]>([]);
@@ -56,7 +64,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
   const [apptDate, setApptDate] = useState('');
   const [motif, setMotif] = useState('');
   const [msgText, setMsgText] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!user) return;
@@ -70,7 +78,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
       setDocuments(res.documents);
       setMessages(res.messages);
       setAvailability(res.availability);
-      setMigrationPending(res.migrationPending);
+      setDiagnostic(res.diagnostic);
     } finally {
       setLoading(false);
     }
@@ -82,6 +90,19 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
 
   if (!user) return null;
 
+  const isTableUnavailable = (tableName: string): boolean => {
+    if (diagnostic.configError) return true;
+    if (diagnostic.missingTables.includes(tableName)) return true;
+    if (diagnostic.permissionErrors.some((e) => e.table === tableName)) return true;
+    return false;
+  };
+
+  const hasAnyDiagnostic =
+    Boolean(diagnostic.configError) ||
+    diagnostic.missingTables.length > 0 ||
+    diagnostic.permissionErrors.length > 0 ||
+    diagnostic.otherErrors.length > 0;
+
   const handleSaveDossier = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
@@ -92,9 +113,12 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
         intakeNotes,
       });
       await loadData();
-      setFeedback('Dossier personnel confidentiel enregistré.');
+      setFeedback({ type: 'success', text: 'Dossier personnel confidentiel enregistré.' });
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Enregistrement impossible.');
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Enregistrement impossible.',
+      });
     }
   };
 
@@ -111,9 +135,15 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
       setMotif('');
       setApptDate('');
       await loadData();
-      setFeedback('Demande de rendez-vous transmise au Responsable spirituel.');
+      setFeedback({
+        type: 'success',
+        text: 'Demande de rendez-vous transmise au Responsable spirituel.',
+      });
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Impossible d’envoyer la demande.');
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Impossible d’envoyer la demande.',
+      });
     }
   };
 
@@ -130,7 +160,10 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
       setMsgText('');
       await loadData();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Envoi impossible.');
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Envoi impossible.',
+      });
     }
   };
 
@@ -168,21 +201,135 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
         </div>
       </section>
 
-      {migrationPending && (
-        <div className="p-4 bg-[#EFECE4] dark:bg-[#161B16] border border-[#A68438]/50 rounded-xl flex items-start gap-3 text-xs text-[#5C4033] dark:text-[#C9C2B2]">
-          <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
-          <p>
-            Les tables confidentielles (<span className="font-mono">patient_records</span>,{' '}
-            <span className="font-mono">appointments</span>,{' '}
-            <span className="font-mono">private_messages</span>) attendent l’exécution de la
-            migration <span className="font-mono">202612180001</span> dans Supabase SQL Editor.
-          </p>
+      {hasAnyDiagnostic && (
+        <div className="space-y-2.5 text-xs">
+          {diagnostic.configError && (
+            <div className="p-4 bg-[#FFF5F5] dark:bg-[#231414] border border-[#9B2C2C]/45 rounded-xl flex items-start justify-between gap-3 text-[#742A2A] dark:text-[#F5B7B1]">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">Configuration Supabase requise</p>
+                  <p>{diagnostic.configError}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-current/30 font-medium shrink-0 cursor-pointer hover:opacity-80"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Vérifier
+              </button>
+            </div>
+          )}
+
+          {diagnostic.missingTables.length > 0 && (
+            <div className="p-4 bg-[#EFECE4] dark:bg-[#161B16] border border-[#A68438]/55 rounded-xl flex items-start justify-between gap-3 text-[#5C4033] dark:text-[#C9C2B2]">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                    Tables de l’Espace Patient absentes dans Supabase
+                  </p>
+                  <p>
+                    Les tables suivantes n’ont pas été trouvées dans votre base :{' '}
+                    <span className="font-mono">
+                      {diagnostic.missingTables.join(', ')}
+                    </span>
+                    . Exécutez manuellement la migration{' '}
+                    <span className="font-mono">202612180001</span> (puis{' '}
+                    <span className="font-mono">202612270001</span> pour la confidentialité
+                    renforcée à 5 rôles) dans Supabase SQL Editor. L’onglet « Messages »
+                    (messagerie instantanée) reste disponible indépendamment.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#A68438]/50 font-medium shrink-0 cursor-pointer hover:bg-[#FFFFFF]/60 dark:hover:bg-[#111411]"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Vérifier
+              </button>
+            </div>
+          )}
+
+          {diagnostic.permissionErrors.length > 0 && (
+            <div className="p-4 bg-[#FFF5F5] dark:bg-[#231414] border border-[#9B2C2C]/45 rounded-xl flex items-start justify-between gap-3 text-[#742A2A] dark:text-[#F5B7B1]">
+              <div className="flex items-start gap-2.5">
+                <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    Accès refusé par la protection de confidentialité (RLS)
+                  </p>
+                  <p>
+                    Supabase a refusé la lecture sur :{' '}
+                    <span className="font-mono">
+                      {diagnostic.permissionErrors.map((e) => e.table).join(', ')}
+                    </span>
+                    . Les politiques RLS restent actives : seul le patient propriétaire (disposant
+                    du rôle <span className="font-mono">patient</span>) ou un accompagnant
+                    explicitement autorisé peut accéder à ces données.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-current/30 font-medium shrink-0 cursor-pointer hover:opacity-80"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Vérifier
+              </button>
+            </div>
+          )}
+
+          {diagnostic.otherErrors.length > 0 && (
+            <div className="p-4 bg-[#FFF5F5] dark:bg-[#231414] border border-[#9B2C2C]/45 rounded-xl flex items-start justify-between gap-3 text-[#742A2A] dark:text-[#F5B7B1]">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">
+                    Erreur de chargement détectée sur Supabase
+                  </p>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {diagnostic.otherErrors.map((e) => (
+                      <li key={`${e.table}-${e.code || e.kind}`}>
+                        <span className="font-mono">{e.table}</span>
+                        {e.code ? ` (${e.code})` : ''} :{' '}
+                        {e.kind === 'auth_expired'
+                          ? 'session expirée ou clé API invalide.'
+                          : e.kind === 'network'
+                            ? 'impossible de joindre Supabase.'
+                            : e.message || 'erreur technique.'}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-current/30 font-medium shrink-0 cursor-pointer hover:opacity-80"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Vérifier
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       {feedback && (
-        <div className="p-3.5 rounded-lg bg-[#FFFFFF] dark:bg-[#161B16] border border-[#1B4332]/40 text-xs text-[#1B4332] dark:text-[#A68438]">
-          {feedback}
+        <div
+          className={`p-3.5 rounded-lg border text-xs ${
+            feedback.type === 'error'
+              ? 'bg-[#FFF5F5] dark:bg-[#231414] border-[#9B2C2C]/45 text-[#742A2A] dark:text-[#F5B7B1]'
+              : 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#1B4332]/40 text-[#1B4332] dark:text-[#A68438]'
+          }`}
+        >
+          {feedback.text}
         </div>
       )}
 
@@ -251,7 +398,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={migrationPending}
+                  disabled={isTableUnavailable('patient_records')}
                   className="px-4 py-2.5 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
                 >
                   Enregistrer mon dossier
@@ -321,7 +468,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                 </div>
                 <button
                   type="submit"
-                  disabled={migrationPending}
+                  disabled={isTableUnavailable('appointments')}
                   className="w-full py-2.5 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
                 >
                   Envoyer la demande
@@ -433,7 +580,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                 />
                 <button
                   type="submit"
-                  disabled={migrationPending}
+                  disabled={isTableUnavailable('private_messages')}
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
