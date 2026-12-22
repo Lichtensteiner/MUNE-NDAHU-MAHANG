@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Star,
   Trash2,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { MemberAvatar } from '../MemberAvatar';
@@ -29,6 +30,7 @@ import {
 import { supabase } from '../../services/supabaseClient';
 import type {
   AdminCommunityStats,
+  AdminMemberSummary,
   CommentStatus,
   CommunityReview,
   MediaItem,
@@ -36,24 +38,27 @@ import type {
   ReviewStatus,
   SiteContentItem,
 } from '../../types/domain';
-import { formatGabonDateTime } from '../../utils/formatters';
+import { formatGabonDateTime, formatMemberNumber } from '../../utils/formatters';
 
 interface CommunityManagerSectionProps {
   media: MediaItem[];
   contents: SiteContentItem[];
+  members?: AdminMemberSummary[];
   canModerate: boolean;
   onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
 }
 
-type CommunityTab = 'comments' | 'reviews' | 'stats';
+type CommunityTab = 'comments' | 'reviews' | 'members' | 'stats';
 
 export const CommunityManagerSection: React.FC<CommunityManagerSectionProps> = ({
   media,
   contents,
+  members = [],
   canModerate,
   onFeedback,
 }) => {
   const [activeTab, setActiveTab] = useState<CommunityTab>('comments');
+  const [communityMemberSearch, setCommunityMemberSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [migrationPending, setMigrationPending] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -292,6 +297,11 @@ export const CommunityManagerSection: React.FC<CommunityManagerSectionProps> = (
               id: 'reviews' as CommunityTab,
               label: `Avis (${reviews.length})${stats.pending_reviews > 0 ? ` · ${stats.pending_reviews} en attente` : ''}`,
               icon: <Star className="w-4 h-4" />,
+            },
+            {
+              id: 'members' as CommunityTab,
+              label: `Membres (${members.length})`,
+              icon: <Users className="w-4 h-4" />,
             },
             {
               id: 'stats' as CommunityTab,
@@ -748,6 +758,92 @@ export const CommunityManagerSection: React.FC<CommunityManagerSectionProps> = (
                   </ul>
                 )}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* D. RÉPERTOIRE NUMÉROTÉ DES MEMBRES */}
+        {activeTab === 'members' && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-[#5C4033] dark:text-[#D5CFC2]">
+                Numérotation permanente unique attribuée par Supabase (jamais réutilisée après suppression).
+              </p>
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#78655A]" />
+                <input
+                  type="search"
+                  value={communityMemberSearch}
+                  onChange={(e) => setCommunityMemberSearch(e.target.value)}
+                  placeholder="N°, nom, e-mail, rôle…"
+                  className="w-full pl-8 pr-3 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#DFDAD0] dark:border-[#2C3F33] text-[11px] uppercase tracking-wider text-[#78655A] dark:text-[#A8A095]">
+                    <th className="py-2 pr-3">Référence</th>
+                    <th className="py-2 pr-3">Membre</th>
+                    <th className="py-2 pr-3 hidden md:table-cell">Rôles</th>
+                    <th className="py-2 pr-3">Statut</th>
+                    <th className="py-2 text-right hidden sm:table-cell">Inscription</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE4] dark:divide-[#253B2F]">
+                  {members
+                    .filter((m) => {
+                      const q = communityMemberSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        formatMemberNumber(m.profile.member_number).toLowerCase().includes(q) ||
+                        (m.profile.full_name ?? '').toLowerCase().includes(q) ||
+                        (m.profile.email ?? '').toLowerCase().includes(q) ||
+                        m.roles.some((r) => r.toLowerCase().includes(q))
+                      );
+                    })
+                    .sort((a, b) => (a.profile.member_number ?? 999999) - (b.profile.member_number ?? 999999))
+                    .map(({ profile: m, roles: mRoles }) => (
+                      <tr key={m.id}>
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono text-[11px] font-medium text-[#1B4332] dark:text-[#A68438]">
+                          {formatMemberNumber(m.member_number)}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-2.5">
+                            <MemberAvatar src={m.avatar_url} name={m.full_name} email={m.email} size="sm" />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[#111411] dark:text-[#F8F6F0] truncate">
+                                {m.full_name || 'Membre sans nom'}
+                              </p>
+                              <p className="text-[11px] text-[#78655A] truncate">{m.email}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-3 hidden md:table-cell">
+                          <div className="flex flex-wrap gap-1">
+                            {mRoles.map((r) => (
+                              <span
+                                key={r}
+                                className="px-2 py-0.5 rounded-full text-[10px] border border-[#1B4332]/25 bg-[#1B4332]/5 text-[#1B4332] dark:text-[#E8DFC8] dark:border-[#A68438]/30"
+                              >
+                                {r}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap text-[11px]">
+                          <span className={m.account_status === 'active' ? 'text-[#1B4332] dark:text-[#6EE7B7]' : 'text-[#A68438]'}>
+                            {m.account_status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 text-right hidden sm:table-cell whitespace-nowrap text-[11px] text-[#78655A] tabular-nums">
+                          {formatGabonDateTime(m.created_at)}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

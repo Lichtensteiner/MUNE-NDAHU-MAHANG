@@ -86,6 +86,7 @@ export interface MemberProfile {
   created_at: string;
   updated_at: string;
   last_login_at: string | null;
+  member_number?: number | null;
 }
 
 export interface UserRoleRecord {
@@ -523,17 +524,60 @@ export interface PrivateMessage {
   created_at: string;
 }
 
+export type AdminTaskStatus = 'todo' | 'in_progress' | 'waiting' | 'done' | 'cancelled';
+
 export interface AdminTask {
   id: string;
+  task_number?: number | null;
   title: string;
   description: string | null;
-  status: 'todo' | 'in_progress' | 'waiting' | 'done';
+  status: AdminTaskStatus;
   priority: 'low' | 'normal' | 'high';
   assigned_to: string | null;
   due_at: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface UserDeletionImpactCounts {
+  accompaniment_requests: number;
+  appointments: number;
+  private_messages: number;
+  chat_messages: number;
+  post_comments: number;
+  community_reviews: number;
+  activity_logs: number;
+  patient_records: number;
+}
+
+export interface UserDeletionPreview {
+  target: {
+    id: string;
+    full_name: string | null;
+    email: string | null;
+    account_status: AccountStatus;
+    member_number: number | null;
+    roles: string[];
+    is_direction: boolean;
+  };
+  impact: UserDeletionImpactCounts;
+  totalHistoricalRecords: number;
+  hasSensitiveHistory: boolean;
+  recommendedMode: 'archive' | 'permanent';
+  canProceed: boolean;
+  blockingReason: string | null;
+  expectedPermanentConfirmation: string;
+}
+
+export interface UserDeletionResult {
+  ok: boolean;
+  mode: 'archive' | 'permanent';
+  authBanApplied?: boolean;
+  deletedUserId?: string;
+  auditRecorded?: boolean;
+  failedStoragePaths?: string[];
+  warning?: string | null;
 }
 
 export interface AdminPlatformMetrics {
@@ -699,6 +743,7 @@ export interface CommunityReviewSummary {
 
 export interface CommunityUserNotification {
   id: string;
+  notification_number?: number | null;
   recipient_user_id: string | null;
   recipient_role: 'administrator' | 'spiritual_responsible' | null;
   notification_type: CommunityNotificationType;

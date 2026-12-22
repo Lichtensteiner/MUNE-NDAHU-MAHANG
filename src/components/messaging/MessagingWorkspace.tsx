@@ -35,6 +35,8 @@ import {
   canDeleteMessage,
   clearMessageDraft,
   computeMessageDeliveryStatus,
+  deleteConversationSecure,
+  deleteMessageSecure,
   fetchConversationMessages,
   fetchConversations,
   filterConversationsList,
@@ -61,6 +63,7 @@ import type {
   ReportReason,
 } from '../../types/messaging';
 import { formatFileSize } from '../../utils/fileValidation';
+import { formatMessageNumber } from '../../utils/formatters';
 
 interface MessagingWorkspaceProps {
   /** Hauteur adaptée selon l'espace hôte (membre, patient ou administration). */
@@ -69,6 +72,8 @@ interface MessagingWorkspaceProps {
   onUnreadCountChange?: (count: number) => void;
   /** Titre discret optionnel. */
   heading?: string;
+  /** Active les contrôles de suppression définitive (réservés aux conversations participantes). */
+  allowPermanentDelete?: boolean;
 }
 
 const EMOJI_PALETTE = [
@@ -104,6 +109,7 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
   heightClassName = 'h-[calc(100dvh-14rem)] min-h-[540px] max-h-[820px]',
   onUnreadCountChange,
   heading = 'Messages',
+  allowPermanentDelete = false,
 }) => {
   const { user, profile } = useAuth();
   const currentUserId = user?.id ?? '';
@@ -144,6 +150,13 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
   const [reportReason, setReportReason] = useState<ReportReason>('inappropriate');
   const [reportDetails, setReportDetails] = useState('');
   const [submittingReport, setSubmittingReport] = useState(false);
+
+  const [deleteConfirm, setDeleteConfirm] = useState<
+    | { type: 'message'; msg: ChatMessageItem }
+    | { type: 'conversation'; conv: ConversationSummary }
+    | null
+  >(null);
+  const [deletingTarget, setDeletingTarget] = useState(false);
 
   const [previewImage, setPreviewImage] = useState<MessageAttachmentItem | null>(null);
 
@@ -436,6 +449,41 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
       showToast('ok', 'Message supprimé.');
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Suppression impossible.');
+    }
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!deleteConfirm) return;
+    setDeletingTarget(true);
+    try {
+      if (deleteConfirm.type === 'message') {
+        const res = await deleteMessageSecure(deleteConfirm.msg.id);
+        setMessages((prev) => prev.filter((m) => m.id !== deleteConfirm.msg.id));
+        await refreshConversations();
+        showToast(
+          res.warning ? 'info' : 'ok',
+          res.warning ||
+            `${formatMessageNumber(deleteConfirm.msg.message_number)} supprimé définitivement${res.deletedAttachmentsCount > 0 ? ` (${res.deletedAttachmentsCount} pièce(s) jointe(s) purgée(s))` : ''}.`
+        );
+      } else {
+        const res = await deleteConversationSecure(deleteConfirm.conv.id);
+        setSelectedConvId(null);
+        setMessages([]);
+        await refreshConversations();
+        showToast(
+          res.warning ? 'info' : 'ok',
+          res.warning ||
+            `Conversation supprimée définitivement${res.deletedAttachmentsCount > 0 ? ` (${res.deletedAttachmentsCount} pièce(s) jointe(s) purgée(s))` : ''}.`
+        );
+      }
+      setDeleteConfirm(null);
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'Suppression définitive impossible.'
+      );
+    } finally {
+      setDeletingTarget(false);
     }
   };
 
@@ -922,6 +970,19 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                       <Flag className="w-3.5 h-3.5" />
                       Signaler un abus
                     </button>
+                    {allowPermanentDelete && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteConfirm({ type: 'conversation', conv: activeConv });
+                          setShowHeaderMenu(false);
+                        }}
+                        className="w-full px-3.5 py-2 flex items-center gap-2.5 text-left text-[#8B261D] dark:text-[#F4A79E] hover:bg-[#8B261D]/10 cursor-pointer font-medium"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Supprimer la conversation
+                      </button>
+                    )}
                   </div>
                 )}
               </header>
@@ -989,11 +1050,19 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                             >
                               <Reply className="w-3.5 h-3.5" />
                             </button>
-                            {deletable && (
+                            {(deletable || allowPermanentDelete) && (
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteMessage(msg.id)}
-                                title="Supprimer ce message (48 h)"
+                                onClick={() =>
+                                  allowPermanentDelete
+                                    ? setDeleteConfirm({ type: 'message', msg })
+                                    : void handleDeleteMessage(msg.id)
+                                }
+                                title={
+                                  allowPermanentDelete
+                                    ? `Supprimer définitivement (${formatMessageNumber(msg.message_number)})`
+                                    : 'Supprimer ce message (48 h)'
+                                }
                                 aria-label="Supprimer ce message"
                                 className="p-1.5 rounded-md text-[#8B261D] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] cursor-pointer"
                               >
@@ -1102,32 +1171,41 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                             </>
                           )}
 
-                          {/* Horodatage & statut envoyé / reçu / lu */}
+                          {/* Horodatage, référence permanente & statut envoyé / reçu / lu */}
                           <div
-                            className={`mt-1 flex items-center justify-end gap-1 text-[10px] tabular-nums ${
+                            className={`mt-1 flex items-center justify-between gap-3 text-[10px] tabular-nums ${
                               isMine ? 'text-[#F8F6F0]/75' : 'text-[#78655A] dark:text-[#A8A093]'
                             }`}
                           >
-                            <span>{formatMessageTimestamp(msg.created_at)}</span>
-                            {isMine && !msg.deleted_at && (
-                              <span
-                                title={
-                                  status === 'read'
-                                    ? 'Lu'
-                                    : status === 'delivered'
-                                      ? 'Reçu'
-                                      : 'Envoyé'
-                                }
-                              >
-                                {status === 'read' ? (
-                                  <CheckCheck className="w-3.5 h-3.5 text-[#E2C275]" />
-                                ) : status === 'delivered' ? (
-                                  <CheckCheck className="w-3.5 h-3.5 opacity-80" />
-                                ) : (
-                                  <Check className="w-3.5 h-3.5 opacity-80" />
-                                )}
+                            {msg.message_number ? (
+                              <span className="font-mono opacity-80">
+                                {formatMessageNumber(msg.message_number)}
                               </span>
+                            ) : (
+                              <span />
                             )}
+                            <span className="inline-flex items-center gap-1">
+                              <span>{formatMessageTimestamp(msg.created_at)}</span>
+                              {isMine && !msg.deleted_at && (
+                                <span
+                                  title={
+                                    status === 'read'
+                                      ? 'Lu'
+                                      : status === 'delivered'
+                                        ? 'Reçu'
+                                        : 'Envoyé'
+                                  }
+                                >
+                                  {status === 'read' ? (
+                                    <CheckCheck className="w-3.5 h-3.5 text-[#E2C275]" />
+                                  ) : status === 'delivered' ? (
+                                    <CheckCheck className="w-3.5 h-3.5 opacity-80" />
+                                  ) : (
+                                    <Check className="w-3.5 h-3.5 opacity-80" />
+                                  )}
+                                </span>
+                              )}
+                            </span>
                           </div>
                         </div>
 
@@ -1157,6 +1235,17 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                             >
                               <Flag className="w-3.5 h-3.5" />
                             </button>
+                            {allowPermanentDelete && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteConfirm({ type: 'message', msg })}
+                                title={`Supprimer définitivement (${formatMessageNumber(msg.message_number)})`}
+                                aria-label="Supprimer définitivement ce message"
+                                className="p-1.5 rounded-md text-[#8B261D] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1479,6 +1568,46 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modale de confirmation de suppression définitive (message ou conversation) */}
+      {deleteConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] p-5 space-y-4 shadow-2xl">
+            <h3 className="text-base font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
+              {deleteConfirm.type === 'message'
+                ? `Supprimer définitivement ${formatMessageNumber(deleteConfirm.msg.message_number)} ?`
+                : 'Supprimer définitivement cette conversation ?'}
+            </h3>
+            <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] leading-relaxed">
+              {deleteConfirm.type === 'message'
+                ? 'Ce message et ses éventuelles pièces jointes seront supprimés côté serveur. Son numéro permanent ne sera jamais réattribué. Les signalements et journaux d’audit restent préservés.'
+                : `Tous les messages et pièces jointes de votre échange avec ${deleteConfirm.conv.peer?.full_name || deleteConfirm.conv.title || 'ce correspondant'} seront supprimés côté serveur. Les journaux d’audit et signalements restent préservés.`}
+            </p>
+            <div className="flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                disabled={deletingTarget}
+                onClick={() => setDeleteConfirm(null)}
+                className="px-3.5 py-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deletingTarget}
+                onClick={() => void handleConfirmPermanentDelete()}
+                className="px-4 py-2 rounded-md bg-[#8B261D] hover:bg-[#701D16] text-[#F8F6F0] font-medium cursor-pointer disabled:opacity-50"
+              >
+                {deletingTarget ? 'Suppression…' : 'Confirmer la suppression'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

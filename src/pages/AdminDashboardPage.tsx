@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  Archive,
   BarChart3,
   Bell,
   Calendar,
@@ -16,6 +17,7 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   FileText,
   Globe,
@@ -54,12 +56,14 @@ import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { useTranslation } from 'react-i18next';
 import { AdminOverviewSection } from '../components/admin/AdminOverviewSection';
 import { AdminAIAssistantSection } from '../components/admin/AdminAIAssistantSection';
+import { AdminTasksPanel } from '../components/admin/AdminTasksPanel';
 import { CommunityManagerSection } from '../components/admin/CommunityManagerSection';
 import { CommunityNotificationsPanel } from '../components/admin/CommunityNotificationsPanel';
 import { LoginNotificationsPanel } from '../components/admin/LoginNotificationsPanel';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { PatientRequestsAdminPanel } from '../components/admin/PatientRequestsAdminPanel';
 import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
+import { UserDeletionModal } from '../components/admin/UserDeletionModal';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { MessagingSupervisionSection } from '../components/messaging/MessagingSupervisionSection';
 import { DirectionGovernancePanel } from '../components/rbac/DirectionGovernancePanel';
@@ -92,22 +96,22 @@ import {
 } from '../services/mediaStorageService';
 import {
   buildSafeCsvContent,
-  createAdminTask,
   fetchSupervisionSnapshot,
   markNotificationRead,
   replySupportRequest,
   resolveSystemError,
   sendTargetedNotification,
-  updateAdminTaskStatus,
   type SupervisionSnapshot,
 } from '../services/platformService';
+import { fetchUnreadCommunityNotificationsCount } from '../services/communityService';
+import { fetchUnreadChatMessagesCount } from '../services/messagingService';
 import {
   fetchSiteSettingsHistory,
   restoreSiteSettingVersion,
 } from '../services/settingsService';
 import type {
   AccountStatus,
-  AdminTask,
+  AdminMemberSummary,
   AppRole,
   ContentCategory,
   EditorialValidationStatus,
@@ -120,7 +124,7 @@ import type {
   TempleEvent,
 } from '../types/domain';
 import { formatFileSize } from '../utils/fileValidation';
-import { formatGabonDateTime } from '../utils/formatters';
+import { formatGabonDateTime, formatMemberNumber } from '../utils/formatters';
 import {
   ADMIN_SECTION_STORAGE_KEY,
   resolveRestoredAdminSection,
@@ -428,14 +432,19 @@ export const AdminDashboardPage: React.FC = () => {
   const [settingsHistory, setSettingsHistory] = useState<SiteSettingsHistoryEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
-  // Membres
+  // Membres & gestion utilisateurs
   const [memberSearch, setMemberSearch] = useState('');
+  const [memberRoleFilter, setMemberRoleFilter] = useState<'all' | AppRole>('all');
+  const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | AccountStatus>('all');
+  const [detailMember, setDetailMember] = useState<AdminMemberSummary | null>(null);
+  const [deleteTargetMember, setDeleteTargetMember] = useState<AdminMemberSummary | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  // Tâches, Notifications & Support
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [newTaskDesc, setNewTaskDesc] = useState('');
-  const [newTaskPriority, setNewTaskPriority] = useState<AdminTask['priority']>('normal');
+  // Badges dynamiques barre latérale
+  const [unreadCommunityNotifCount, setUnreadCommunityNotifCount] = useState(0);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  // Notifications & Support
   const [notifRole, setNotifRole] = useState<Exclude<AppRole, 'visitor'>>('member');
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
@@ -516,9 +525,24 @@ export const AdminDashboardPage: React.FC = () => {
     }
   }, []);
 
+  const loadBadges = useCallback(async () => {
+    const [communityUnread, chatUnread] = await Promise.all([
+      fetchUnreadCommunityNotificationsCount(),
+      user?.id ? fetchUnreadChatMessagesCount(user.id) : Promise.resolve(0),
+    ]);
+    setUnreadCommunityNotifCount(communityUnread);
+    setUnreadChatCount(chatUnread);
+  }, [user?.id]);
+
   useEffect(() => {
-    void Promise.all([loadWorkspace(), loadAnalytics(), loadSupervision(), checkMediaMigration()]);
-  }, [loadWorkspace, loadAnalytics, loadSupervision, checkMediaMigration]);
+    void Promise.all([
+      loadWorkspace(),
+      loadAnalytics(),
+      loadSupervision(),
+      checkMediaMigration(),
+      loadBadges(),
+    ]);
+  }, [loadWorkspace, loadAnalytics, loadSupervision, checkMediaMigration, loadBadges]);
 
   useEffect(() => {
     if (
@@ -591,12 +615,22 @@ export const AdminDashboardPage: React.FC = () => {
     onEventsChange: scheduleWorkspaceRefresh,
     onProfilesChange: scheduleWorkspaceRefresh,
     onSupportChange: scheduleAnalyticsRefresh,
-    onNotificationsChange: scheduleAnalyticsRefresh,
-    onTasksChange: scheduleAnalyticsRefresh,
+    onNotificationsChange: () => {
+      scheduleAnalyticsRefresh();
+      void loadBadges();
+    },
+    onConversationNotificationsChange: () => {
+      void loadBadges();
+    },
+    onTasksChange: () => {
+      scheduleAnalyticsRefresh();
+      void loadSupervision();
+    },
     onAppointmentsChange: scheduleAnalyticsRefresh,
     onFallbackPoll: () => {
       void loadWorkspace(true);
       void loadAnalytics();
+      void loadBadges();
     },
   });
 
@@ -641,10 +675,10 @@ export const AdminDashboardPage: React.FC = () => {
     [analytics.notifications]
   );
 
-  const openTasksCount = useMemo(
-    () => analytics.tasks.filter((t) => t.status !== 'done').length,
-    [analytics.tasks]
-  );
+  const openTasksCount = useMemo(() => {
+    const list = supervision?.tasks ?? analytics.tasks;
+    return list.filter((t) => t.status !== 'done' && t.status !== 'cancelled').length;
+  }, [analytics.tasks, supervision?.tasks]);
 
   const openSupportCount = useMemo(
     () =>
@@ -1051,46 +1085,7 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  // --- Handlers Tâches, Erreurs, Support, Notifications ---
-  const handleCreateTask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFeedback(null);
-    setBusyKey('create_task');
-    try {
-      await createAdminTask({
-        createdBy: user.id,
-        title: newTaskTitle,
-        description: newTaskDesc,
-        priority: newTaskPriority,
-      });
-      setNewTaskTitle('');
-      setNewTaskDesc('');
-      await Promise.all([loadSupervision(), loadAnalytics()]);
-      setFeedback({ type: 'ok', text: 'Tâche ajoutée au suivi administratif.' });
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Impossible de créer cette tâche.',
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handleTaskStatus = async (taskId: string, status: AdminTask['status']) => {
-    setBusyKey(`task:${taskId}`);
-    try {
-      await updateAdminTaskStatus(taskId, status);
-      await Promise.all([loadSupervision(), loadAnalytics()]);
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Erreur de mise à jour de tâche.',
-      });
-    } finally {
-      setBusyKey(null);
-    }
-  };
+  // --- Handlers Erreurs, Support, Notifications ---
 
   const handleResolveError = async (errId: string) => {
     setBusyKey(`err:${errId}`);
@@ -1273,6 +1268,7 @@ export const AdminDashboardPage: React.FC = () => {
       label: t('admin.sections.community'),
       icon: <MessageCircle className="w-4 h-4 shrink-0" />,
       group: 'Communauté & rôles',
+      count: workspace.members.length,
     },
     {
       id: 'events',
@@ -1332,6 +1328,7 @@ export const AdminDashboardPage: React.FC = () => {
       label: 'Messages',
       icon: <MessageCircle className="w-4 h-4 shrink-0" />,
       group: 'Opérations',
+      count: unreadChatCount || undefined,
     },
     {
       id: 'support',
@@ -1345,7 +1342,7 @@ export const AdminDashboardPage: React.FC = () => {
       label: t('admin.sections.notifications'),
       icon: <Bell className="w-4 h-4 shrink-0" />,
       group: 'Opérations',
-      count: unreadNotifications.length || undefined,
+      count: unreadNotifications.length + unreadCommunityNotifCount || undefined,
     },
     {
       id: 'tasks',
@@ -1397,7 +1394,7 @@ export const AdminDashboardPage: React.FC = () => {
   const currentNavItem = navItems.find((i) => i.id === activeSection) ?? navItems[0];
   const rtMeta = REALTIME_STATUS_META[realtimeStatus];
 
-  // Rendu réutilisable du répertoire de membres filtrable par rôle
+  // Rendu réutilisable du répertoire d'utilisateurs avec recherche, filtres, fiche & archivage/suppression
   const renderMemberDirectory = (
     title: string,
     subtitle: string,
@@ -1406,34 +1403,65 @@ export const AdminDashboardPage: React.FC = () => {
   ) => {
     const q = memberSearch.trim().toLowerCase();
     const filtered = list.filter((m) => {
+      if (memberRoleFilter !== 'all' && !m.roles.includes(memberRoleFilter)) return false;
+      if (memberStatusFilter !== 'all' && m.profile.account_status !== memberStatusFilter) return false;
       if (!q) return true;
+      const numLabel = formatMemberNumber(m.profile.member_number).toLowerCase();
       return (
+        numLabel.includes(q) ||
         (m.profile.full_name ?? '').toLowerCase().includes(q) ||
-        (m.profile.email ?? '').toLowerCase().includes(q)
+        (m.profile.email ?? '').toLowerCase().includes(q) ||
+        m.roles.some((r) => r.toLowerCase().includes(q))
       );
     });
 
     return (
       <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-              {title} ({list.length})
+              {title} ({filtered.length}/{list.length})
             </h2>
             <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">{subtitle}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="search"
-              value={memberSearch}
-              onChange={(e) => setMemberSearch(e.target.value)}
-              placeholder="Rechercher par nom ou e-mail…"
-              className="w-full sm:w-64 px-3 py-2 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-            />
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="relative w-full sm:w-60">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#78655A]" />
+              <input
+                type="search"
+                value={memberSearch}
+                onChange={(e) => setMemberSearch(e.target.value)}
+                placeholder="Nom, e-mail, rôle, N°…"
+                className="w-full pl-8 pr-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+              />
+            </div>
+            <select
+              value={memberRoleFilter}
+              onChange={(e) => setMemberRoleFilter(e.target.value as 'all' | AppRole)}
+              className="px-2.5 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+            >
+              <option value="all">Tous rôles</option>
+              {ASSIGNABLE_ROLES.map(({ role, label }) => (
+                <option key={role} value={role}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={memberStatusFilter}
+              onChange={(e) => setMemberStatusFilter(e.target.value as 'all' | AccountStatus)}
+              className="px-2.5 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
+            >
+              <option value="all">Tous statuts</option>
+              <option value="active">Actif</option>
+              <option value="suspended">Suspendu</option>
+              <option value="pending_verification">En vérification</option>
+              <option value="archived">Archivé</option>
+            </select>
             <button
               type="button"
               onClick={handleExportMembersCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               CSV
@@ -1449,73 +1477,112 @@ export const AdminDashboardPage: React.FC = () => {
           </p>
         ) : (
           <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-            {filtered.map(({ profile: m, roles: mRoles }) => (
-              <div
-                key={m.id}
-                className="py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
-              >
-                <div className="flex items-start sm:items-center gap-3 min-w-0">
-                  <MemberAvatar
-                    src={m.avatar_url}
-                    name={m.full_name}
-                    email={m.email}
-                    size="md"
-                  />
-                  <div className="min-w-0 space-y-0.5 text-xs">
-                    <p className="font-semibold text-[#111411] dark:text-[#F8F6F0] truncate">
-                      {m.full_name || 'Membre sans nom'}
-                    </p>
-                    <p className="text-[#5C4033] dark:text-[#D5CFC2] truncate">{m.email}</p>
-                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
-                      Inscrit le {formatGabonDateTime(m.created_at)} · Statut :{' '}
-                      <strong className="text-[#111411] dark:text-[#F8F6F0]">
-                        {m.account_status}
-                      </strong>
-                    </p>
+            {filtered.map((entry) => {
+              const { profile: m, roles: mRoles } = entry;
+              return (
+                <div
+                  key={m.id}
+                  className="py-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4"
+                >
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <MemberAvatar
+                      src={m.avatar_url}
+                      name={m.full_name}
+                      email={m.email}
+                      size="md"
+                    />
+                    <div className="min-w-0 space-y-0.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#1B4332]/10 text-[#1B4332] dark:bg-[#A68438]/15 dark:text-[#E7CB82] border border-[#1B4332]/20 dark:border-[#A68438]/30">
+                          {formatMemberNumber(m.member_number)}
+                        </span>
+                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0] truncate">
+                          {m.full_name || 'Membre sans nom'}
+                        </p>
+                      </div>
+                      <p className="text-[#5C4033] dark:text-[#D5CFC2] truncate">{m.email}</p>
+                      <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
+                        Inscrit le {formatGabonDateTime(m.created_at)} · Statut :{' '}
+                        <strong
+                          className={
+                            m.account_status === 'active'
+                              ? 'text-[#1B4332] dark:text-[#6EE7B7]'
+                              : m.account_status === 'archived'
+                              ? 'text-[#78655A]'
+                              : 'text-[#A68438]'
+                          }
+                        >
+                          {m.account_status}
+                        </strong>
+                      </p>
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                  {ASSIGNABLE_ROLES.map(({ role, label }) => {
-                    const active = mRoles.includes(role);
-                    const isSelfProtected =
-                      m.id === user.id && isProtectedDirectionRole(role);
-                    const locked = !isDirection || role === 'member' || isSelfProtected;
-                    return (
-                      <button
-                        key={role}
-                        type="button"
-                        disabled={locked || busyKey === `${m.id}:${role}`}
-                        onClick={() => void handleToggleRole(m.id, role, active)}
-                        className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer disabled:opacity-50 ${
-                          active
-                            ? 'bg-[#1B4332] text-[#F8F6F0] border-[#1B4332]'
-                            : 'bg-[#F8F6F0] dark:bg-[#101410] text-[#5C4033] dark:text-[#D5CFC2] border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    {ASSIGNABLE_ROLES.map(({ role, label }) => {
+                      const active = mRoles.includes(role);
+                      const isSelfProtected =
+                        m.id === user.id && isProtectedDirectionRole(role);
+                      const locked = !isDirection || role === 'member' || isSelfProtected;
+                      return (
+                        <button
+                          key={role}
+                          type="button"
+                          disabled={locked || busyKey === `${m.id}:${role}`}
+                          onClick={() => void handleToggleRole(m.id, role, active)}
+                          className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                            active
+                              ? 'bg-[#1B4332] text-[#F8F6F0] border-[#1B4332]'
+                              : 'bg-[#F8F6F0] dark:bg-[#101410] text-[#5C4033] dark:text-[#D5CFC2] border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F]'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
 
-                  {isDirection && m.id !== user.id && (
                     <button
                       type="button"
-                      disabled={busyKey === `status:${m.id}`}
-                      onClick={() =>
-                        void handleStatusChange(
-                          m.id,
-                          m.account_status === 'active' ? 'suspended' : 'active'
-                        )
-                      }
-                      className="px-2.5 py-1.5 rounded-md border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                      onClick={() => setDetailMember(entry)}
+                      title="Consulter la fiche détaillée"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] text-[#1B4332] dark:text-[#E8DFC8] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
                     >
-                      {m.account_status === 'active' ? 'Suspendre' : 'Réactiver'}
+                      <Eye className="w-3.5 h-3.5" />
+                      Profil
                     </button>
-                  )}
+
+                    {isDirection && m.id !== user.id && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyKey === `status:${m.id}`}
+                          onClick={() =>
+                            void handleStatusChange(
+                              m.id,
+                              m.account_status === 'active' ? 'suspended' : 'active'
+                            )
+                          }
+                          className="px-2.5 py-1.5 rounded-md border border-[#A68438]/40 text-[#876926] dark:text-[#E7CB82] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                        >
+                          {m.account_status === 'active' ? 'Suspendre' : 'Réactiver'}
+                        </button>
+                        {roles.includes('administrator') && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTargetMember(entry)}
+                            title="Archiver ou supprimer ce compte"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5] hover:bg-[#8B261D]/10 cursor-pointer"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            Archiver / Suppr.
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -2658,7 +2725,9 @@ export const AdminDashboardPage: React.FC = () => {
                   onFeedback={setFeedback}
                 />
 
-                <CommunityNotificationsPanel />
+                <CommunityNotificationsPanel
+                  onUnreadCountChange={setUnreadCommunityNotifCount}
+                />
 
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start text-xs">
                   <form
@@ -2768,92 +2837,18 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
             )}
 
-            {/* 12. TÂCHES */}
+            {/* 12. TÂCHES ADMINISTRATIVES (CRUD + NUMÉROTATION PERMANENTE + ANNULÉE) */}
             {activeSection === 'tasks' && (
-              <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 sm:p-6 space-y-5 text-xs">
-                <div>
-                  <h2 className="text-xl font-serif font-semibold">
-                    Suivi des tâches administratives ({supervision?.tasks.length ?? 0})
-                  </h2>
-                  <p className="text-[#5C4033] dark:text-[#D5CFC2] mt-0.5">
-                    Planification et coordination interne de l’équipe.
-                  </p>
-                </div>
-
-                <form onSubmit={handleCreateTask} className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-                  <input
-                    type="text"
-                    required
-                    value={newTaskTitle}
-                    onChange={(e) => setNewTaskTitle(e.target.value)}
-                    placeholder="Titre de la tâche…"
-                    className="md:col-span-4 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                  />
-                  <input
-                    type="text"
-                    value={newTaskDesc}
-                    onChange={(e) => setNewTaskDesc(e.target.value)}
-                    placeholder="Précisions (optionnel)…"
-                    className="md:col-span-4 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                  />
-                  <select
-                    value={newTaskPriority}
-                    onChange={(e) => setNewTaskPriority(e.target.value as AdminTask['priority'])}
-                    className="md:col-span-2 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                  >
-                    <option value="low">Priorité basse</option>
-                    <option value="normal">Priorité normale</option>
-                    <option value="high">Priorité haute</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={busyKey === 'create_task' || !supervision?.extendedTablesReady}
-                    className="md:col-span-2 px-3 py-2 bg-[#1B4332] text-[#F8F6F0] rounded-md cursor-pointer disabled:opacity-50 font-medium"
-                  >
-                    Ajouter
-                  </button>
-                </form>
-
-                <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-                  {(supervision?.tasks ?? []).length === 0 ? (
-                    <p className="text-[#5C4033] dark:text-[#D5CFC2] py-4">
-                      Aucune tâche enregistrée.
-                    </p>
-                  ) : (
-                    supervision?.tasks.map((task) => (
-                      <div
-                        key={task.id}
-                        className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                      >
-                        <div className="space-y-0.5">
-                          <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                            {task.title}{' '}
-                            <span className="ml-1.5 text-[10px] font-mono text-[#A68438]">
-                              [{task.priority}]
-                            </span>
-                          </p>
-                          {task.description && (
-                            <p className="text-[#5C4033] dark:text-[#D5CFC2]">{task.description}</p>
-                          )}
-                        </div>
-                        <select
-                          value={task.status}
-                          disabled={busyKey === `task:${task.id}`}
-                          onChange={(e) =>
-                            void handleTaskStatus(task.id, e.target.value as AdminTask['status'])
-                          }
-                          className="px-2.5 py-1.5 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-                        >
-                          <option value="todo">À faire</option>
-                          <option value="in_progress">En cours</option>
-                          <option value="waiting">En attente</option>
-                          <option value="done">Terminée</option>
-                        </select>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+              <AdminTasksPanel
+                currentUserId={user?.id ?? ''}
+                tasks={supervision?.tasks ?? analytics.tasks}
+                members={workspace.members}
+                tableReady={Boolean(supervision?.adminTasksReady)}
+                onRefresh={async () => {
+                  await Promise.all([loadSupervision(), loadAnalytics()]);
+                }}
+                onFeedback={setFeedback}
+              />
             )}
 
             {/* 13. CONTENUS DU SITE & FEATURE FLAGS */}
@@ -3123,11 +3118,12 @@ export const AdminDashboardPage: React.FC = () => {
               />
             )}
 
-            {/* 15c. GESTION DE LA COMMUNAUTÉ (Commentaires, Avis, Statistiques) */}
+            {/* 15c. GESTION DE LA COMMUNAUTÉ (Commentaires, Avis, Membres numérotés, Statistiques) */}
             {activeSection === 'community' && (
               <CommunityManagerSection
                 media={workspace.media}
                 contents={workspace.contents}
+                members={workspace.members}
                 canModerate={isDirection}
                 onFeedback={setFeedback}
               />
@@ -3144,12 +3140,22 @@ export const AdminDashboardPage: React.FC = () => {
               />
             )}
 
-            {/* 15e. MESSAGERIE INSTANTANÉE */}
+            {/* 15e. MESSAGERIE INSTANTANÉE (PARTICIPATION STRICTE — ZERO ACCÈS AUX CONVERSATIONS TIERCES) */}
             {activeSection === 'messages' && (
-              <MessagingWorkspace
-                heading="Messages"
-                heightClassName="h-[calc(100dvh-12rem)] min-h-[560px] max-h-[820px]"
-              />
+              <div className="space-y-3">
+                <div className="rounded-lg border border-[#1B4332]/25 bg-[#F8F6F0] dark:bg-[#161B16] dark:border-[#2C3F33] px-4 py-2.5 text-[11px] text-[#5C4033] dark:text-[#D5CFC2] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#1B4332] dark:text-[#A68438] shrink-0" />
+                  <span>
+                    Confidentialité garantie : seuls les échanges auxquels votre compte participe s’affichent ici. Les conversations privées entre patients et direction spirituelle restent strictement cloisonnées.
+                  </span>
+                </div>
+                <MessagingWorkspace
+                  heading="Messages"
+                  allowPermanentDelete={roles.includes('administrator')}
+                  onUnreadCountChange={setUnreadChatCount}
+                  heightClassName="h-[calc(100dvh-15rem)] min-h-[540px] max-h-[820px]"
+                />
+              </div>
             )}
 
             {/* 15f. SUPERVISION MESSAGERIE (SANS ACCÈS AUTOMATIQUE AUX CONVERSATIONS PRIVÉES) */}
@@ -3569,6 +3575,118 @@ export const AdminDashboardPage: React.FC = () => {
           </motion.div>
         </main>
       </div>
+
+      {/* Fiche détaillée profil utilisateur */}
+      {detailMember && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#161B16] shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-[#F8F6F0] dark:bg-[#101410] border-b border-[#EFECE4] dark:border-[#2C3F33] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <MemberAvatar
+                  src={detailMember.profile.avatar_url}
+                  name={detailMember.profile.full_name}
+                  email={detailMember.profile.email}
+                  size="md"
+                />
+                <div className="min-w-0">
+                  <p className="font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] truncate">
+                    {detailMember.profile.full_name || 'Membre sans nom'}
+                  </p>
+                  <p className="font-mono text-[11px] text-[#1B4332] dark:text-[#A68438]">
+                    {formatMemberNumber(detailMember.profile.member_number)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailMember(null)}
+                className="p-1.5 rounded hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 text-xs">
+              <div className="flex justify-between gap-2 border-b border-[#EFECE4] dark:border-[#253B2F] pb-1.5">
+                <span className="text-[#78655A]">E-mail</span>
+                <span className="font-medium text-right break-all">{detailMember.profile.email || '—'}</span>
+              </div>
+              <div className="flex justify-between gap-2 border-b border-[#EFECE4] dark:border-[#253B2F] pb-1.5">
+                <span className="text-[#78655A]">Téléphone</span>
+                <span>{detailMember.profile.phone || '—'}</span>
+              </div>
+              <div className="flex justify-between gap-2 border-b border-[#EFECE4] dark:border-[#253B2F] pb-1.5">
+                <span className="text-[#78655A]">Localisation</span>
+                <span>
+                  {[detailMember.profile.city, detailMember.profile.country].filter(Boolean).join(', ') || '—'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2 border-b border-[#EFECE4] dark:border-[#253B2F] pb-1.5">
+                <span className="text-[#78655A]">Statut</span>
+                <span className="font-semibold">{detailMember.profile.account_status}</span>
+              </div>
+              <div className="flex justify-between gap-2 border-b border-[#EFECE4] dark:border-[#253B2F] pb-1.5">
+                <span className="text-[#78655A]">Fournisseur</span>
+                <span>{detailMember.profile.auth_provider}</span>
+              </div>
+              <div className="flex justify-between gap-2 border-b border-[#EFECE4] dark:border-[#253B2F] pb-1.5">
+                <span className="text-[#78655A]">Inscription</span>
+                <span className="tabular-nums">{formatGabonDateTime(detailMember.profile.created_at)}</span>
+              </div>
+              <div className="pt-1 space-y-1">
+                <span className="text-[#78655A] block">Rôles attribués</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {detailMember.roles.map((r) => (
+                    <span
+                      key={r}
+                      className="px-2 py-0.5 rounded-full text-[10px] border border-[#1B4332]/25 bg-[#1B4332]/10 text-[#1B4332] dark:text-[#E8DFC8] dark:border-[#A68438]/30 font-medium"
+                    >
+                      {r}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-[#F8F6F0] dark:bg-[#101410] border-t border-[#EFECE4] dark:border-[#2C3F33] flex justify-end gap-2 text-xs">
+              {roles.includes('administrator') && detailMember.profile.id !== user.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m = detailMember;
+                    setDetailMember(null);
+                    setDeleteTargetMember(m);
+                  }}
+                  className="px-3.5 py-1.5 rounded-md border border-[#8B261D]/40 text-[#8B261D] dark:text-[#FCA5A5] cursor-pointer"
+                >
+                  Archiver / Supprimer
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setDetailMember(null)}
+                className="px-4 py-1.5 rounded-md bg-[#1B4332] text-[#F8F6F0] cursor-pointer"
+              >
+                Fermer
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modale archivage logique / suppression définitive */}
+      {deleteTargetMember && (
+        <UserDeletionModal
+          member={deleteTargetMember}
+          onClose={() => setDeleteTargetMember(null)}
+          onCompleted={async (_res, message) => {
+            await Promise.all([loadWorkspace(true), loadAnalytics(), loadBadges()]);
+            setFeedback({ type: 'ok', text: message });
+          }}
+        />
+      )}
     </div>
   );
 };

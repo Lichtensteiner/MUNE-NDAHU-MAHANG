@@ -22,6 +22,8 @@ import type {
   SiteFeatureFlag,
   SiteSetting,
   TempleEvent,
+  UserDeletionPreview,
+  UserDeletionResult,
   UserRoleRecord,
 } from '../types/domain';
 
@@ -148,13 +150,24 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
     supabase
       .from('profiles')
       .select(
-        'id, full_name, email, avatar_url, phone, country, city, account_status, profile_completed, auth_provider, created_at, updated_at, last_login_at'
+        'id, full_name, email, avatar_url, phone, country, city, account_status, profile_completed, auth_provider, created_at, updated_at, last_login_at, member_number'
       )
       .order('created_at', { ascending: false }),
     supabase
       .from('user_roles')
       .select('id, user_id, role, granted_by, created_at'),
   ]);
+
+  let profilesData = (profilesRes.data ?? []) as MemberProfile[];
+  if (profilesRes.error && isMissingColumnError(profilesRes.error)) {
+    const fallbackProfiles = await supabase
+      .from('profiles')
+      .select(
+        'id, full_name, email, avatar_url, phone, country, city, account_status, profile_completed, auth_provider, created_at, updated_at, last_login_at'
+      )
+      .order('created_at', { ascending: false });
+    profilesData = (fallbackProfiles.data ?? []) as MemberProfile[];
+  }
 
   let settingsError = settingsExtendedRes.error;
   let extendedSettingsReady = !settingsError;
@@ -190,7 +203,7 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
     isMissingCmsTableError(featuresRes.error) ||
     isMissingCmsTableError(settingsError);
 
-  const profiles = (profilesRes.data ?? []) as MemberProfile[];
+  const profiles = profilesData;
   const roleRows = (rolesRes.data ?? []) as UserRoleRecord[];
   const rolesByUser = new Map<string, AppRole[]>();
   for (const row of roleRows) {
@@ -642,3 +655,66 @@ export async function updateMemberAccountStatus(
     `Statut du compte ${targetUserId} modifié vers ${status}.`
   ).catch(() => {});
 }
+
+// -----------------------------------------------------------------------------
+// GESTION SÉCURISÉE CÔTÉ SERVEUR : APERÇU, ARCHIVAGE & SUPPRESSION DÉFINITIVE
+// Passe exclusivement par l'Edge Function `admin-delete-user` (zéro service_role côté client).
+// -----------------------------------------------------------------------------
+async function invokeAdminDeleteUserFunction<T>(payload: {
+  targetUserId: string;
+  mode: 'preview' | 'archive' | 'permanent';
+  confirmationText?: string;
+  reason?: string;
+}): Promise<T> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { data, error } = await supabase.functions.invoke('admin-delete-user', {
+    body: payload,
+  });
+  if (error) {
+    const contextBody =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error?: unknown }).error ?? '')
+        : '';
+    throw new Error(
+      contextBody ||
+        error.message ||
+        'La fonction serveur admin-delete-user est inaccessible ou non déployée.'
+    );
+  }
+  if (data && typeof data === 'object' && 'error' in data && (data as { error?: unknown }).error) {
+    throw new Error(String((data as { error: unknown }).error));
+  }
+  return data as T;
+}
+
+export async function previewUserDeletion(targetUserId: string): Promise<UserDeletionPreview> {
+  return invokeAdminDeleteUserFunction<UserDeletionPreview>({
+    targetUserId,
+    mode: 'preview',
+  });
+}
+
+export async function archiveUserAccount(
+  targetUserId: string,
+  reason?: string
+): Promise<UserDeletionResult> {
+  return invokeAdminDeleteUserFunction<UserDeletionResult>({
+    targetUserId,
+    mode: 'archive',
+    reason,
+  });
+}
+
+export async function permanentlyDeleteUserAccount(
+  targetUserId: string,
+  confirmationText: string,
+  reason?: string
+): Promise<UserDeletionResult> {
+  return invokeAdminDeleteUserFunction<UserDeletionResult>({
+    targetUserId,
+    mode: 'permanent',
+    confirmationText,
+    reason,
+  });
+}
+

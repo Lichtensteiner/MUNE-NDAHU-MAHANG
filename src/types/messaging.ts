@@ -63,6 +63,7 @@ export interface MessageReadReceipt {
 
 export interface ChatMessageItem {
   id: string;
+  message_number?: number | null;
   conversation_id: string;
   sender_id: string;
   reply_to_message_id: string | null;
@@ -149,4 +150,14 @@ export interface MessagingSupervisionStats {
   total_reports: number;
   total_blocks: number;
   exceptional_access_requests: number;
+}
+
+export interface ConversationDeletionResult {
+  ok: boolean;
+  action: 'delete_message' | 'delete_conversation';
+  conversationId: string;
+  deletedAttachmentsCount: number;
+  storageCleanupStatus: 'none' | 'ok' | 'partial_failure';
+  failedStoragePaths: string[];
+  warning?: string | null;
 }

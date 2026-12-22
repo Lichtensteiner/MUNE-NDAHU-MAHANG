@@ -546,6 +546,7 @@ export interface SupervisionSnapshot {
   tasks: AdminTask[];
   supportRequests: SupportRequest[];
   extendedTablesReady: boolean;
+  adminTasksReady: boolean;
 }
 
 export async function fetchSupervisionSnapshot(): Promise<SupervisionSnapshot> {
@@ -561,6 +562,7 @@ export async function fetchSupervisionSnapshot(): Promise<SupervisionSnapshot> {
       tasks: [],
       supportRequests: [],
       extendedTablesReady: false,
+      adminTasksReady: false,
     };
   }
 
@@ -573,11 +575,12 @@ export async function fetchSupervisionSnapshot(): Promise<SupervisionSnapshot> {
     supabase.rpc('get_admin_platform_metrics'),
     supabase.from('system_error_logs').select('*').order('created_at', { ascending: false }).limit(25),
     supabase.from('admin_activity_logs').select('*').order('created_at', { ascending: false }).limit(30),
-    supabase.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(40),
+    supabase.from('admin_tasks').select('*').order('created_at', { ascending: false }).limit(100),
     supabase.from('support_requests').select('*').order('created_at', { ascending: false }).limit(40),
   ]);
 
-  const extendedTablesReady = !isMissingTable(errRes.error) && !isMissingTable(tasksRes.error);
+  const adminTasksReady = !isMissingTable(tasksRes.error);
+  const extendedTablesReady = !isMissingTable(errRes.error) && adminTasksReady;
 
   return {
     latencyMs,
@@ -586,9 +589,10 @@ export async function fetchSupervisionSnapshot(): Promise<SupervisionSnapshot> {
     metrics: !metricsRes.error && metricsRes.data ? (metricsRes.data as AdminPlatformMetrics) : null,
     errors: (errRes.data ?? []) as SystemErrorLog[],
     auditLogs: (auditRes.data ?? []) as AdminActivityLog[],
-    tasks: (tasksRes.data ?? []) as AdminTask[],
+    tasks: tasksRes.error ? [] : ((tasksRes.data ?? []) as AdminTask[]),
     supportRequests: (supportRes.data ?? []) as SupportRequest[],
     extendedTablesReady,
+    adminTasksReady,
   };
 }
 
@@ -597,6 +601,9 @@ export async function createAdminTask(params: {
   title: string;
   description?: string;
   priority?: AdminTask['priority'];
+  assignedTo?: string | null;
+  dueAt?: string | null;
+  status?: AdminTask['status'];
 }): Promise<void> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
   const title = sanitizeTextField(params.title, 180);
@@ -604,15 +611,53 @@ export async function createAdminTask(params: {
   const { error } = await supabase.from('admin_tasks').insert({
     created_by: params.createdBy,
     title,
-    description: sanitizeTextField(params.description, 1000),
+    description: sanitizeTextField(params.description, 2000) || null,
     priority: params.priority ?? 'normal',
+    status: params.status ?? 'todo',
+    assigned_to: params.assignedTo || null,
+    due_at: params.dueAt || null,
   });
+  if (error) throw new Error(error.message);
+}
+
+export async function updateAdminTask(
+  taskId: string,
+  patch: {
+    title?: string;
+    description?: string | null;
+    priority?: AdminTask['priority'];
+    status?: AdminTask['status'];
+    assigned_to?: string | null;
+    due_at?: string | null;
+  }
+): Promise<void> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const updatePayload: Record<string, unknown> = {};
+  if (patch.title !== undefined) {
+    const cleanTitle = sanitizeTextField(patch.title, 180);
+    if (!cleanTitle) throw new Error('Le titre de la tâche est obligatoire.');
+    updatePayload.title = cleanTitle;
+  }
+  if (patch.description !== undefined) {
+    updatePayload.description = patch.description ? sanitizeTextField(patch.description, 2000) : null;
+  }
+  if (patch.priority !== undefined) updatePayload.priority = patch.priority;
+  if (patch.status !== undefined) updatePayload.status = patch.status;
+  if (patch.assigned_to !== undefined) updatePayload.assigned_to = patch.assigned_to || null;
+  if (patch.due_at !== undefined) updatePayload.due_at = patch.due_at || null;
+  const { error } = await supabase.from('admin_tasks').update(updatePayload).eq('id', taskId);
   if (error) throw new Error(error.message);
 }
 
 export async function updateAdminTaskStatus(taskId: string, status: AdminTask['status']): Promise<void> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
   const { error } = await supabase.from('admin_tasks').update({ status }).eq('id', taskId);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteAdminTask(taskId: string): Promise<void> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { error } = await supabase.from('admin_tasks').delete().eq('id', taskId);
   if (error) throw new Error(error.message);
 }
 

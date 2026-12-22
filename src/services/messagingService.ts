@@ -4,6 +4,7 @@ import type {
   AttachmentKind,
   ChatMessageItem,
   ChatMessageType,
+  ConversationDeletionResult,
   ConversationNotificationItem,
   ConversationSummary,
   MessageAccessAuditLog,
@@ -87,6 +88,14 @@ function isMissingTableError(error: unknown): boolean {
     msg.includes('could not find the table') ||
     msg.includes('does not exist')
   );
+}
+
+function isMissingColumnError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code) : '';
+  const msg =
+    'message' in error ? String((error as { message?: unknown }).message).toLowerCase() : '';
+  return code === '42703' || code === 'PGRST204' || msg.includes('column');
 }
 
 function getFileExtension(fileName: string): string {
@@ -456,7 +465,7 @@ export async function fetchConversationMessages(
     supabase
       .from('messages')
       .select(
-        'id, conversation_id, sender_id, reply_to_message_id, message_type, body, deleted_at, deleted_by, created_at, updated_at'
+        'id, message_number, conversation_id, sender_id, reply_to_message_id, message_type, body, deleted_at, deleted_by, created_at, updated_at'
       )
       .eq('conversation_id', conversationId)
       .order('created_at', { ascending: true })
@@ -473,8 +482,24 @@ export async function fetchConversationMessages(
       .eq('conversation_id', conversationId),
   ]);
 
+  let finalMsgRows = (msgRes.data ?? []) as Array<Omit<ChatMessageItem, 'attachments' | 'receipts'>>;
   if (msgRes.error) {
-    throw new Error(msgRes.error.message || 'Impossible de charger les messages.');
+    if (isMissingColumnError(msgRes.error)) {
+      const fallbackMsgRes = await supabase
+        .from('messages')
+        .select(
+          'id, conversation_id, sender_id, reply_to_message_id, message_type, body, deleted_at, deleted_by, created_at, updated_at'
+        )
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: true })
+        .limit(limit);
+      if (fallbackMsgRes.error) {
+        throw new Error(fallbackMsgRes.error.message || 'Impossible de charger les messages.');
+      }
+      finalMsgRows = (fallbackMsgRes.data ?? []) as Array<Omit<ChatMessageItem, 'attachments' | 'receipts'>>;
+    } else {
+      throw new Error(msgRes.error.message || 'Impossible de charger les messages.');
+    }
   }
 
   const rawAttachments = (attRes.data ?? []) as MessageAttachmentItem[];
@@ -499,9 +524,7 @@ export async function fetchConversationMessages(
     recByMsg.set(rec.message_id, list);
   }
 
-  return (
-    (msgRes.data ?? []) as Array<Omit<ChatMessageItem, 'attachments' | 'receipts'>>
-  ).map((m) => ({
+  return finalMsgRows.map((m) => ({
     ...m,
     attachments: attByMsg.get(m.id) ?? [],
     receipts: recByMsg.get(m.id) ?? [],
@@ -555,7 +578,7 @@ export async function sendChatMessage(params: {
     messageType = validatedFiles.every((f) => f.kind === 'image') ? 'image' : 'document';
   }
 
-  const { data: insertedMsg, error: msgErr } = await supabase
+  let { data: insertedMsg, error: msgErr } = await supabase
     .from('messages')
     .insert({
       conversation_id: params.conversationId,
@@ -565,9 +588,27 @@ export async function sendChatMessage(params: {
       body: trimmedBody,
     })
     .select(
-      'id, conversation_id, sender_id, reply_to_message_id, message_type, body, deleted_at, deleted_by, created_at, updated_at'
+      'id, message_number, conversation_id, sender_id, reply_to_message_id, message_type, body, deleted_at, deleted_by, created_at, updated_at'
     )
     .single();
+
+  if (msgErr && isMissingColumnError(msgErr)) {
+    const fallbackInsert = await supabase
+      .from('messages')
+      .insert({
+        conversation_id: params.conversationId,
+        sender_id: params.senderId,
+        reply_to_message_id: params.replyToMessageId ?? null,
+        message_type: messageType,
+        body: trimmedBody,
+      })
+      .select(
+        'id, conversation_id, sender_id, reply_to_message_id, message_type, body, deleted_at, deleted_by, created_at, updated_at'
+      )
+      .single();
+    insertedMsg = fallbackInsert.data as typeof insertedMsg;
+    msgErr = fallbackInsert.error;
+  }
 
   if (msgErr || !insertedMsg) {
     throw new Error(msgErr?.message || 'Impossible d’envoyer le message.');
@@ -632,6 +673,60 @@ export async function softDeleteOwnMessage(messageId: string): Promise<void> {
   if (error) {
     throw new Error(error.message || 'Impossible de supprimer ce message.');
   }
+}
+
+export async function fetchUnreadChatMessagesCount(currentUserId: string): Promise<number> {
+  if (!supabase || !currentUserId) return 0;
+  try {
+    const { count, error } = await supabase
+      .from('conversation_notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('recipient_user_id', currentUserId)
+      .eq('is_read', false);
+    if (error) return 0;
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function invokeConversationDeletionFunction(payload: {
+  action: 'delete_message' | 'delete_conversation';
+  messageId?: string;
+  conversationId?: string;
+}): Promise<ConversationDeletionResult> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { data, error } = await supabase.functions.invoke('manage-conversation-deletion', {
+    body: payload,
+  });
+  if (error) {
+    const bodyErr =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error?: unknown }).error ?? '')
+        : '';
+    throw new Error(
+      bodyErr ||
+        error.message ||
+        'La suppression serveur (manage-conversation-deletion) n’est pas disponible.'
+    );
+  }
+  if (data && typeof data === 'object' && 'error' in data && (data as { error?: unknown }).error) {
+    throw new Error(String((data as { error: unknown }).error));
+  }
+  return data as ConversationDeletionResult;
+}
+
+export async function deleteMessageSecure(messageId: string): Promise<ConversationDeletionResult> {
+  return invokeConversationDeletionFunction({ action: 'delete_message', messageId });
+}
+
+export async function deleteConversationSecure(
+  conversationId: string
+): Promise<ConversationDeletionResult> {
+  return invokeConversationDeletionFunction({
+    action: 'delete_conversation',
+    conversationId,
+  });
 }
 
 export async function markConversationRead(conversationId: string): Promise<void> {

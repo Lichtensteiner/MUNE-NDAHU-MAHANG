@@ -11,6 +11,7 @@ export interface AdminRealtimeCallbacks {
   onProfilesChange?: () => void;
   onSupportChange?: () => void;
   onNotificationsChange?: () => void;
+  onConversationNotificationsChange?: () => void;
   onTasksChange?: () => void;
   onAppointmentsChange?: () => void;
   onFallbackPoll?: () => void;
@@ -102,8 +103,12 @@ export function useAdminRealtime(callbacks: AdminRealtimeCallbacks) {
           cbRef.current.onSupportChange?.();
           markEvent();
         })
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'user_notifications' }, () => {
           cbRef.current.onNotificationsChange?.();
+          markEvent();
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_notifications' }, () => {
+          cbRef.current.onConversationNotificationsChange?.();
           markEvent();
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'admin_tasks' }, () => {

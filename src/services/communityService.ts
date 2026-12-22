@@ -706,21 +706,53 @@ export async function fetchMyCommunityNotifications(limit = 40): Promise<{
 }> {
   if (!supabase) return { items: [], migrationPending: true };
 
-  const { data, error } = await supabase
+  const primaryRes = await supabase
     .from('user_notifications')
     .select(
-      'id, recipient_user_id, recipient_role, notification_type, title, body, target_url, related_entity_type, related_entity_id, is_read, read_at, created_at'
+      'id, notification_number, recipient_user_id, recipient_role, notification_type, title, body, target_url, related_entity_type, related_entity_id, is_read, read_at, created_at'
     )
     .order('created_at', { ascending: false })
     .limit(limit);
 
-  if (error) {
-    return { items: [], migrationPending: isCommunityMigrationMissing(error) };
+  if (primaryRes.error) {
+    const msg = String(primaryRes.error.message ?? '').toLowerCase();
+    const code = String((primaryRes.error as { code?: unknown }).code ?? '');
+    if (code === '42703' || code === 'PGRST204' || msg.includes('column')) {
+      const fallbackRes = await supabase
+        .from('user_notifications')
+        .select(
+          'id, recipient_user_id, recipient_role, notification_type, title, body, target_url, related_entity_type, related_entity_id, is_read, read_at, created_at'
+        )
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (fallbackRes.error) {
+        return { items: [], migrationPending: isCommunityMigrationMissing(fallbackRes.error) };
+      }
+      return {
+        items: (fallbackRes.data ?? []) as CommunityUserNotification[],
+        migrationPending: false,
+      };
+    }
+    return { items: [], migrationPending: isCommunityMigrationMissing(primaryRes.error) };
   }
   return {
-    items: (data ?? []) as CommunityUserNotification[],
+    items: (primaryRes.data ?? []) as CommunityUserNotification[],
     migrationPending: false,
   };
+}
+
+export async function fetchUnreadCommunityNotificationsCount(): Promise<number> {
+  if (!supabase) return 0;
+  try {
+    const { count, error } = await supabase
+      .from('user_notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('is_read', false);
+    if (error) return 0;
+    return count ?? 0;
+  } catch {
+    return 0;
+  }
 }
 
 export async function markCommunityNotificationRead(id: string): Promise<void> {

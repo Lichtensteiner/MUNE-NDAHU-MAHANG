@@ -133,6 +133,12 @@ import {
   parseSearchIntent,
   searchAuthorizedCorpus,
 } from '../src/services/smartSearchEngine';
+import {
+  formatMemberNumber,
+  formatMessageNumber,
+  formatNotificationNumber,
+  formatTaskNumber,
+} from '../src/utils/formatters';
 import type { AIKnowledgeItem, MediaItem, PostComment } from '../src/types/domain';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2743,7 +2749,152 @@ function runTests() {
   const reminderSvcSrc = fs.readFileSync(path.join(rootDir, 'src/services/reminderService.ts'), 'utf8');
   assert.ok(reminderSvcSrc.includes('cron-job.org'));
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC & REMINDERS TESTS PASSED (36/36)');
+  // 37. Numérotation permanente, tâches admin, archivage/suppression sécurisés & Edge Functions
+  assert.equal(formatMemberNumber(1), 'Membre N° 001');
+  assert.equal(formatMemberNumber(42), 'Membre N° 042');
+  assert.equal(formatMemberNumber(1024), 'Membre N° 1024');
+  assert.equal(formatMemberNumber(null), 'Membre (N° en attente)');
+  assert.equal(formatMemberNumber(undefined), 'Membre (N° en attente)');
+  assert.equal(formatMemberNumber(0), 'Membre (N° en attente)');
+  assert.equal(formatMemberNumber(-5), 'Membre (N° en attente)');
+
+  assert.equal(formatMessageNumber(1), 'Message N° 0001');
+  assert.equal(formatMessageNumber(37), 'Message N° 0037');
+  assert.equal(formatMessageNumber(null), 'Message (N° en attente)');
+
+  assert.equal(formatNotificationNumber(7), 'Notification N° 0007');
+  assert.equal(formatNotificationNumber(0), 'Notification (N° en attente)');
+
+  assert.equal(formatTaskNumber(3), 'Tâche N° 0003');
+  assert.equal(formatTaskNumber(undefined), 'Tâche (N° en attente)');
+
+  const adminNumberingSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612310001_admin_numbering_tasks_and_safe_deletion.sql'),
+    'utf8'
+  );
+  // Aucun DEFAULT nextval() dans les instructions SQL actives (évite toute double incrémentation avec BEFORE INSERT)
+  const adminNumberingSqlNoComments = adminNumberingSql
+    .split('\n')
+    .map((line) => line.replace(/--.*$/, ''))
+    .join('\n');
+  assert.ok(!/DEFAULT\s+nextval\s*\(/i.test(adminNumberingSqlNoComments), 'Aucun DEFAULT nextval() autorisé');
+  for (const col of ['member_number', 'message_number', 'notification_number', 'task_number']) {
+    assert.ok(
+      adminNumberingSql.includes(`ALTER COLUMN ${col} DROP DEFAULT`),
+      `DROP DEFAULT explicite manquant pour ${col}`
+    );
+  }
+  for (const seq of [
+    'member_number_seq',
+    'message_number_seq',
+    'notification_number_seq',
+    'task_number_seq',
+  ]) {
+    assert.ok(
+      adminNumberingSql.includes(`CREATE SEQUENCE IF NOT EXISTS public.${seq} START WITH 1 INCREMENT BY 1 NO CYCLE`),
+      `Séquence NO CYCLE manquante : ${seq}`
+    );
+    assert.ok(
+      adminNumberingSql.includes(`s.sequencename = '${seq}'`),
+      `Recalage monotone pg_sequences manquant pour ${seq}`
+    );
+  }
+  assert.ok(
+    adminNumberingSql.includes('IF v_max > COALESCE(v_seq_last, 0) THEN'),
+    'Garde monotone pg_sequences.last_value manquante'
+  );
+  assert.ok(
+    adminNumberingSql.includes('BEFORE INSERT') && adminNumberingSql.includes('BEFORE UPDATE'),
+    'Triggers BEFORE INSERT et BEFORE UPDATE freeze requis'
+  );
+  assert.ok(
+    !adminNumberingSql.includes('CREATE OR REPLACE FUNCTION public.guard_profile_sensitive_columns'),
+    'Ne doit pas écraser guard_profile_sensitive_columns() (architecture 5 rôles)'
+  );
+  assert.ok(
+    !adminNumberingSql.includes('DROP TABLE'),
+    'La migration 202612310001 ne doit jamais supprimer de tables'
+  );
+  assert.ok(
+    adminNumberingSql.includes("CHECK (status IN ('todo', 'in_progress', 'waiting', 'done', 'cancelled'))"),
+    'Statut cancelled requis sur public.admin_tasks'
+  );
+  assert.ok(
+    adminNumberingSql.includes('CREATE TABLE IF NOT EXISTS public.admin_deletion_audit_logs') &&
+      adminNumberingSql.includes('REVOKE INSERT, UPDATE, DELETE ON public.admin_deletion_audit_logs FROM PUBLIC, anon, authenticated'),
+    'Journal immuable admin_deletion_audit_logs requis'
+  );
+  for (const triggerFn of [
+    'assign_member_number',
+    'freeze_member_number',
+    'assign_message_number',
+    'freeze_message_number',
+    'assign_notification_number',
+    'freeze_notification_number',
+    'assign_task_number',
+    'freeze_task_number',
+  ]) {
+    assert.ok(
+      adminNumberingSql.includes(`REVOKE ALL ON FUNCTION public.${triggerFn}() FROM PUBLIC, anon, authenticated`),
+      `REVOKE manquant sur ${triggerFn}`
+    );
+  }
+  assert.ok(
+    adminNumberingSql.includes('REVOKE ALL ON FUNCTION public.delete_message_as_participant(uuid) FROM PUBLIC, anon') &&
+      adminNumberingSql.includes('REVOKE ALL ON FUNCTION public.delete_conversation_as_participant(uuid) FROM PUBLIC, anon') &&
+      adminNumberingSql.includes('public.is_conversation_participant('),
+    'Contrôle strict participant requis sur les RPC de suppression'
+  );
+
+  // Vérification des Edge Functions d'administration
+  const deleteUserFn = fs.readFileSync(
+    path.join(rootDir, 'supabase/functions/admin-delete-user/index.ts'),
+    'utf8'
+  );
+  assert.ok(deleteUserFn.includes('userClient.auth.getUser()'), 'JWT check requis dans admin-delete-user');
+  assert.ok(deleteUserFn.includes("actorRoles.includes('administrator')"), 'Garde administrator requise');
+  assert.ok(deleteUserFn.includes('isSelf'), 'Blocage auto-suppression requis');
+  assert.ok(deleteUserFn.includes('isLastActiveAdmin'), 'Blocage dernier administrateur actif requis');
+  assert.ok(deleteUserFn.includes("mode === 'archive'"), 'Mode archivage logique requis');
+  assert.ok(deleteUserFn.includes('confirmationText.toLowerCase() !== expectedConfirm'), 'Confirmation explicite requise');
+  assert.ok(deleteUserFn.includes('admin_deletion_audit_logs'), 'Audit immuable requis dans admin-delete-user');
+
+  const convDeleteFn = fs.readFileSync(
+    path.join(rootDir, 'supabase/functions/manage-conversation-deletion/index.ts'),
+    'utf8'
+  );
+  assert.ok(convDeleteFn.includes('userClient.auth.getUser()'), 'JWT check requis dans manage-conversation-deletion');
+  assert.ok(convDeleteFn.includes('userClient.rpc(rpcName, rpcArgs)'), 'Suppression DB-first sous identité appelant requise');
+  assert.ok(convDeleteFn.includes('isSafeAttachmentPath'), 'Validation anti-traversée chemin Storage requise');
+  assert.ok(convDeleteFn.includes('i += 100'), 'Nettoyage Storage par lots de 100 requis');
+  assert.ok(convDeleteFn.includes('partial_failure'), 'Gestion explicite des échecs partiels Storage requise');
+  assert.ok(!convDeleteFn.includes('v_msg.body') && !convDeleteFn.includes('message_body'), 'Aucun contenu privé dans l’audit');
+
+  // Les 2 nouvelles Edge Functions doivent conserver verify_jwt = true (par défaut, non désactivé dans config.toml)
+  assert.ok(!supabaseConfig.includes('[functions.admin-delete-user]'));
+  assert.ok(!supabaseConfig.includes('[functions.manage-conversation-deletion]'));
+
+  // Aucune utilisation ni exposition de clé service_role / secrète côté navigateur (src/)
+  for (const file of collectFiles(path.join(rootDir, 'src'))) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.ok(
+      !/import\.meta\.env\.[A-Z0-9_]*SERVICE_ROLE|process\.env\.SUPABASE_SERVICE_ROLE_KEY|sb_secret_[A-Za-z0-9_-]{8,}/i.test(
+        content
+      ),
+      `Clé service_role / secrète interdite dans le frontend : ${path.relative(rootDir, file)}`
+    );
+  }
+
+  // Respect strict de la palette identitaire dans les nouveaux composants admin
+  for (const rel of [
+    'src/components/admin/UserDeletionModal.tsx',
+    'src/components/admin/AdminTasksPanel.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    assert.ok(src.includes('#1B4332') || src.includes('#F8F6F0') || src.includes('#A68438'), `Palette MUNE NDAHU MAHANG attendue dans ${rel}`);
+  }
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS & ADMIN NUMBERING/TASKS/DELETION TESTS PASSED (37/37)');
 }
 
 runTests();
