@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  BellRing,
   Calendar,
   ClipboardList,
   FileText,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { PatientOnlineConsultationsPanel } from '../components/patient/PatientOnlineConsultationsPanel';
+import { PatientRemindersPanel } from '../components/patient/PatientRemindersPanel';
 import { PatientRequestsPanel } from '../components/patient/PatientRequestsPanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import { useAuth } from '../contexts/AuthContext';
@@ -47,10 +49,14 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const requestedAppointmentId = searchParams.get('appointment');
-  const [tab, setTab] = useState<'demandes' | 'dossier' | 'rdv' | 'documents' | 'messages' | 'chat' | 'video'>(() => {
+  const [selectedVideoAppointmentId, setSelectedVideoAppointmentId] = useState<string | null>(
+    requestedAppointmentId
+  );
+  const [tab, setTab] = useState<'demandes' | 'rappels' | 'dossier' | 'rdv' | 'documents' | 'messages' | 'chat' | 'video'>(() => {
     if (initialView === 'video' || requestedTab === 'consultations' || requestedTab === 'video') {
       return 'video';
     }
+    if (requestedTab === 'rappels') return 'rappels';
     if (requestedTab === 'demandes') return 'demandes';
     if (requestedTab === 'rdv') return 'rdv';
     if (requestedTab === 'documents') return 'documents';
@@ -350,6 +356,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
       <div className="flex flex-wrap gap-2 border-b border-[#DFDAD0] dark:border-[#2C3F33] pb-3 text-xs">
         {[
           { id: 'demandes', label: 'Mes demandes', icon: <ClipboardList className="w-4 h-4" /> },
+          { id: 'rappels', label: 'Mes rappels', icon: <BellRing className="w-4 h-4" /> },
           { id: 'video', label: 'Consultation à distance', icon: <Video className="w-4 h-4" /> },
           { id: 'dossier', label: 'Mon dossier & consignes', icon: <ShieldCheck className="w-4 h-4" /> },
           { id: 'rdv', label: `Rendez-vous (${appointments.length})`, icon: <Calendar className="w-4 h-4" /> },
@@ -386,6 +393,15 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
               profile={profile}
               appointments={appointments}
               onRefreshParent={loadData}
+            />
+          )}
+
+          {tab === 'rappels' && (
+            <PatientRemindersPanel
+              onOpenRemoteConsultation={(apptId) => {
+                setSelectedVideoAppointmentId(apptId);
+                setTab('video');
+              }}
             />
           )}
 
@@ -622,9 +638,10 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
 
           {tab === 'video' && (
             <PatientOnlineConsultationsPanel
+              key={selectedVideoAppointmentId ?? 'default'}
               userId={user.id}
               appointments={appointments}
-              initialAppointmentId={requestedAppointmentId}
+              initialAppointmentId={selectedVideoAppointmentId}
               onRefreshParent={loadData}
             />
           )}

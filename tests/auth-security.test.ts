@@ -48,6 +48,13 @@ import {
   resolveConsultationStatus,
 } from '../src/services/patientWorkflowService';
 import {
+  REMINDER_OFFSETS_MINUTES,
+  REMINDER_TIMEZONE,
+  computeExpectedReminders,
+  formatGabonDateParts,
+  reconcileRemindersOnChange,
+} from '../src/services/reminderService';
+import {
   evaluatePasswordStrength,
   isWeakPassword,
   registerFormSchema,
@@ -2599,7 +2606,144 @@ function runTests() {
   assert.ok(videoRoomSrc.includes('RTCPeerConnection'), 'WebRTC réel requis');
   assert.ok(videoRoomSrc.includes('supabase.removeChannel'), 'Nettoyage Realtime requis');
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC & WORKFLOW/WEBRTC TESTS PASSED (35/35)');
+  // 36. Rappels automatiques (24h, 1h, 15min), Africa/Libreville, annulations & reports
+  assert.deepEqual([...REMINDER_OFFSETS_MINUTES], [1440, 60, 15]);
+  assert.equal(REMINDER_TIMEZONE, 'Africa/Libreville');
+
+  const nowIso = '2026-12-22T10:00:00.000Z';
+  const futureDateIso = '2026-12-24T13:00:00.000Z'; // 14:00 à Libreville (UTC+1)
+  const parts = formatGabonDateParts(futureDateIso);
+  assert.equal(parts.timeLabel, '14:00', 'Heure Africa/Libreville (UTC+1) incorrecte');
+
+  // Aucun rappel si le rendez-vous n'est pas confirmé / terminé / non honoré / annulé
+  for (const nonConfirmed of ['pending', 'cancelled', 'refused', 'completed', 'no_show', 'postponed']) {
+    const drafts = computeExpectedReminders({
+      appointmentId: 'appt-1',
+      patientId: 'patient-1',
+      responsibleId: 'resp-1',
+      status: nonConfirmed,
+      preferredDate: futureDateIso,
+      consultationMode: 'remote',
+      nowIso,
+    });
+    assert.equal(drafts.length, 0, `Aucun rappel attendu pour le statut ${nonConfirmed}`);
+  }
+
+  // 3 rappels patient + 3 rappels direction spirituelle = 6 rappels uniques pour un RDV confirmé à 48h
+  const createdConfirmed = computeExpectedReminders({
+    appointmentId: 'appt-1',
+    patientId: 'patient-1',
+    responsibleId: 'resp-1',
+    status: 'confirmed',
+    preferredDate: futureDateIso,
+    consultationMode: 'remote',
+    nowIso,
+  });
+  assert.equal(createdConfirmed.length, 6);
+  const uniqueDedup = new Set(createdConfirmed.map((d) => d.dedup_key));
+  assert.equal(uniqueDedup.size, 6, 'Chaque rappel doit avoir une dedup_key unique');
+  assert.ok(
+    createdConfirmed
+      .filter((d) => d.recipient_role === 'patient')
+      .every((d) => d.target_url.includes('tab=consultations&appointment=appt-1')),
+    'Le rappel distant patient doit inclure le lien direct vers la consultation en ligne'
+  );
+
+  // Idempotence : relancer la réconciliation sans changement ne crée aucun doublon
+  const existingPending = createdConfirmed.map((d) => ({
+    dedup_key: d.dedup_key,
+    appointment_scheduled_for: d.appointment_scheduled_for,
+    consultation_mode: d.consultation_mode,
+    status: 'pending' as const,
+    cancel_reason: null,
+  }));
+  const noOp = reconcileRemindersOnChange(existingPending, {
+    appointmentId: 'appt-1',
+    patientId: 'patient-1',
+    responsibleId: 'resp-1',
+    status: 'confirmed',
+    preferredDate: futureDateIso,
+    consultationMode: 'remote',
+    nowIso,
+  });
+  assert.equal(noOp.cancelledKeys.length, 0);
+  assert.equal(noOp.created.length, 0);
+
+  // Report de date : annule les 6 anciens rappels ('rescheduled') et recrée les 6 nouveaux
+  const movedDateIso = '2026-12-26T15:30:00.000Z';
+  const rescheduled = reconcileRemindersOnChange(existingPending, {
+    appointmentId: 'appt-1',
+    patientId: 'patient-1',
+    responsibleId: 'resp-1',
+    status: 'confirmed',
+    preferredDate: movedDateIso,
+    consultationMode: 'remote',
+    nowIso,
+  });
+  assert.equal(rescheduled.cancelledKeys.length, 6);
+  assert.ok(rescheduled.cancelledKeys.every((c) => c.reason === 'rescheduled'));
+  assert.equal(rescheduled.created.length, 6);
+  assert.ok(
+    rescheduled.created.every((c) => !existingPending.some((e) => e.dedup_key === c.dedup_key)),
+    'Les nouveaux rappels reportés doivent utiliser de nouvelles dedup_key'
+  );
+
+  // Annulation / clôture / non honoré : annule automatiquement tous les rappels en attente
+  for (const terminal of ['cancelled', 'completed', 'no_show'] as const) {
+    const cancelledRes = reconcileRemindersOnChange(existingPending, {
+      appointmentId: 'appt-1',
+      patientId: 'patient-1',
+      responsibleId: 'resp-1',
+      status: terminal,
+      consultationStatus: terminal,
+      preferredDate: futureDateIso,
+      consultationMode: 'remote',
+      nowIso,
+    });
+    assert.equal(cancelledRes.cancelledKeys.length, 6);
+    assert.equal(cancelledRes.created.length, 0);
+    assert.ok(cancelledRes.cancelledKeys.every((c) => c.reason === terminal));
+  }
+
+  // Vérification SQL migration rappels & Edge Function Resend
+  const reminderSql = fs.readFileSync(
+    path.join(rootDir, 'supabase/migrations/202612300001_appointment_reminders_and_cron.sql'),
+    'utf8'
+  );
+  assert.equal((reminderSql.match(/^BEGIN;/gm) || []).length, 1);
+  assert.equal((reminderSql.match(/^COMMIT;/gm) || []).length, 1);
+  assert.equal((reminderSql.match(/DROP\s+TABLE/gi) || []).length, 0);
+  assert.ok(reminderSql.includes('ARRAY[1440, 60, 15]'));
+  assert.ok(reminderSql.includes('FOR UPDATE SKIP LOCKED'));
+  assert.ok(reminderSql.includes('ON CONFLICT (dedup_key) DO NOTHING'));
+  assert.ok(reminderSql.includes('Africa/Libreville'));
+  assert.ok(reminderSql.includes('trg_appointments_sync_reminders'));
+  assert.ok(reminderSql.includes('pg_cron'));
+
+  const reminderFn = fs.readFileSync(
+    path.join(rootDir, 'supabase/functions/send-appointment-reminders/index.ts'),
+    'utf8'
+  );
+  assert.ok(reminderFn.includes('constantTimeEquals'));
+  assert.ok(reminderFn.includes('escapeHtml'));
+  assert.ok(reminderFn.includes('Africa/Libreville'));
+  assert.ok(reminderFn.includes('dispatch_due_appointment_reminders'));
+  assert.ok(reminderFn.includes('MIN_WEBHOOK_SECRET_LENGTH = 24'));
+  assert.ok(reminderFn.includes('claimToken'));
+  assert.ok(reminderFn.includes('sending:'));
+  assert.ok(reminderFn.includes('Idempotency-Key'));
+  assert.ok(reminderFn.includes('MAX_RUNTIME_MS'));
+
+  const supabaseConfig = fs.readFileSync(path.join(rootDir, 'supabase/config.toml'), 'utf8');
+  assert.ok(supabaseConfig.includes('[functions.send-appointment-reminders]'));
+  assert.ok(supabaseConfig.includes('verify_jwt = false'));
+  assert.ok(!supabaseConfig.includes('[functions.citrag-ai]'));
+  assert.ok(!supabaseConfig.includes('[functions.notify-admin-login]'));
+
+  const reminderSvcSrc = fs.readFileSync(path.join(rootDir, 'src/services/reminderService.ts'), 'utf8');
+  assert.ok(reminderSvcSrc.includes('cron-job.org'));
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC & REMINDERS TESTS PASSED (36/36)');
 }
 
 runTests();

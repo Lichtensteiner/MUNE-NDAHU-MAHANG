@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Bell,
   CalendarCheck,
+  CalendarDays,
   HeartHandshake,
   LayoutDashboard,
   Lock,
@@ -19,6 +20,7 @@ import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { DirectionGovernancePanel } from '../components/rbac/DirectionGovernancePanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import { SpiritualAccompanimentPanel } from '../components/spiritual/SpiritualAccompanimentPanel';
+import { SpiritualAgendaRemindersPanel } from '../components/spiritual/SpiritualAgendaRemindersPanel';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchAdminWorkspace } from '../services/adminService';
 import { fetchUnreadChatCount } from '../services/messagingService';
@@ -31,6 +33,7 @@ import { formatGabonDateTime } from '../utils/formatters';
 
 type SpiritualTab =
   | 'dashboard'
+  | 'agenda'
   | 'accompagnement'
   | 'consultations'
   | 'governance'
@@ -48,9 +51,13 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab') as SpiritualTab | null;
   const requestedAppointmentId = searchParams.get('appointment');
+  const [selectedVideoAppointmentId, setSelectedVideoAppointmentId] = useState<string | null>(
+    requestedAppointmentId
+  );
   const [tab, setTab] = useState<SpiritualTab>(() => {
     if (initialTab) return initialTab;
     if (
+      requestedTab === 'agenda' ||
       requestedTab === 'accompagnement' ||
       requestedTab === 'consultations' ||
       requestedTab === 'governance' ||
@@ -104,6 +111,7 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
 
   const navItems: Array<{ id: SpiritualTab; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: 'dashboard', label: 'Tableau de bord', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'agenda', label: 'Agenda et rappels', icon: <CalendarDays className="w-4 h-4" /> },
     { id: 'accompagnement', label: 'Accompagnement & suivi', icon: <HeartHandshake className="w-4 h-4" /> },
     { id: 'consultations', label: 'Consultations en ligne', icon: <Video className="w-4 h-4" /> },
     { id: 'governance', label: 'Utilisateurs, rôles & audit', icon: <Users className="w-4 h-4" /> },
@@ -241,6 +249,15 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
             </div>
           )}
 
+          {tab === 'agenda' && (
+            <SpiritualAgendaRemindersPanel
+              onOpenRemoteConsultation={(apptId) => {
+                setSelectedVideoAppointmentId(apptId);
+                setTab('consultations');
+              }}
+            />
+          )}
+
           {tab === 'accompagnement' && (
             <SpiritualAccompanimentPanel
               mode="accompaniment"
@@ -251,10 +268,11 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
 
           {tab === 'consultations' && (
             <SpiritualAccompanimentPanel
+              key={selectedVideoAppointmentId ?? 'default'}
               mode="consultations"
               currentUserId={user.id}
               members={members}
-              initialAppointmentId={requestedAppointmentId}
+              initialAppointmentId={selectedVideoAppointmentId}
             />
           )}
 

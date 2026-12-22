@@ -1,0 +1,9 @@
+# Configuration Supabase Edge Function uniquement pour les rappels externes (cron-job.org)
+# Aucune autre fonction (citrag-ai, notify-admin-login) n'est affectée.
+# L'authentification de send-appointment-reminders est assurée en interne par :
+#   1. En-tête x-webhook-secret comparé en temps constant à REMINDER_WEBHOOK_SECRET (>= 24 car.)
+#   2. Ou SUPABASE_SERVICE_ROLE_KEY
+#   3. Ou JWT utilisateur vérifié (rôle spiritual_responsible ou administrator)
+
+[functions.send-appointment-reminders]
+verify_jwt = false
