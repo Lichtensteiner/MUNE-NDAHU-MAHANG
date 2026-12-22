@@ -22,6 +22,8 @@ import {
 } from '../../services/patientWorkflowService';
 import {
   buildRtcConfiguration,
+  clearIceServerCache,
+  fetchAuthorizedIceServers,
   formatCallDuration,
   getMediaStreamConstraints,
 } from '../../utils/webrtc';
@@ -69,6 +71,7 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
   const startedLifecycleRef = useRef(false);
   const peerUserIdRef = useRef<string | null>(null);
   const creatingOfferRef = useRef(false);
+  const iceServersRef = useRef<RTCIceServer[] | undefined>(undefined);
 
   const cleanupMediaAndSignaling = useCallback(() => {
     if (localStreamRef.current) {
@@ -93,13 +96,17 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
       channelRef.current = null;
     }
     pendingIceRef.current = [];
-  }, []);
+    iceServersRef.current = undefined;
+    clearIceServerCache(appointmentId);
+  }, [appointmentId]);
 
   const ensurePeerConnection = useCallback(
     (roomChannel: RealtimeChannel) => {
       if (pcRef.current) return pcRef.current;
 
-      const pc = new RTCPeerConnection(buildRtcConfiguration());
+      const pc = new RTCPeerConnection(
+        buildRtcConfiguration({ iceServers: iceServersRef.current })
+      );
 
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => {
@@ -209,6 +216,14 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
         const info = await verifyVideoRoomAccess(appointmentId);
         if (!active) return;
         setAccessInfo(info);
+
+        // 1b. Récupération des serveurs STUN + relais TURN Metered côté serveur (zéro secret client)
+        const iceConfig = await fetchAuthorizedIceServers({
+          context: 'consultation',
+          resourceId: appointmentId,
+        });
+        if (!active) return;
+        iceServersRef.current = iceConfig.iceServers;
 
         // 2. Capture média optimisée pour connexions variables (avec repli audio seul)
         let stream: MediaStream;

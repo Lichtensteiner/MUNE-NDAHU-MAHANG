@@ -21,8 +21,9 @@ import {
 } from '../services/directCallService';
 import {
   buildRtcConfiguration,
+  clearIceServerCache,
+  fetchAuthorizedIceServers,
   getMediaStreamConstraints,
-  hasTurnConfigured,
   startSubtleRingtone,
   type RingtoneController,
 } from '../utils/webrtc';
@@ -120,6 +121,8 @@ export const DirectCallProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const creatingOfferRef = useRef(false);
   const connectedReportedRef = useRef(false);
   const webrtcCallIdRef = useRef<string | null>(null);
+  const iceServersRef = useRef<RTCIceServer[] | undefined>(undefined);
+  const turnEnabledRef = useRef(false);
   const mountedRef = useRef(true);
 
   const pushNotice = useCallback((type: DirectCallNotice['type'], text: string) => {
@@ -170,7 +173,12 @@ export const DirectCallProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     pendingIceRef.current = [];
     creatingOfferRef.current = false;
     connectedReportedRef.current = false;
+    if (webrtcCallIdRef.current) {
+      clearIceServerCache(webrtcCallIdRef.current);
+    }
     webrtcCallIdRef.current = null;
+    iceServersRef.current = undefined;
+    turnEnabledRef.current = false;
   }, [clearRingTimeout, stopRing]);
 
   const resetCallState = useCallback(
@@ -207,7 +215,9 @@ export const DirectCallProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     (roomChannel: RealtimeChannel, callId: string) => {
       if (pcRef.current) return pcRef.current;
 
-      const pc = new RTCPeerConnection(buildRtcConfiguration());
+      const pc = new RTCPeerConnection(
+        buildRtcConfiguration({ iceServers: iceServersRef.current })
+      );
 
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => {
@@ -265,9 +275,9 @@ export const DirectCallProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         } else if (st === 'failed') {
           setSession((prev) => (prev ? { ...prev, phase: 'reconnecting' } : prev));
           setNetworkHint(
-            hasTurnConfigured()
-              ? 'La liaison directe a échoué. Relancez la connexion ou passez en audio uniquement.'
-              : 'La liaison directe a échoué sur ce réseau mobile / pare-feu. Relancez ou configurez un serveur relais TURN pour les réseaux 4G.'
+            turnEnabledRef.current
+              ? 'La liaison directe a échoué (relais TURN actif). Relancez la connexion ou passez en audio uniquement.'
+              : 'La liaison directe a échoué sur ce réseau mobile / pare-feu. Relancez ou activez le relais TURN Metered côté Supabase.'
           );
         }
       };
@@ -316,6 +326,15 @@ export const DirectCallProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         // 1. Contrôle serveur STRICT avant toute activation micro/caméra ou signalisation
         const access = await getDirectCallAccess(callId);
         if (!mountedRef.current || sessionRef.current?.call.id !== callId) return;
+
+        // 1b. Récupération des serveurs STUN + TURN Metered côté serveur (zéro secret côté client)
+        const iceConfig = await fetchAuthorizedIceServers({
+          context: 'direct_call',
+          resourceId: callId,
+        });
+        if (!mountedRef.current || sessionRef.current?.call.id !== callId) return;
+        iceServersRef.current = iceConfig.iceServers;
+        turnEnabledRef.current = iceConfig.turnEnabled;
 
         // 2. Capture média adaptée aux connexions mobiles (avec repli audio seul)
         let stream: MediaStream;

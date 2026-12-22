@@ -1,61 +1,200 @@
+import { supabase } from '../services/supabaseClient';
+
 /**
  * Utilitaires WebRTC mutualisés (consultations à distance & appels directs messagerie).
  * Optimisés pour les connexions mobiles variables et les réseaux 4G du Gabon.
- * Aucun enregistrement audio/vidéo (MediaRecorder strictement absent).
+ *
+ * Sécurité :
+ *  - Les identifiants TURN Metered Open Relay ne sont JAMAIS lus depuis VITE_*.
+ *  - Ils sont récupérés uniquement côté serveur via l'Edge Function authentifiée
+ *    `get-turn-credentials` (secrets stockés dans Supabase Edge Function Secrets).
+ *  - Les serveurs STUN existants sont toujours conservés en tête de liste.
+ *  - Aucun enregistrement audio/vidéo (MediaRecorder strictement absent).
  */
 
 export type WebRtcCallKind = 'audio' | 'video';
 
-export interface IceServerEnvConfig {
-  turnUrl?: string;
-  turnUsername?: string;
-  turnCredential?: string;
+export type IceFetchContext = 'direct_call' | 'consultation';
+
+export const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun1.l.google.com:19302' },
+  { urls: 'stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
+
+export interface IceConfigResult {
+  iceServers: RTCIceServer[];
+  turnEnabled: boolean;
+  source: 'metered_api' | 'metered_static' | 'stun_only';
 }
 
-export function buildIceServers(override?: IceServerEnvConfig): RTCIceServer[] {
-  const servers: RTCIceServer[] = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ];
+const ICE_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes (en mémoire uniquement)
+const iceCache = new Map<string, { expiresAt: number; value: IceConfigResult }>();
 
-  const turnUrl =
-    override?.turnUrl ?? (import.meta.env?.VITE_TURN_URL as string | undefined);
-  const turnUser =
-    override?.turnUsername ?? (import.meta.env?.VITE_TURN_USERNAME as string | undefined);
-  const turnCred =
-    override?.turnCredential ?? (import.meta.env?.VITE_TURN_CREDENTIAL as string | undefined);
+function isSafeIceUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  return lower.startsWith('stun:') || lower.startsWith('turn:') || lower.startsWith('turns:');
+}
 
-  if (turnUrl && turnUrl.trim()) {
-    const urls = turnUrl
-      .split(',')
-      .map((u) => u.trim())
-      .filter((u) => u.startsWith('turn:') || u.startsWith('turns:') || u.startsWith('stun:'));
+export function sanitizeIceServerList(servers: unknown): RTCIceServer[] {
+  if (!Array.isArray(servers)) return [];
+  const out: RTCIceServer[] = [];
 
-    if (urls.length > 0) {
-      servers.push({
-        urls,
-        ...(turnUser?.trim() ? { username: turnUser.trim() } : {}),
-        ...(turnCred?.trim() ? { credential: turnCred.trim() } : {}),
-      });
+  for (const item of servers) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    let urls: string | string[];
+
+    if (typeof raw.urls === 'string') {
+      if (!isSafeIceUrl(raw.urls)) continue;
+      urls = raw.urls.trim();
+    } else if (Array.isArray(raw.urls)) {
+      const valid = raw.urls
+        .filter((u): u is string => typeof u === 'string' && isSafeIceUrl(u))
+        .map((u) => u.trim());
+      if (valid.length === 0) continue;
+      urls = valid;
+    } else {
+      continue;
     }
+
+    const entry: RTCIceServer = { urls };
+    if (typeof raw.username === 'string' && raw.username.trim()) {
+      entry.username = raw.username.trim();
+    }
+    if (typeof raw.credential === 'string' && raw.credential.trim()) {
+      entry.credential = raw.credential.trim();
+    }
+    out.push(entry);
   }
 
-  return servers;
+  return out;
+}
+
+export function mergeIceServers(
+  base: RTCIceServer[],
+  additions: RTCIceServer[]
+): RTCIceServer[] {
+  const seen = new Set<string>();
+  const merged: RTCIceServer[] = [];
+
+  for (const server of [...base, ...additions]) {
+    const key = Array.isArray(server.urls)
+      ? server.urls.map((u) => u.trim().toLowerCase()).sort().join('|')
+      : String(server.urls).trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(server);
+  }
+
+  return merged;
+}
+
+export function hasTurnServers(servers: RTCIceServer[]): boolean {
+  return servers.some((s) => {
+    const list = Array.isArray(s.urls) ? s.urls : [s.urls];
+    return list.some((u) => {
+      const lower = String(u).trim().toLowerCase();
+      return lower.startsWith('turn:') || lower.startsWith('turns:');
+    });
+  });
+}
+
+export function buildIceServers(extraServers?: RTCIceServer[]): RTCIceServer[] {
+  const safeExtras = sanitizeIceServerList(extraServers ?? []);
+  return mergeIceServers(DEFAULT_STUN_SERVERS, safeExtras);
 }
 
 export function buildRtcConfiguration(options?: {
   forceRelay?: boolean;
-  env?: IceServerEnvConfig;
+  iceServers?: RTCIceServer[];
 }): RTCConfiguration {
   return {
-    iceServers: buildIceServers(options?.env),
+    iceServers: buildIceServers(options?.iceServers),
     iceCandidatePoolSize: 6,
     bundlePolicy: 'max-bundle',
     rtcpMuxPolicy: 'require',
     ...(options?.forceRelay ? { iceTransportPolicy: 'relay' } : {}),
   };
+}
+
+/**
+ * Récupère les serveurs STUN + relais TURN Metered depuis l'Edge Function
+ * sécurisée `get-turn-credentials`. En cas d'indisponibilité ou de secrets
+ * non encore configurés, retombe proprement sur les serveurs STUN existants.
+ */
+export async function fetchAuthorizedIceServers(params: {
+  context: IceFetchContext;
+  resourceId: string;
+}): Promise<IceConfigResult> {
+  const fallback: IceConfigResult = {
+    iceServers: [...DEFAULT_STUN_SERVERS],
+    turnEnabled: false,
+    source: 'stun_only',
+  };
+
+  if (!supabase || !params.resourceId) return fallback;
+
+  const cacheKey = `${params.context}:${params.resourceId}`;
+  const cached = iceCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke('get-turn-credentials', {
+      body: {
+        context: params.context,
+        resourceId: params.resourceId,
+      },
+    });
+
+    if (error || !data || typeof data !== 'object') {
+      return fallback;
+    }
+
+    const payload = data as {
+      iceServers?: unknown;
+      source?: IceConfigResult['source'];
+      ttlSeconds?: number;
+    };
+    const merged = buildIceServers(sanitizeIceServerList(payload.iceServers));
+    const result: IceConfigResult = {
+      iceServers: merged,
+      turnEnabled: hasTurnServers(merged),
+      source:
+        payload.source === 'metered_api' || payload.source === 'metered_static'
+          ? payload.source
+          : 'stun_only',
+    };
+
+    const ttlMs =
+      typeof payload.ttlSeconds === 'number' && payload.ttlSeconds > 0
+        ? Math.min(payload.ttlSeconds * 1000, ICE_CACHE_TTL_MS)
+        : ICE_CACHE_TTL_MS;
+
+    iceCache.set(cacheKey, {
+      expiresAt: Date.now() + ttlMs,
+      value: result,
+    });
+
+    return result;
+  } catch {
+    return fallback;
+  }
+}
+
+export function clearIceServerCache(resourceId?: string): void {
+  if (!resourceId) {
+    iceCache.clear();
+    return;
+  }
+  for (const key of iceCache.keys()) {
+    if (key.endsWith(`:${resourceId}`)) {
+      iceCache.delete(key);
+    }
+  }
 }
 
 export function getMediaStreamConstraints(callType: WebRtcCallKind): MediaStreamConstraints {
@@ -89,14 +228,6 @@ export function formatCallDuration(totalSeconds: number): string {
     return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-export function hasTurnConfigured(override?: IceServerEnvConfig): boolean {
-  const raw = override?.turnUrl ?? (import.meta.env?.VITE_TURN_URL as string | undefined) ?? '';
-  return raw
-    .split(',')
-    .map((u) => u.trim())
-    .some((u) => u.startsWith('turn:') || u.startsWith('turns:'));
 }
 
 export interface RingtoneController {
@@ -134,7 +265,6 @@ export function startSubtleRingtone(mode: 'incoming' | 'outgoing'): RingtoneCont
       const osc = audioCtx.createOscillator();
       osc.type = 'sine';
       if (mode === 'incoming') {
-        // Double carillon doux (440 Hz -> 554 Hz)
         osc.frequency.setValueAtTime(440, now);
         osc.frequency.setValueAtTime(554.37, now + 0.18);
         gain.gain.exponentialRampToValueAtTime(0.06, now + 0.04);
@@ -143,7 +273,6 @@ export function startSubtleRingtone(mode: 'incoming' | 'outgoing'): RingtoneCont
         osc.start(now);
         osc.stop(now + 0.68);
       } else {
-        // Tonalité d'appel discrète (425 Hz)
         osc.frequency.setValueAtTime(425, now);
         gain.gain.exponentialRampToValueAtTime(0.03, now + 0.05);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);

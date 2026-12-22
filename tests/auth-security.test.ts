@@ -140,11 +140,14 @@ import {
   formatTaskNumber,
 } from '../src/utils/formatters';
 import {
+  DEFAULT_STUN_SERVERS,
   buildIceServers,
   buildRtcConfiguration,
   formatCallDuration,
   getMediaStreamConstraints,
-  hasTurnConfigured,
+  hasTurnServers,
+  mergeIceServers,
+  sanitizeIceServerList,
 } from '../src/utils/webrtc';
 import {
   DIRECT_CALL_RING_TIMEOUT_MS,
@@ -2908,30 +2911,71 @@ function runTests() {
     assert.ok(src.includes('#1B4332') || src.includes('#F8F6F0') || src.includes('#A68438'), `Palette MUNE NDAHU MAHANG attendue dans ${rel}`);
   }
 
-  // 38. Appels audio & vidéo directs WebRTC dans la messagerie (réutilisation, sécurité, Gabon 4G)
+  // 38. Appels audio & vidéo directs WebRTC + relais TURN Metered côté serveur (zéro secret frontend)
   assert.equal(formatCallDuration(0), '00:00');
   assert.equal(formatCallDuration(65), '01:05');
   assert.equal(formatCallDuration(3725), '01:02:05');
   assert.equal(formatCallDuration(-10), '00:00');
 
-  const defaultIce = buildIceServers({ turnUrl: '', turnUsername: '', turnCredential: '' });
+  const defaultIce = buildIceServers();
+  assert.equal(defaultIce.length, DEFAULT_STUN_SERVERS.length);
   assert.ok(defaultIce.length >= 4, 'Plusieurs serveurs STUN par défaut attendus');
-  assert.equal(hasTurnConfigured({ turnUrl: '' }), false);
+  assert.equal(hasTurnServers(defaultIce), false);
 
-  const gabonTurnEnv = {
-    turnUrl: 'turns:relay.example.ga:443?transport=tcp, invalid://nope, turn:relay.example.ga:3478',
-    turnUsername: 'demo-user',
-    turnCredential: 'demo-cred',
-  };
-  assert.equal(hasTurnConfigured(gabonTurnEnv), true);
-  const turnIce = buildIceServers(gabonTurnEnv);
-  const turnEntry = turnIce.find((s) => Array.isArray(s.urls));
-  assert.ok(turnEntry, 'Entrée TURN attendue');
-  assert.deepEqual(turnEntry?.urls, [
-    'turns:relay.example.ga:443?transport=tcp',
-    'turn:relay.example.ga:3478',
+  const sanitizedMetered = sanitizeIceServerList([
+    { urls: 'stun:stun.l.google.com:19302' }, // doublon STUN existant
+    { urls: 'javascript:alert(1)' }, // schéma invalide rejeté
+    {
+      urls: [
+        'turns:global.relay.metered.ca:443?transport=tcp',
+        'turn:global.relay.metered.ca:3478',
+      ],
+      username: 'metered-user',
+      credential: 'metered-pass',
+    },
   ]);
-  assert.equal(buildRtcConfiguration({ forceRelay: true, env: gabonTurnEnv }).iceTransportPolicy, 'relay');
+  assert.equal(sanitizedMetered.length, 2);
+
+  const mergedIce = mergeIceServers(DEFAULT_STUN_SERVERS, sanitizedMetered);
+  assert.equal(mergedIce.length, DEFAULT_STUN_SERVERS.length + 1, 'Les doublons STUN doivent être éliminés');
+  assert.equal(hasTurnServers(mergedIce), true);
+  assert.equal(
+    buildRtcConfiguration({ forceRelay: true, iceServers: sanitizedMetered }).iceTransportPolicy,
+    'relay'
+  );
+
+  // Vérification Edge Function get-turn-credentials & absence totale de secrets TURN dans src/
+  const turnFnSrc = fs.readFileSync(
+    path.join(rootDir, 'supabase/functions/get-turn-credentials/index.ts'),
+    'utf8'
+  );
+  assert.ok(turnFnSrc.includes('userClient.auth.getUser()'), 'JWT check requis dans get-turn-credentials');
+  assert.ok(turnFnSrc.includes('get_direct_call_access'), 'Vérification participant direct_call requise');
+  assert.ok(turnFnSrc.includes('verify_video_room_access'), 'Vérification participant consultation requise');
+  assert.ok(turnFnSrc.includes('\\.metered\\.(live|ca)'), 'Liste blanche stricte domaine Metered requise');
+  assert.ok(turnFnSrc.includes('AbortController'), 'Timeout réseau requis sur appel API Metered');
+  assert.ok(!supabaseConfig.includes('[functions.get-turn-credentials]'), 'verify_jwt doit rester actif');
+
+  const webrtcSrc = fs.readFileSync(path.join(rootDir, 'src/utils/webrtc.ts'), 'utf8');
+  assert.ok(!webrtcSrc.includes('VITE_TURN_'), 'Aucun identifiant TURN ne doit être lu via VITE_*');
+  assert.ok(!webrtcSrc.includes('METERED_API_KEY'), 'METERED_API_KEY interdit côté client');
+
+  for (const file of collectFiles(path.join(rootDir, 'src'))) {
+    const content = fs.readFileSync(file, 'utf8');
+    assert.ok(
+      !/METERED_API_KEY|METERED_TURN_CREDENTIAL|VITE_TURN_CREDENTIAL/i.test(content),
+      `Secret Metered/TURN interdit côté navigateur : ${path.relative(rootDir, file)}`
+    );
+  }
+
+  const videoRoomSrcAfter = fs.readFileSync(
+    path.join(rootDir, 'src/components/video/VideoConsultationRoom.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    videoRoomSrcAfter.includes('fetchAuthorizedIceServers('),
+    'VideoConsultationRoom doit récupérer les serveurs TURN via Edge Function'
+  );
 
   const audioConstraints = getMediaStreamConstraints('audio');
   assert.equal(audioConstraints.video, false);
@@ -3015,6 +3059,7 @@ function runTests() {
     'getDirectCallAccess doit être vérifié AVANT getUserMedia'
   );
   assert.ok(directCallCtxSrc.includes('buildRtcConfiguration'), 'Doit réutiliser buildRtcConfiguration');
+  assert.ok(directCallCtxSrc.includes('fetchAuthorizedIceServers('), 'Doit récupérer les relais TURN via Edge Function');
   assert.ok(!directCallCtxSrc.includes('MediaRecorder'), 'Aucun enregistrement MediaRecorder autorisé');
 
   const directCallOverlaySrc = fs.readFileSync(
