@@ -302,9 +302,10 @@ export async function fetchCommentsForTarget(
   items: PostComment[];
   totalCount: number;
   migrationPending: boolean;
+  error: string | null;
 }> {
   if (!supabase || !isValidCommunityUuid(targetId)) {
-    return { items: [], totalCount: 0, migrationPending: false };
+    return { items: [], totalCount: 0, migrationPending: false, error: null };
   }
   const limit = options?.limit ?? 30;
   const offset = options?.offset ?? 0;
@@ -322,17 +323,20 @@ export async function fetchCommentsForTarget(
     .range(offset, offset + limit - 1);
 
   if (error) {
+    const missing = isCommunityMigrationMissing(error);
     return {
       items: [],
       totalCount: 0,
-      migrationPending: isCommunityMigrationMissing(error),
+      migrationPending: missing,
+      error: missing ? null : translateCommunityError(error),
     };
   }
 
   return {
     items: (data ?? []) as PostComment[],
-    totalCount: Number(count ?? 0),
+    totalCount: Number(count ?? (data?.length ?? 0)),
     migrationPending: false,
+    error: null,
   };
 }
 

@@ -37,6 +37,7 @@ import {
   MEDIA_CATEGORY_OPTIONS,
   deleteMediaItemsWithStorage,
   fetchPublicMediaStorageUsage,
+  isOfficialBoardMediaItem,
   saveUploadedMediaRecord,
   seedMissingHomepageMedia,
   toggleMediaPublishStatus,
@@ -335,7 +336,9 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
     const existingSlots = new Set(
       media.map((m) => m.home_section_slot).filter((s): s is HomeSectionSlot => Boolean(s))
     );
-    return HOME_DEFAULT_MEDIA_CATALOG.filter((entry) => !existingSlots.has(entry.slot)).length;
+    const missingHome = HOME_DEFAULT_MEDIA_CATALOG.filter((entry) => !existingSlots.has(entry.slot)).length;
+    const missingOfficialBoard = media.some((m) => isOfficialBoardMediaItem(m)) ? 0 : 1;
+    return missingHome + missingOfficialBoard;
   }, [media]);
 
   const openCreateForm = () => {
@@ -849,10 +852,10 @@ export const MediaManagerSection: React.FC<MediaManagerSectionProps> = ({
             <Layers className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                {missingHomeSlotsCount} image(s) éditoriale(s) de la page d’accueil en attente de centralisation
+                {missingHomeSlotsCount} visuel(s) officiel(s) en attente d’intégration dans la galerie
               </p>
               <p className="text-[#5C4033] dark:text-[#C9C2B2]">
-                Importez-les en un clic dans la médiathèque pour pouvoir les modifier, remplacer ou réordonner depuis cet écran (sans doublon).
+                Enregistrez-les en un clic dans la médiathèque (dont Harpe sacrée Ngombi et Planche officielle C.I.T.R.A.B.) pour activer J’aime, commentaires, modification et suppression sans doublon.
               </p>
             </div>
           </div>

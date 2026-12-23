@@ -35,7 +35,10 @@ import {
   fetchPublishedMedia,
   sanitizeMediaOrLocalUrl,
 } from '../services/cmsPublicService';
-import { MEDIA_CATEGORY_LABELS } from '../services/mediaStorageService';
+import {
+  MEDIA_CATEGORY_LABELS,
+  isOfficialBoardMediaItem,
+} from '../services/mediaStorageService';
 import { submitSupportRequest } from '../services/platformService';
 import { supabase } from '../services/supabaseClient';
 import {
@@ -130,6 +133,33 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
   const [mediaEngagement, setMediaEngagement] = useState<Record<string, PostEngagementCounts>>({});
   const [contentEngagement, setContentEngagement] = useState<Record<string, PostEngagementCounts>>({});
   const [expandedCommentsId, setExpandedCommentsId] = useState<string | null>(null);
+  const [mediaLoaded, setMediaLoaded] = useState(false);
+
+  const handleMediaCommentCountChange = useCallback((targetId: string, count: number) => {
+    setMediaEngagement((prev) => {
+      const existing = prev[targetId] ?? {
+        target_id: targetId,
+        like_count: 0,
+        comment_count: 0,
+        liked_by_me: false,
+      };
+      if (existing.comment_count === count) return prev;
+      return { ...prev, [targetId]: { ...existing, comment_count: count } };
+    });
+  }, []);
+
+  const handleContentCommentCountChange = useCallback((targetId: string, count: number) => {
+    setContentEngagement((prev) => {
+      const existing = prev[targetId] ?? {
+        target_id: targetId,
+        like_count: 0,
+        comment_count: 0,
+        liked_by_me: false,
+      };
+      if (existing.comment_count === count) return prev;
+      return { ...prev, [targetId]: { ...existing, comment_count: count } };
+    });
+  }, []);
 
   const loadPublishedMediaForPage = useCallback(async () => {
     if (page === 'accueil') {
@@ -167,9 +197,17 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
 
     let mediaChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
     if (page === 'accueil' || page === 'galerie' || page === 'videos') {
-      void loadPublishedMediaForPage().then((rows) => {
-        if (active) setDynamicMedia(rows);
-      });
+      setMediaLoaded(false);
+      void loadPublishedMediaForPage()
+        .then((rows) => {
+          if (active) {
+            setDynamicMedia(rows);
+            setMediaLoaded(true);
+          }
+        })
+        .catch(() => {
+          if (active) setMediaLoaded(true);
+        });
 
       if (supabase) {
         mediaChannel = supabase
@@ -907,18 +945,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                         targetType="media_item"
                         targetId={selectedHomePublication.id}
                         onTotalCountChange={(count) =>
-                          setMediaEngagement((prev) => {
-                            const existing = prev[selectedHomePublication.id] ?? {
-                              target_id: selectedHomePublication.id,
-                              like_count: 0,
-                              comment_count: 0,
-                              liked_by_me: false,
-                            };
-                            return {
-                              ...prev,
-                              [selectedHomePublication.id]: { ...existing, comment_count: count },
-                            };
-                          })
+                          handleMediaCommentCountChange(selectedHomePublication.id, count)
                         }
                       />
                     </div>
@@ -997,6 +1024,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       categoryLabel?: string;
       publishedAt?: string;
       slot?: HomeSectionSlot | null;
+      fitContain?: boolean;
     };
 
     const existingSlots = new Set(
@@ -1071,6 +1099,8 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           m.home_section_slot === 'hero_papa_eli' && safeUrl === OFFICIAL_ASSETS.accueilRef;
         const isOriginalNgombi =
           m.home_section_slot === 'section_ngombi' && safeUrl === OFFICIAL_ASSETS.accueilRef;
+        const isOriginalBoard =
+          isOfficialBoardMediaItem(m) && safeUrl === OFFICIAL_ASSETS.accueilRef;
         return {
           id: m.id,
           title: resolved.title,
@@ -1090,11 +1120,16 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           publishedAt: m.published_at ?? m.created_at,
           type: isOriginalPapa ? 'papa' : isOriginalNgombi ? 'ngombi' : 'img',
           src: safeUrl,
+          fitContain: isOriginalBoard,
         };
       })
       .filter((x): x is GalleryCardItem => x !== null);
 
-    const items: GalleryCardItem[] = [...adminPhotoItems, ...baseItems];
+    // N'utilise les visuels de repli que si la table media_items est entièrement vide.
+    // Dès qu'elle contient des enregistrements, la galerie reflète strictement Supabase
+    // (aucun doublon, aucune résurrection après suppression administrateur).
+    const items: GalleryCardItem[] =
+      adminPhotoItems.length > 0 ? adminPhotoItems : baseItems;
 
     if (!isFeatureEnabled('public_gallery')) {
       return (
@@ -1118,6 +1153,23 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           </p>
         </div>
 
+        {!mediaLoaded ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[0, 1, 2, 3, 4, 5].map((skeleton) => (
+              <div
+                key={skeleton}
+                className="bg-[#FFFFFF] border border-[#DFDAD0] rounded-xl overflow-hidden animate-pulse"
+              >
+                <div className="aspect-[4/3] w-full bg-[#EFECE4]" />
+                <div className="p-4 space-y-2">
+                  <div className="h-3 w-20 bg-[#EFECE4] rounded" />
+                  <div className="h-4 w-3/4 bg-[#EFECE4] rounded" />
+                  <div className="h-3 w-full bg-[#EFECE4] rounded" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {items.map((item) => {
             const altLabel = item.altText || item.title;
@@ -1140,7 +1192,12 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                       {item.type === 'papa' && <PapaEliOriginalPhoto className="w-full h-full" />}
                       {item.type === 'ngombi' && <NgombiHarpPhoto className="w-full h-full" />}
                       {item.type === 'img' && (
-                        <img src={item.src} alt={altLabel} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                        <img
+                          src={item.src}
+                          alt={altLabel}
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-full ${item.fitContain ? 'object-contain bg-[#111411]' : 'object-cover'}`}
+                        />
                       )}
                     </div>
                     <span className="absolute bottom-2.5 right-2.5 p-2 rounded-md bg-[#111411]/80 text-[#F8F6F0] opacity-0 group-hover:opacity-100 transition-opacity">
@@ -1180,6 +1237,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
             );
           })}
         </div>
+        )}
 
         <AnimatePresence>
           {lightboxItem && (
@@ -1256,18 +1314,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                         targetId={lightboxItem.id}
                         variant="dark"
                         onTotalCountChange={(count) =>
-                          setMediaEngagement((prev) => {
-                            const existing = prev[lightboxItem.id] ?? {
-                              target_id: lightboxItem.id,
-                              like_count: 0,
-                              comment_count: 0,
-                              liked_by_me: false,
-                            };
-                            return {
-                              ...prev,
-                              [lightboxItem.id]: { ...existing, comment_count: count },
-                            };
-                          })
+                          handleMediaCommentCountChange(lightboxItem.id, count)
                         }
                       />
                     </div>
@@ -1734,18 +1781,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                             targetType="site_content"
                             targetId={item.id}
                             onTotalCountChange={(count) =>
-                              setContentEngagement((prev) => {
-                                const existing = prev[item.id] ?? {
-                                  target_id: item.id,
-                                  like_count: 0,
-                                  comment_count: 0,
-                                  liked_by_me: false,
-                                };
-                                return {
-                                  ...prev,
-                                  [item.id]: { ...existing, comment_count: count },
-                                };
-                              })
+                              handleContentCommentCountChange(item.id, count)
                             }
                           />
                         )}
@@ -1842,18 +1878,7 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
                         targetType="media_item"
                         targetId={m.id}
                         onTotalCountChange={(count) =>
-                          setMediaEngagement((prev) => {
-                            const existing = prev[m.id] ?? {
-                              target_id: m.id,
-                              like_count: 0,
-                              comment_count: 0,
-                              liked_by_me: false,
-                            };
-                            return {
-                              ...prev,
-                              [m.id]: { ...existing, comment_count: count },
-                            };
-                          })
+                          handleMediaCommentCountChange(m.id, count)
                         }
                       />
                     )}

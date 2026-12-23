@@ -158,6 +158,28 @@ export const HOME_DEFAULT_MEDIA_CATALOG: HomeMediaCatalogEntry[] = [
   },
 ];
 
+export const OFFICIAL_BOARD_GALLERY_ENTRY = {
+  title: 'Planche officielle C.I.T.R.A.B.',
+  subtitle: 'Référence institutionnelle complète',
+  descriptionHtml:
+    '<h3>Planche officielle C.I.T.R.A.B.</h3><p>Référence institutionnelle complète présentant l’identité visuelle et les repères officiels de <strong>MUNE NDAHU MAHANG (C.I.T.R.A.B.)</strong> à Ntoum, dans la province de l’Estuaire au Gabon.</p><p>Ce document visuel est conservé dans son intégrité originale au sein de la galerie photographique.</p>',
+  category: 'archives' as MediaCategory,
+  mediaUrl: '/assets/aistudio/Accueil_mystique_du_temple_Bwiti_au_Gabon_39c0e28d.png',
+  altText: 'Planche officielle C.I.T.R.A.B. — référence institutionnelle complète',
+  displayOrder: 9,
+};
+
+/**
+ * Détecte si la publication « Planche officielle C.I.T.R.A.B. » est déjà présente
+ * dans media_items afin d'éviter tout doublon.
+ */
+export function isOfficialBoardMediaItem(
+  item: Pick<MediaItem, 'title' | 'alt_text' | 'subtitle'>
+): boolean {
+  const hay = `${item.title ?? ''} ${item.alt_text ?? ''} ${item.subtitle ?? ''}`.toLowerCase();
+  return hay.includes('planche officielle') || hay.includes('référence institutionnelle complète');
+}
+
 export interface StorageUsageSnapshot {
   available: boolean;
   fileCount: number;
@@ -794,11 +816,11 @@ export async function seedMissingHomepageMedia(
   const existingSlots = new Set(
     existingMedia.map((m) => m.home_section_slot).filter((s): s is HomeSectionSlot => Boolean(s))
   );
-  const missing = HOME_DEFAULT_MEDIA_CATALOG.filter((entry) => !existingSlots.has(entry.slot));
-  if (missing.length === 0) return { insertedCount: 0 };
+  const missingHome = HOME_DEFAULT_MEDIA_CATALOG.filter((entry) => !existingSlots.has(entry.slot));
+  const hasOfficialBoard = existingMedia.some((m) => isOfficialBoardMediaItem(m));
 
   const nowIso = new Date().toISOString();
-  const rows = missing.map((entry) => ({
+  const rows: Array<Record<string, unknown>> = missingHome.map((entry) => ({
     title: entry.title,
     subtitle: entry.subtitle,
     description: richTextToPlainText(entry.descriptionHtml, 8000),
@@ -817,11 +839,34 @@ export async function seedMissingHomepageMedia(
     updated_by: adminId,
   }));
 
+  if (!hasOfficialBoard) {
+    rows.push({
+      title: OFFICIAL_BOARD_GALLERY_ENTRY.title,
+      subtitle: OFFICIAL_BOARD_GALLERY_ENTRY.subtitle,
+      description: richTextToPlainText(OFFICIAL_BOARD_GALLERY_ENTRY.descriptionHtml, 8000),
+      description_html: sanitizeRichTextHtml(OFFICIAL_BOARD_GALLERY_ENTRY.descriptionHtml, 24000),
+      category: OFFICIAL_BOARD_GALLERY_ENTRY.category,
+      media_type: 'photo',
+      media_url: OFFICIAL_BOARD_GALLERY_ENTRY.mediaUrl,
+      alt_text: OFFICIAL_BOARD_GALLERY_ENTRY.altText,
+      status: 'published',
+      show_on_home: false,
+      home_display_order: 0,
+      home_section_slot: 'featured_gallery',
+      display_order: OFFICIAL_BOARD_GALLERY_ENTRY.displayOrder,
+      published_at: nowIso,
+      created_by: adminId,
+      updated_by: adminId,
+    });
+  }
+
+  if (rows.length === 0) return { insertedCount: 0 };
+
   const { data, error } = await supabase.from('media_items').insert(rows).select('id');
   if (error) {
     if (isMissingColumnOrFunctionError(error)) {
       throw new Error(
-        'La migration SQL 202612220001 doit être exécutée dans Supabase SQL Editor avant de centraliser les images de l’accueil.'
+        'La migration SQL 202612220001 doit être exécutée dans Supabase SQL Editor avant de centraliser les images officielles.'
       );
     }
     throw new Error(error.message);
@@ -831,7 +876,7 @@ export async function seedMissingHomepageMedia(
   await logSafeActivity(
     adminId,
     'admin_media_home_seeded',
-    `${insertedCount} image(s) éditoriale(s) de la page d’accueil centralisée(s) dans la médiathèque.`
+    `${insertedCount} image(s) officielle(s) centralisée(s) dans la médiathèque.`
   );
   return { insertedCount };
 }

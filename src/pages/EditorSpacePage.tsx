@@ -14,6 +14,7 @@ import {
   Search,
   User,
 } from 'lucide-react';
+import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import {
@@ -619,32 +620,19 @@ export const EditorSpacePage: React.FC = () => {
       )}
 
       {tab === 'media' && (
-        <WorkspaceSectionCard
-          title={`Médiathèque (${media.length})`}
-          subtitle="Photographies, vidéos et documents éditoriaux"
-        >
-          {media.length === 0 ? (
-            <WorkspaceEmptyState
-              icon={<ImageIcon className="w-5 h-5" />}
-              title="Médiathèque vide"
-              description="Les médias ajoutés par l’équipe éditoriale s’afficheront ici."
-            />
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-              {media.map((m) => (
-                <div
-                  key={m.id}
-                  className="p-4 rounded-xl border border-[var(--ws-border)] bg-[var(--ws-bg)] space-y-1.5"
-                >
-                  <p className="font-semibold text-[var(--ws-text)] truncate">{m.title}</p>
-                  <p className="text-[11px] text-[var(--ws-text-subtle)]">
-                    {m.media_type} · {m.status}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </WorkspaceSectionCard>
+        <MediaManagerSection
+          adminId={user.id}
+          media={media}
+          canDelete={false}
+          onRefresh={load}
+          onFeedback={(msg) =>
+            setFeedback(
+              msg
+                ? { tone: msg.type === 'ok' ? 'success' : 'error', text: msg.text }
+                : null
+            )
+          }
+        />
       )}
 
       {tab === 'comments' && (

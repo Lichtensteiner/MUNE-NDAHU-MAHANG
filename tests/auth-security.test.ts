@@ -3111,7 +3111,84 @@ function runTests() {
     'DirectionGovernancePanel doit expliquer le double contrôle et prévenir l’auto-retrait'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION, DIRECT CALLS & EXCEPTIONAL DIRECTION GOVERNANCE TESTS PASSED (39/39)');
+  // 40. Galerie institutionnelle C.I.T.R.A.B. & correctif définitif des commentaires
+  const postCommentsSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/community/PostCommentsSection.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    postCommentsSrc.includes('onTotalCountChangeRef') &&
+      postCommentsSrc.includes('requestSeqRef') &&
+      postCommentsSrc.includes('confirmedLocalIdsRef') &&
+      postCommentsSrc.includes('fetchError'),
+    'PostCommentsSection doit stabiliser onTotalCountChange, séquencer les requêtes, préserver les commentaires locaux et distinguer les erreurs'
+  );
+  assert.ok(
+    postCommentsSrc.includes('threads.length === 0 && displayedTotal === 0'),
+    'PostCommentsSection ne doit jamais afficher l’état vide si des commentaires existent'
+  );
+
+  const communitySvcSrc = fs.readFileSync(
+    path.join(rootDir, 'src/services/communityService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    communitySvcSrc.includes('error: string | null;') &&
+      communitySvcSrc.includes('error: missing ? null : translateCommunityError(error)'),
+    'fetchCommentsForTarget doit exposer l’erreur au lieu de retourner silencieusement une liste vide'
+  );
+
+  const mediaSvcSrc = fs.readFileSync(
+    path.join(rootDir, 'src/services/mediaStorageService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    mediaSvcSrc.includes('OFFICIAL_BOARD_GALLERY_ENTRY') &&
+      mediaSvcSrc.includes('isOfficialBoardMediaItem') &&
+      mediaSvcSrc.includes('Planche officielle C.I.T.R.A.B.') &&
+      mediaSvcSrc.includes('Harpe sacrée Ngombi'),
+    'mediaStorageService doit centraliser les deux visuels officiels C.I.T.R.A.B. sans doublon'
+  );
+
+  const publicShellGallerySrc = fs.readFileSync(
+    path.join(rootDir, 'src/pages/PublicPageShell.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    publicShellGallerySrc.includes('adminPhotoItems.length > 0 ? adminPhotoItems : baseItems') &&
+      publicShellGallerySrc.includes('handleMediaCommentCountChange') &&
+      publicShellGallerySrc.includes('handleContentCommentCountChange'),
+    'PublicPageShell doit rendre les médias Supabase sans doublon statique et utiliser des callbacks stables pour les commentaires'
+  );
+
+  const editorSpaceGallerySrc = fs.readFileSync(
+    path.join(rootDir, 'src/pages/EditorSpacePage.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    editorSpaceGallerySrc.includes('<MediaManagerSection') &&
+      editorSpaceGallerySrc.includes('canDelete={false}'),
+    'EditorSpacePage doit permettre l’édition/remplacement des médias sans droit de suppression'
+  );
+
+  const galleryMigrationSql = fs.readFileSync(
+    path.join(
+      rootDir,
+      'supabase/migrations/202701020001_gallery_institutional_media_and_comments_fix.sql'
+    ),
+    'utf8'
+  );
+  assert.ok(
+    galleryMigrationSql.includes("WHERE NOT EXISTS") &&
+      galleryMigrationSql.includes('Harpe sacrée Ngombi') &&
+      galleryMigrationSql.includes('Planche officielle C.I.T.R.A.B.') &&
+      galleryMigrationSql.includes('uq_post_likes_user_target') &&
+      galleryMigrationSql.includes('supabase_realtime') &&
+      !/DROP\s+TABLE/i.test(galleryMigrationSql),
+    'La migration 202701020001 doit être idempotente, non destructive, sans doublon et couvrir RLS + Realtime'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION, DIRECT CALLS, EXCEPTIONAL DIRECTION GOVERNANCE & INSTITUTIONAL GALLERY/COMMENTS FIX TESTS PASSED (40/40)');
 }
 
 runTests();
