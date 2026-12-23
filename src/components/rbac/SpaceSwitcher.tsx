@@ -4,11 +4,11 @@ import {
   ArrowLeftRight,
   Check,
   ChevronDown,
+  Compass,
   FileEdit,
   LayoutDashboard,
   Lock,
   ShieldCheck,
-  Sparkles,
   User,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -24,8 +24,16 @@ const SPACE_ICONS: Record<SpaceId, React.ReactNode> = {
   member: <User className="w-4 h-4" />,
   patient: <Lock className="w-4 h-4" />,
   editor: <FileEdit className="w-4 h-4" />,
-  spiritual_responsible: <Sparkles className="w-4 h-4" />,
+  spiritual_responsible: <Compass className="w-4 h-4" />,
   administrator: <ShieldCheck className="w-4 h-4" />,
+};
+
+const SPACE_ACCENTS: Record<SpaceId, { bg: string; text: string }> = {
+  member: { bg: '#1B4332', text: '#F8F6F0' },
+  patient: { bg: '#1D3557', text: '#F8F9FA' },
+  editor: { bg: '#087E8B', text: '#FFFFFF' },
+  spiritual_responsible: { bg: '#722F37', text: '#F8F6F0' },
+  administrator: { bg: '#252B33', text: '#F1F3F5' },
 };
 
 interface SpaceSwitcherProps {
@@ -84,11 +92,14 @@ export const SpaceSwitcher: React.FC<SpaceSwitcherProps> = ({
           canSwitch ? 'cursor-pointer' : 'cursor-default'
         }`}
       >
-        <span className="text-[#A68438] shrink-0">{SPACE_ICONS[activeRole]}</span>
+        <span
+          className="w-6 h-6 rounded-md inline-flex items-center justify-center shrink-0"
+          style={{ backgroundColor: SPACE_ACCENTS[activeRole].bg, color: SPACE_ACCENTS[activeRole].text }}
+        >
+          {SPACE_ICONS[activeRole]}
+        </span>
         <span className="flex flex-col items-start leading-tight text-left">
-          <span className="text-[10px] uppercase tracking-wider opacity-75">
-            Rôle actif
-          </span>
+          <span className="text-[10px] opacity-70">Rôle actif</span>
           <span className="font-semibold whitespace-nowrap">
             {getRoleShortLabel(activeRole)}
           </span>
@@ -135,11 +146,15 @@ export const SpaceSwitcher: React.FC<SpaceSwitcherProps> = ({
                   }`}
                 >
                   <span
-                    className={`mt-0.5 p-1.5 rounded-md shrink-0 ${
-                      isCurrent
-                        ? 'bg-[#1B4332] text-[#E7CA7C]'
-                        : 'bg-[#EFECE4] dark:bg-[#253B2F] text-[#1B4332] dark:text-[#A68438]'
-                    }`}
+                    className="mt-0.5 p-1.5 rounded-lg shrink-0"
+                    style={{
+                      backgroundColor: isCurrent
+                        ? SPACE_ACCENTS[space.id].bg
+                        : `${SPACE_ACCENTS[space.id].bg}1A`,
+                      color: isCurrent
+                        ? SPACE_ACCENTS[space.id].text
+                        : SPACE_ACCENTS[space.id].bg,
+                    }}
                   >
                     {SPACE_ICONS[space.id]}
                   </span>

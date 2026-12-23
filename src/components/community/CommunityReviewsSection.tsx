@@ -319,8 +319,9 @@ export const CommunityReviewsSection: React.FC = () => {
                     : 0;
                 return (
                   <div key={starKey} className="flex items-center gap-3 text-xs">
-                    <span className="w-10 text-right tabular-nums text-[#5C4033]">
-                      {starKey} ★
+                    <span className="w-10 inline-flex items-center justify-end gap-1 tabular-nums text-[#5C4033]">
+                      {starKey}
+                      <Star className="w-3 h-3 fill-[#A68438] text-[#A68438]" aria-hidden="true" />
                     </span>
                     <div className="flex-1 h-2 bg-[#EFECE4] rounded-full overflow-hidden">
                       <div

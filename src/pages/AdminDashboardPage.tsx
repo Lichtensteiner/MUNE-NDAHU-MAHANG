@@ -30,6 +30,7 @@ import {
   LogOut,
   Menu,
   MessageCircle,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   PenTool,
@@ -44,15 +45,18 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
   UserCheck,
   UserCog,
   Users,
   X,
 } from 'lucide-react';
+import { CitragLogo } from '../components/CitragMedia';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
+import { useTheme } from '../contexts/ThemeContext';
 import { useTranslation } from 'react-i18next';
 import { AdminOverviewSection } from '../components/admin/AdminOverviewSection';
 import { AdminAIAssistantSection } from '../components/admin/AdminAIAssistantSection';
@@ -68,7 +72,8 @@ import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { MessagingSupervisionSection } from '../components/messaging/MessagingSupervisionSection';
 import { DirectionGovernancePanel } from '../components/rbac/DirectionGovernancePanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
-import { isDirectionRole, isProtectedDirectionRole } from '../config/permissions';
+import { getRoleLabel, isDirectionRole, isProtectedDirectionRole } from '../config/permissions';
+import { requestExceptionalDirectionChange } from '../services/rbacService';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { useAdminRealtime, type RealtimeStatus } from '../hooks/useAdminRealtime';
@@ -114,6 +119,7 @@ import type {
   AdminMemberSummary,
   AppRole,
   ContentCategory,
+  DirectionChangeActionType,
   EditorialValidationStatus,
   EventStatus,
   MediaCategory,
@@ -335,6 +341,7 @@ export const AdminDashboardPage: React.FC = () => {
   const { t } = useTranslation();
   const { user, profile, roles, refreshMemberData, signOut } = useAuth();
   const { refreshSiteConfig } = useSiteConfig();
+  const { resolvedTheme, setThemeMode } = useTheme();
 
   const isResponsible = roles.includes('spiritual_responsible');
   const isDirection = isDirectionRole(roles);
@@ -367,8 +374,27 @@ export const AdminDashboardPage: React.FC = () => {
       setSearchParams(nextParams, { replace: true });
     }
   }, [activeSection, searchParams, setSearchParams]);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mune-sidebar-collapsed-administrator') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('mune-sidebar-collapsed-administrator', next ? '1' : '0');
+      } catch {
+        // Ignorer si le stockage local est restreint
+      }
+      return next;
+    });
+  };
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -438,6 +464,17 @@ export const AdminDashboardPage: React.FC = () => {
   const [memberStatusFilter, setMemberStatusFilter] = useState<'all' | AccountStatus>('all');
   const [detailMember, setDetailMember] = useState<AdminMemberSummary | null>(null);
   const [deleteTargetMember, setDeleteTargetMember] = useState<AdminMemberSummary | null>(null);
+  const [governanceSubTab, setGovernanceSubTab] = useState<
+    'accounts' | 'direction_requests' | 'patient_access' | 'audit'
+  >('accounts');
+  const [exceptionalDirectionTarget, setExceptionalDirectionTarget] = useState<{
+    userId: string;
+    label: string;
+    actionType: DirectionChangeActionType;
+    targetRole: 'spiritual_responsible' | 'administrator' | null;
+  } | null>(null);
+  const [exceptionalDirectionJustification, setExceptionalDirectionJustification] = useState('');
+  const [submittingExceptionalDirection, setSubmittingExceptionalDirection] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   // Badges dynamiques barre latérale
@@ -1046,6 +1083,25 @@ export const AdminDashboardPage: React.FC = () => {
   // --- Handlers Membres & Rôles ---
   const handleToggleRole = async (targetUserId: string, role: AppRole, hasRole: boolean) => {
     setFeedback(null);
+    if (hasRole && isProtectedDirectionRole(role)) {
+      if (targetUserId === user.id) {
+        setFeedback({
+          type: 'err',
+          text: 'Par sécurité, vous ne pouvez pas retirer votre propre rôle de direction. Un autre compte de direction doit initier et faire valider la procédure exceptionnelle.',
+        });
+        return;
+      }
+      const target = workspace.members.find((entry) => entry.profile.id === targetUserId);
+      setExceptionalDirectionTarget({
+        userId: targetUserId,
+        label: target?.profile.full_name || target?.profile.email || targetUserId.slice(0, 8),
+        actionType: 'revoke_direction_role',
+        targetRole: role as 'spiritual_responsible' | 'administrator',
+      });
+      setExceptionalDirectionJustification('');
+      return;
+    }
+
     setBusyKey(`${targetUserId}:${role}`);
     try {
       if (hasRole) {
@@ -1070,6 +1126,29 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleStatusChange = async (targetUserId: string, status: AccountStatus) => {
     setFeedback(null);
+    const target = workspace.members.find((entry) => entry.profile.id === targetUserId);
+    const hasProtectedDirection = Boolean(
+      target?.roles.some((r) => isProtectedDirectionRole(r))
+    );
+    if (hasProtectedDirection && status !== 'active') {
+      if (targetUserId === user.id) {
+        setFeedback({
+          type: 'err',
+          text: 'Par sécurité, vous ne pouvez pas suspendre ou archiver votre propre compte de direction.',
+        });
+        return;
+      }
+      setExceptionalDirectionTarget({
+        userId: targetUserId,
+        label: target?.profile.full_name || target?.profile.email || targetUserId.slice(0, 8),
+        actionType:
+          status === 'archived' ? 'archive_direction_account' : 'suspend_direction_account',
+        targetRole: null,
+      });
+      setExceptionalDirectionJustification('');
+      return;
+    }
+
     setBusyKey(`status:${targetUserId}`);
     try {
       await updateMemberAccountStatus(user.id, targetUserId, status);
@@ -1082,6 +1161,39 @@ export const AdminDashboardPage: React.FC = () => {
       });
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const submitExceptionalDirectionRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!exceptionalDirectionTarget) return;
+    setFeedback(null);
+    setSubmittingExceptionalDirection(true);
+    try {
+      await requestExceptionalDirectionChange({
+        targetUserId: exceptionalDirectionTarget.userId,
+        actionType: exceptionalDirectionTarget.actionType,
+        targetRole: exceptionalDirectionTarget.targetRole,
+        justification: exceptionalDirectionJustification,
+      });
+      setExceptionalDirectionTarget(null);
+      setExceptionalDirectionJustification('');
+      setGovernanceSubTab('direction_requests');
+      setActiveSection('security');
+      setFeedback({
+        type: 'ok',
+        text: 'Demande exceptionnelle enregistrée. Elle apparaît dans « 14. Sécurité → Comptes de direction » et exige la validation d’un autre compte de direction.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Impossible d’enregistrer la demande exceptionnelle.',
+      });
+    } finally {
+      setSubmittingExceptionalDirection(false);
     }
   };
 
@@ -1524,11 +1636,17 @@ export const AdminDashboardPage: React.FC = () => {
                       const isSelfProtected =
                         m.id === user.id && isProtectedDirectionRole(role);
                       const locked = !isDirection || role === 'member' || isSelfProtected;
+                      const roleTitle = isSelfProtected
+                        ? 'Par sécurité, vous ne pouvez pas retirer votre propre rôle de direction.'
+                        : active && isProtectedDirectionRole(role)
+                        ? 'Retrait protégé : ouvre la procédure exceptionnelle auditée (double contrôle).'
+                        : undefined;
                       return (
                         <button
                           key={role}
                           type="button"
                           disabled={locked || busyKey === `${m.id}:${role}`}
+                          title={roleTitle}
                           onClick={() => void handleToggleRole(m.id, role, active)}
                           className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                             active
@@ -1828,25 +1946,29 @@ export const AdminDashboardPage: React.FC = () => {
   const renderSidebarNav = (collapsed: boolean) => (
     <div className="flex flex-col h-full">
       <div
-        className={`h-16 px-4 flex items-center border-b border-[#253B2F] shrink-0 ${
+        className={`h-16 px-4 flex items-center border-b border-[#343C47] dark:border-[#252B33] shrink-0 ${
           collapsed ? 'justify-center' : 'justify-between gap-2'
         }`}
       >
         {!collapsed && (
-          <div className="min-w-0">
-            <p className="text-xs font-serif font-semibold tracking-wide text-[#F8F6F0] truncate">
-              MUNE NDAHU MAHANG
-            </p>
-            <p className="text-[10px] uppercase tracking-widest text-[#A68438] truncate">
-              C.I.T.R.A.B. · Admin
-            </p>
-          </div>
+          <Link to="/" className="flex items-center gap-2.5 min-w-0 group">
+            <CitragLogo className="w-8 h-8 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-serif font-semibold tracking-wide text-[#F1F3F5] truncate group-hover:text-[#FFFFFF]">
+                MUNE NDAHU MAHANG
+              </p>
+              <p className="text-[10px] uppercase tracking-[0.16em] text-[#C8A656] truncate">
+                Administration
+              </p>
+            </div>
+          </Link>
         )}
         <button
           type="button"
-          onClick={() => setSidebarCollapsed((c) => !c)}
+          onClick={toggleSidebarCollapsed}
           title={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
-          className="hidden lg:inline-flex p-1.5 rounded-md text-[#F8F6F0]/75 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/10 transition-colors cursor-pointer"
+          aria-label={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
+          className="hidden lg:inline-flex w-8 h-8 items-center justify-center rounded-lg text-[#F1F3F5]/75 hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/10 transition-colors cursor-pointer shrink-0"
         >
           {collapsed ? (
             <PanelLeftOpen className="w-4 h-4" />
@@ -1858,82 +1980,130 @@ export const AdminDashboardPage: React.FC = () => {
           type="button"
           onClick={() => setMobileMenuOpen(false)}
           aria-label="Fermer le menu"
-          className="lg:hidden p-1.5 rounded-md text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 cursor-pointer"
+          className="lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#F1F3F5]/80 hover:bg-[#FFFFFF]/10 cursor-pointer shrink-0"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+      <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-4">
         {navGroups.map((group) => {
           const items = navItems.filter((item) => item.group === group);
           if (items.length === 0) return null;
+          const groupHasActive = items.some((i) => i.id === activeSection);
+          const isGroupOpen = collapsed || groupHasActive || !collapsedGroups[group];
           return (
             <div key={group} className="space-y-1">
               {!collapsed && (
-                <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-widest text-[#A68438]/85">
-                  {group}
-                </p>
-              )}
-              {items.map((item) => {
-                const active = activeSection === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={collapsed ? item.label : undefined}
-                    onClick={() => navigateToSection(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                      collapsed ? 'justify-center' : 'justify-between'
-                    } ${
-                      active
-                        ? 'bg-[#1B4332] text-[#F8F6F0] border border-[#A68438]/40'
-                        : 'text-[#F8F6F0]/75 hover:text-[#F8F6F0] hover:bg-[#FFFFFF]/8 border border-transparent'
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedGroups((prev) => ({
+                      ...prev,
+                      [group]: !prev[group],
+                    }))
+                  }
+                  className="w-full px-2.5 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.14em] text-[#C8A656]/90 hover:text-[#E7CA7C] transition-colors cursor-pointer"
+                >
+                  <span className="truncate">{group}</span>
+                  <ChevronDown
+                    className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+                      isGroupOpen ? '' : '-rotate-90'
                     }`}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <span className={active ? 'text-[#A68438]' : 'text-[#F8F6F0]/60'}>
-                        {item.icon}
-                      </span>
-                      {!collapsed && <span className="truncate">{item.label}</span>}
-                    </span>
-                    {!collapsed && typeof item.count === 'number' && (
-                      <span
-                        className={`text-[10px] tabular-nums px-1.5 py-0.5 rounded ${
+                  />
+                </button>
+              )}
+              {isGroupOpen && (
+                <div className="space-y-0.5">
+                  {items.map((item) => {
+                    const active = activeSection === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        title={collapsed ? item.label : undefined}
+                        onClick={() => navigateToSection(item.id)}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 lg:py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          collapsed ? 'justify-center' : 'justify-between'
+                        } ${
                           active
-                            ? 'bg-[#111411]/50 text-[#F8F6F0]'
-                            : 'bg-[#FFFFFF]/10 text-[#F8F6F0]/75'
+                            ? 'bg-[#1B4332] text-[#F8F6F0] border border-[#A68438]/45'
+                            : 'text-[#F1F3F5]/78 hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/8 border border-transparent'
                         }`}
                       >
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span className={active ? 'text-[#E7CA7C]' : 'text-[#F1F3F5]/62'}>
+                            {item.icon}
+                          </span>
+                          {!collapsed && <span className="truncate">{item.label}</span>}
+                        </span>
+                        {!collapsed && typeof item.count === 'number' && (
+                          <span
+                            className={`text-[10px] font-semibold tabular-nums px-1.5 py-0.5 rounded ${
+                              active
+                                ? 'bg-[#0F241A] text-[#F8F6F0]'
+                                : 'bg-[#FFFFFF]/10 text-[#F1F3F5]/80'
+                            }`}
+                          >
+                            {item.count}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           );
         })}
       </nav>
 
-      <div className="p-3 border-t border-[#253B2F] shrink-0 space-y-1.5">
-        <Link
-          to="/espace-membre"
-          className={`flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 transition-colors ${
+      <div className="p-2.5 border-t border-[#343C47] dark:border-[#252B33] shrink-0 space-y-1">
+        <button
+          type="button"
+          onClick={() => setThemeMode(resolvedTheme === 'dark' ? 'ivory' : 'dark')}
+          title={resolvedTheme === 'dark' ? 'Passer au thème clair' : 'Passer au thème sombre'}
+          className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[#F1F3F5]/80 hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/8 transition-colors cursor-pointer ${
             collapsed ? 'justify-center' : ''
           }`}
         >
-          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#A68438]" />
+          {resolvedTheme === 'dark' ? (
+            <Sun className="w-3.5 h-3.5 shrink-0 text-[#C8A656]" />
+          ) : (
+            <Moon className="w-3.5 h-3.5 shrink-0 text-[#C8A656]" />
+          )}
+          {!collapsed && (
+            <span className="truncate">
+              {resolvedTheme === 'dark' ? 'Thème clair' : 'Thème sombre'}
+            </span>
+          )}
+        </button>
+        <Link
+          to="/"
+          className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[#F1F3F5]/80 hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/8 transition-colors ${
+            collapsed ? 'justify-center' : ''
+          }`}
+        >
+          <Globe className="w-3.5 h-3.5 shrink-0 text-[#C8A656]" />
+          {!collapsed && <span className="truncate">Site public</span>}
+        </Link>
+        <Link
+          to="/espace-membre"
+          className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[#F1F3F5]/80 hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/8 transition-colors ${
+            collapsed ? 'justify-center' : ''
+          }`}
+        >
+          <ExternalLink className="w-3.5 h-3.5 shrink-0 text-[#C8A656]" />
           {!collapsed && <span className="truncate">Espace membre</span>}
         </Link>
         {isResponsible && (
           <Link
             to="/espace-direction-spirituelle"
-            className={`flex items-center gap-2 px-2.5 py-2 rounded-md text-xs text-[#F8F6F0]/80 hover:bg-[#FFFFFF]/10 transition-colors ${
+            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[#F1F3F5]/80 hover:text-[#FFFFFF] hover:bg-[#FFFFFF]/8 transition-colors ${
               collapsed ? 'justify-center' : ''
             }`}
           >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#A68438]" />
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#C8A656]" />
             {!collapsed && <span className="truncate">Direction spirituelle</span>}
           </Link>
         )}
@@ -1942,11 +2112,14 @@ export const AdminDashboardPage: React.FC = () => {
   );
 
   return (
-    <div className="min-h-[calc(100dvh-4rem)] flex bg-[#F8F6F0] dark:bg-[#0D100D] text-[#111411] dark:text-[#F8F6F0]">
+    <div
+      data-space="administrator"
+      className="workspace-theme min-h-[100dvh] flex bg-[#F1F3F5] dark:bg-[#121519] text-[#1A1F25] dark:text-[#F1F3F5]"
+    >
       {/* Barre latérale bureau */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 bg-[#111411] border-r border-[#253B2F] transition-[width] duration-200 sticky top-0 h-[100dvh] ${
-          sidebarCollapsed ? 'w-16' : 'w-64'
+        className={`hidden lg:flex flex-col shrink-0 bg-[#252B33] dark:bg-[#15191E] border-r border-[#343C47] dark:border-[#252B33] transition-[width] duration-200 sticky top-0 h-[100dvh] ${
+          sidebarCollapsed ? 'w-[72px]' : 'w-[264px]'
         }`}
       >
         {renderSidebarNav(sidebarCollapsed)}
@@ -1956,10 +2129,10 @@ export const AdminDashboardPage: React.FC = () => {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-[#111411]/70 backdrop-blur-[2px]"
+            className="fixed inset-0 bg-[#121519]/65 backdrop-blur-[2px]"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 w-72 max-w-[85vw] h-[100dvh] bg-[#111411] border-r border-[#253B2F] flex flex-col">
+          <aside className="relative z-10 w-[280px] max-w-[85vw] h-[100dvh] bg-[#252B33] dark:bg-[#15191E] border-r border-[#343C47] dark:border-[#252B33] flex flex-col">
             {renderSidebarNav(false)}
           </aside>
         </div>
@@ -1968,23 +2141,23 @@ export const AdminDashboardPage: React.FC = () => {
       {/* Colonne principale */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Barre supérieure */}
-        <header className="sticky top-0 z-30 h-16 bg-[#FFFFFF]/95 dark:bg-[#141814]/95 backdrop-blur border-b border-[#DFDAD0] dark:border-[#2C3F33] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
+        <header className="sticky top-0 z-30 h-16 bg-[#FFFFFF]/95 dark:bg-[#1A1F25]/95 backdrop-blur border-b border-[#D8DDE3] dark:border-[#2E3640] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Ouvrir le menu d’administration"
-              className="lg:hidden p-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+              className="lg:hidden w-10 h-10 inline-flex items-center justify-center rounded-lg border border-[#D8DDE3] dark:border-[#2E3640] hover:bg-[#E7EBEF] dark:hover:bg-[#232931] cursor-pointer shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[#78655A] dark:text-[#A8A093] truncate">
+              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-[0.14em] text-[#5C6672] dark:text-[#9CA6B2] truncate">
                 <span>Administration</span>
                 <ChevronRight className="w-3 h-3 shrink-0" />
-                <span className="text-[#A68438] truncate">{currentNavItem.group}</span>
+                <span className="text-[#8B6A24] dark:text-[#C8A656] truncate">{currentNavItem.group}</span>
               </div>
-              <h1 className="text-sm sm:text-base font-serif font-semibold truncate">
+              <h1 className="text-sm sm:text-base font-serif font-semibold truncate text-[#1A1F25] dark:text-[#F1F3F5]">
                 {currentNavItem.label}
               </h1>
             </div>
@@ -1992,23 +2165,23 @@ export const AdminDashboardPage: React.FC = () => {
 
           {/* Recherche globale */}
           <div ref={searchRef} className="relative hidden md:block flex-1 max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#78655A]" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#5C6672] dark:text-[#9CA6B2]" />
             <input
               type="search"
               value={globalSearch}
               onFocus={() => setSearchFocused(true)}
               onChange={(e) => setGlobalSearch(e.target.value)}
               placeholder="Rechercher membre, média, publication…"
-              className="w-full pl-9 pr-3 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0] focus:outline-none focus:border-[#A68438]"
+              className="w-full pl-9 pr-3 py-2 text-xs border border-[#D8DDE3] dark:border-[#2E3640] rounded-lg bg-[#F1F3F5] dark:bg-[#121519] text-[#1A1F25] dark:text-[#F1F3F5] placeholder:text-[#5C6672] dark:placeholder:text-[#9CA6B2] focus:outline-none focus:border-[#1B4332] dark:focus:border-[#C8A656]"
             />
             {searchFocused && globalSearch.trim() && (
-              <div className="absolute left-0 right-0 mt-1.5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-lg shadow-lg overflow-hidden z-40">
+              <div className="absolute left-0 right-0 mt-1.5 bg-[#FFFFFF] dark:bg-[#1A1F25] border border-[#D8DDE3] dark:border-[#2E3640] rounded-lg shadow-lg overflow-hidden z-40">
                 {globalSearchResults.length === 0 ? (
-                  <p className="p-3 text-xs text-[#78655A] dark:text-[#A8A093]">
+                  <p className="p-3 text-xs text-[#5C6672] dark:text-[#9CA6B2]">
                     Aucun résultat pour « {globalSearch} ».
                   </p>
                 ) : (
-                  <ul className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33] max-h-72 overflow-y-auto">
+                  <ul className="divide-y divide-[#E7EBEF] dark:divide-[#2E3640] max-h-72 overflow-y-auto">
                     {globalSearchResults.map((hit) => (
                       <li key={hit.key}>
                         <button
@@ -2017,10 +2190,10 @@ export const AdminDashboardPage: React.FC = () => {
                             navigateToSection(hit.section);
                             setGlobalSearch('');
                           }}
-                          className="w-full px-3 py-2.5 text-left hover:bg-[#F8F6F0] dark:hover:bg-[#1E251F] cursor-pointer"
+                          className="w-full px-3 py-2.5 text-left hover:bg-[#F1F3F5] dark:hover:bg-[#232931] cursor-pointer"
                         >
                           <p className="text-xs font-medium truncate">{hit.label}</p>
-                          <p className="text-[10px] text-[#78655A] dark:text-[#A8A093]">
+                          <p className="text-[10px] text-[#5C6672] dark:text-[#9CA6B2]">
                             {hit.meta}
                           </p>
                         </button>
@@ -2032,7 +2205,7 @@ export const AdminDashboardPage: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div className="hidden md:block">
               <SpaceSwitcher variant="light" />
             </div>
@@ -2043,11 +2216,11 @@ export const AdminDashboardPage: React.FC = () => {
                   ? `Dernière synchronisation : ${formatGabonDateTime(lastSyncAt)}`
                   : rtMeta.label
               }
-              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#F8F6F0] dark:bg-[#101410] text-[10px] font-medium"
+              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D8DDE3] dark:border-[#2E3640] bg-[#F1F3F5] dark:bg-[#121519] text-[10px] font-medium"
             >
               <span className={`w-2 h-2 rounded-full ${rtMeta.dotClass}`} />
               <span className={`hidden xl:inline ${rtMeta.textClass}`}>{rtMeta.label}</span>
-              <Radio className="w-3 h-3 text-[#78655A] xl:hidden" />
+              <Radio className="w-3 h-3 text-[#5C6672] dark:text-[#9CA6B2] xl:hidden" />
             </div>
 
             {/* Actualisation manuelle */}
@@ -2063,7 +2236,8 @@ export const AdminDashboardPage: React.FC = () => {
               }}
               disabled={loading}
               title="Actualiser les données"
-              className="p-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer disabled:opacity-50"
+              aria-label="Actualiser les données"
+              className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[#D8DDE3] dark:border-[#2E3640] hover:bg-[#E7EBEF] dark:hover:bg-[#232931] cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -2074,11 +2248,11 @@ export const AdminDashboardPage: React.FC = () => {
                 type="button"
                 onClick={() => setNotifDropdownOpen((v) => !v)}
                 aria-label="Notifications"
-                className="relative p-2 rounded-md border border-[#DFDAD0] dark:border-[#2C3F33] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                className="relative w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[#D8DDE3] dark:border-[#2E3640] hover:bg-[#E7EBEF] dark:hover:bg-[#232931] cursor-pointer"
               >
                 <Bell className="w-3.5 h-3.5" />
                 {unreadNotifications.length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#A68438] text-[#111411] text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#A68438] text-[#1A1F25] text-[9px] font-bold flex items-center justify-center tabular-nums">
                     {unreadNotifications.length > 9 ? '9+' : unreadNotifications.length}
                   </span>
                 )}
@@ -3472,6 +3646,7 @@ export const AdminDashboardPage: React.FC = () => {
 
                 <DirectionGovernancePanel
                   members={workspace.members}
+                  initialSubTab={governanceSubTab}
                   onRefreshMembers={async () => {
                     await Promise.all([loadWorkspace(true), refreshMemberData()]);
                   }}
@@ -3686,6 +3861,77 @@ export const AdminDashboardPage: React.FC = () => {
             setFeedback({ type: 'ok', text: message });
           }}
         />
+      )}
+
+      {/* Modale procédure exceptionnelle auditée (double contrôle) */}
+      {exceptionalDirectionTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => void submitExceptionalDirectionRequest(e)}
+            className="w-full max-w-lg rounded-2xl bg-[#F8F6F0] dark:bg-[#161B16] border border-[#A68438]/60 p-6 space-y-4 shadow-2xl"
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-xl font-serif font-semibold text-[#1B4332] dark:text-[#F8F6F0] flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5 text-[#A68438] shrink-0" />
+                Procédure exceptionnelle protégée
+              </h3>
+              <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">
+                Cible : <strong>{exceptionalDirectionTarget.label}</strong> (
+                {exceptionalDirectionTarget.actionType === 'revoke_direction_role'
+                  ? `Retrait du rôle ${getRoleLabel(exceptionalDirectionTarget.targetRole ?? 'administrator')}`
+                  : exceptionalDirectionTarget.actionType === 'archive_direction_account'
+                  ? 'Archivage d’un compte de direction'
+                  : 'Suspension d’un compte de direction'}
+                ). Par sécurité, cette action ne s’exécute pas immédiatement : elle doit être
+                validée par un <strong>autre compte de direction</strong> (principe des quatre
+                yeux) dans <strong>14. Sécurité → Comptes de direction</strong>.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="exceptional-direction-justification"
+                className="text-xs font-medium text-[#1B4332] dark:text-[#E8DFC8] block"
+              >
+                Justification formelle et traçable (minimum 20 caractères)
+              </label>
+              <textarea
+                id="exceptional-direction-justification"
+                required
+                rows={4}
+                minLength={20}
+                value={exceptionalDirectionJustification}
+                onChange={(e) => setExceptionalDirectionJustification(e.target.value)}
+                placeholder="Expliquez le motif précis de cette demande exceptionnelle…"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDAD0] dark:border-[#2C3F33] bg-[#FFFFFF] dark:bg-[#111411] text-[#111411] dark:text-[#F8F6F0] focus:outline-none focus:border-[#A68438]"
+              />
+              <p className="text-[11px] text-[#78655A] dark:text-[#A8A093] tabular-nums">
+                {exceptionalDirectionJustification.trim().length} / 20 caractères minimum
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                disabled={submittingExceptionalDirection}
+                onClick={() => setExceptionalDirectionTarget(null)}
+                className="px-4 py-2 rounded-lg border border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#D5CFC2] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer disabled:opacity-50"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  submittingExceptionalDirection ||
+                  exceptionalDirectionJustification.trim().length < 20
+                }
+                className="px-4 py-2 rounded-lg bg-[#1B4332] text-[#F8F6F0] border border-[#A68438]/60 font-medium hover:bg-[#153628] cursor-pointer disabled:opacity-50"
+              >
+                {submittingExceptionalDirection
+                  ? 'Enregistrement…'
+                  : 'Soumettre au double contrôle'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

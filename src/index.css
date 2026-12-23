@@ -94,6 +94,256 @@
   }
 }
 
+/* =========================================================================
+   SYSTÈME DE DESIGN MULTI-ESPACES — MUNE NDAHU MAHANG (C.I.T.R.A.B.)
+   Chaque espace possède sa propre palette harmonisée (60% neutre / 30% surface / 10% accent)
+   tout en respectant un contraste WCAG AA en mode clair et sombre.
+   ========================================================================= */
+
+.workspace-theme {
+  --ws-bg: #F8F6F0;
+  --ws-surface: #FFFFFF;
+  --ws-surface-muted: #EFECE4;
+  --ws-border: #DFDAD0;
+  --ws-text: #111411;
+  --ws-text-muted: #5C4033;
+  --ws-text-subtle: #78655A;
+  --ws-accent: #1B4332;
+  --ws-accent-hover: #143326;
+  --ws-accent-soft: rgba(27, 67, 50, 0.08);
+  --ws-accent-contrast: #F8F6F0;
+  --ws-secondary: #A68438;
+  --ws-secondary-soft: rgba(166, 132, 56, 0.12);
+  --ws-sidebar-bg: #1B4332;
+  --ws-sidebar-surface: rgba(255, 255, 255, 0.07);
+  --ws-sidebar-border: rgba(248, 246, 240, 0.14);
+  --ws-sidebar-text: #F8F6F0;
+  --ws-sidebar-muted: rgba(248, 246, 240, 0.72);
+  --ws-sidebar-active-bg: #143326;
+  --ws-sidebar-active-text: #F8F6F0;
+  --ws-sidebar-active-accent: #E0C170;
+  --ws-badge-bg: #A68438;
+  --ws-badge-text: #111411;
+  background-color: var(--ws-bg);
+  color: var(--ws-text);
+}
+
+/* 1. ESPACE MEMBRE — Vert forêt #1B4332, Ivoire #F8F6F0, Or #A68438 */
+.workspace-theme[data-space="member"] {
+  --ws-bg: #F8F6F0;
+  --ws-surface: #FFFFFF;
+  --ws-surface-muted: #EFECE4;
+  --ws-border: #DFDAD0;
+  --ws-text: #151B16;
+  --ws-text-muted: #4A433A;
+  --ws-text-subtle: #6D6357;
+  --ws-accent: #1B4332;
+  --ws-accent-hover: #143326;
+  --ws-accent-soft: rgba(27, 67, 50, 0.08);
+  --ws-accent-contrast: #F8F6F0;
+  --ws-secondary: #A68438;
+  --ws-secondary-soft: rgba(166, 132, 56, 0.14);
+  --ws-sidebar-bg: #1B4332;
+  --ws-sidebar-surface: rgba(248, 246, 240, 0.08);
+  --ws-sidebar-border: rgba(248, 246, 240, 0.14);
+  --ws-sidebar-text: #F8F6F0;
+  --ws-sidebar-muted: rgba(248, 246, 240, 0.74);
+  --ws-sidebar-active-bg: rgba(166, 132, 56, 0.22);
+  --ws-sidebar-active-text: #F8F6F0;
+  --ws-sidebar-active-accent: #E6C978;
+  --ws-badge-bg: #A68438;
+  --ws-badge-text: #111411;
+}
+
+.dark .workspace-theme[data-space="member"] {
+  --ws-bg: #0E1310;
+  --ws-surface: #151C17;
+  --ws-surface-muted: #1B241E;
+  --ws-border: #26352C;
+  --ws-text: #F2EFE7;
+  --ws-text-muted: #C8C1B4;
+  --ws-text-subtle: #9E988D;
+  --ws-accent: #2D6A4F;
+  --ws-accent-hover: #245740;
+  --ws-accent-soft: rgba(45, 106, 79, 0.22);
+  --ws-sidebar-bg: #10241B;
+  --ws-sidebar-border: rgba(166, 132, 56, 0.2);
+}
+
+/* 2. ESPACE PATIENT — Bleu profond #1D3557, Bleu secondaire #457B9D, Blanc cassé #F8F9FA */
+.workspace-theme[data-space="patient"] {
+  --ws-bg: #F8F9FA;
+  --ws-surface: #FFFFFF;
+  --ws-surface-muted: #EDF2F6;
+  --ws-border: #D5E0EA;
+  --ws-text: #142131;
+  --ws-text-muted: #3F5266;
+  --ws-text-subtle: #627588;
+  --ws-accent: #1D3557;
+  --ws-accent-hover: #152842;
+  --ws-accent-soft: rgba(29, 53, 87, 0.08);
+  --ws-accent-contrast: #F8F9FA;
+  --ws-secondary: #457B9D;
+  --ws-secondary-soft: rgba(69, 123, 157, 0.12);
+  --ws-sidebar-bg: #1D3557;
+  --ws-sidebar-surface: rgba(255, 255, 255, 0.08);
+  --ws-sidebar-border: rgba(248, 249, 250, 0.14);
+  --ws-sidebar-text: #F8F9FA;
+  --ws-sidebar-muted: rgba(248, 249, 250, 0.72);
+  --ws-sidebar-active-bg: #457B9D;
+  --ws-sidebar-active-text: #FFFFFF;
+  --ws-sidebar-active-accent: #CBE4F2;
+  --ws-badge-bg: #457B9D;
+  --ws-badge-text: #FFFFFF;
+}
+
+.dark .workspace-theme[data-space="patient"] {
+  --ws-bg: #0D141E;
+  --ws-surface: #131E2C;
+  --ws-surface-muted: #192739;
+  --ws-border: #25384F;
+  --ws-text: #F0F4F8;
+  --ws-text-muted: #B8C7D6;
+  --ws-text-subtle: #8CA1B5;
+  --ws-accent: #457B9D;
+  --ws-accent-hover: #366482;
+  --ws-accent-soft: rgba(69, 123, 157, 0.2);
+  --ws-sidebar-bg: #0F1D30;
+  --ws-sidebar-border: rgba(69, 123, 157, 0.25);
+}
+
+/* 3. ESPACE ÉDITEUR — Turquoise #087E8B, Gris clair #F1F5F6, Blanc #FFFFFF */
+.workspace-theme[data-space="editor"] {
+  --ws-bg: #F1F5F6;
+  --ws-surface: #FFFFFF;
+  --ws-surface-muted: #E5ECEE;
+  --ws-border: #CFDBDF;
+  --ws-text: #102024;
+  --ws-text-muted: #3C5359;
+  --ws-text-subtle: #5D747A;
+  --ws-accent: #087E8B;
+  --ws-accent-hover: #06636E;
+  --ws-accent-soft: rgba(8, 126, 139, 0.09);
+  --ws-accent-contrast: #FFFFFF;
+  --ws-secondary: #0F4C54;
+  --ws-secondary-soft: rgba(15, 76, 84, 0.1);
+  --ws-sidebar-bg: #FFFFFF;
+  --ws-sidebar-surface: #F1F5F6;
+  --ws-sidebar-border: #CFDBDF;
+  --ws-sidebar-text: #102024;
+  --ws-sidebar-muted: #50666C;
+  --ws-sidebar-active-bg: rgba(8, 126, 139, 0.1);
+  --ws-sidebar-active-text: #065E68;
+  --ws-sidebar-active-accent: #087E8B;
+  --ws-badge-bg: #087E8B;
+  --ws-badge-text: #FFFFFF;
+}
+
+.dark .workspace-theme[data-space="editor"] {
+  --ws-bg: #0B1416;
+  --ws-surface: #122023;
+  --ws-surface-muted: #182B2F;
+  --ws-border: #233D42;
+  --ws-text: #EDF4F5;
+  --ws-text-muted: #B2C7CC;
+  --ws-text-subtle: #86A0A6;
+  --ws-accent: #1496A4;
+  --ws-accent-hover: #0F7E8A;
+  --ws-accent-soft: rgba(20, 150, 164, 0.2);
+  --ws-sidebar-bg: #0E1B1E;
+  --ws-sidebar-surface: rgba(255, 255, 255, 0.06);
+  --ws-sidebar-border: #1F353A;
+  --ws-sidebar-text: #EDF4F5;
+  --ws-sidebar-muted: #9CB4B9;
+  --ws-sidebar-active-bg: rgba(20, 150, 164, 0.2);
+  --ws-sidebar-active-text: #F2FAFB;
+  --ws-sidebar-active-accent: #68D3DF;
+}
+
+/* 4. DIRECTION SPIRITUELLE — Bordeaux #722F37, Or #A68438, Ivoire #F8F6F0 */
+.workspace-theme[data-space="spiritual_responsible"] {
+  --ws-bg: #F8F6F0;
+  --ws-surface: #FFFFFF;
+  --ws-surface-muted: #F0EAE2;
+  --ws-border: #E0D5C8;
+  --ws-text: #1F1617;
+  --ws-text-muted: #544143;
+  --ws-text-subtle: #786264;
+  --ws-accent: #722F37;
+  --ws-accent-hover: #5A242B;
+  --ws-accent-soft: rgba(114, 47, 55, 0.08);
+  --ws-accent-contrast: #F8F6F0;
+  --ws-secondary: #A68438;
+  --ws-secondary-soft: rgba(166, 132, 56, 0.14);
+  --ws-sidebar-bg: #4F1F26;
+  --ws-sidebar-surface: rgba(248, 246, 240, 0.08);
+  --ws-sidebar-border: rgba(230, 201, 120, 0.2);
+  --ws-sidebar-text: #F8F6F0;
+  --ws-sidebar-muted: rgba(248, 246, 240, 0.74);
+  --ws-sidebar-active-bg: rgba(166, 132, 56, 0.22);
+  --ws-sidebar-active-text: #F8F6F0;
+  --ws-sidebar-active-accent: #E7CA7C;
+  --ws-badge-bg: #A68438;
+  --ws-badge-text: #1A1112;
+}
+
+.dark .workspace-theme[data-space="spiritual_responsible"] {
+  --ws-bg: #140D0E;
+  --ws-surface: #1E1416;
+  --ws-surface-muted: #281B1D;
+  --ws-border: #3B282B;
+  --ws-text: #F4EFEA;
+  --ws-text-muted: #CEBFBA;
+  --ws-text-subtle: #A5938E;
+  --ws-accent: #9E434D;
+  --ws-accent-hover: #83353E;
+  --ws-accent-soft: rgba(158, 67, 77, 0.22);
+  --ws-sidebar-bg: #261115;
+  --ws-sidebar-border: rgba(166, 132, 56, 0.24);
+}
+
+/* 5. ADMINISTRATION — Anthracite #252B33, Vert profond #1B4332, Or #A68438, Gris clair #F1F3F5 */
+.workspace-theme[data-space="administrator"] {
+  --ws-bg: #F1F3F5;
+  --ws-surface: #FFFFFF;
+  --ws-surface-muted: #E6EAEF;
+  --ws-border: #D2D8E0;
+  --ws-text: #1D2228;
+  --ws-text-muted: #49525E;
+  --ws-text-subtle: #687380;
+  --ws-accent: #1B4332;
+  --ws-accent-hover: #143326;
+  --ws-accent-soft: rgba(27, 67, 50, 0.09);
+  --ws-accent-contrast: #F8F6F0;
+  --ws-secondary: #A68438;
+  --ws-secondary-soft: rgba(166, 132, 56, 0.14);
+  --ws-sidebar-bg: #252B33;
+  --ws-sidebar-surface: rgba(255, 255, 255, 0.07);
+  --ws-sidebar-border: rgba(255, 255, 255, 0.1);
+  --ws-sidebar-text: #F1F3F5;
+  --ws-sidebar-muted: rgba(241, 243, 245, 0.68);
+  --ws-sidebar-active-bg: #1B4332;
+  --ws-sidebar-active-text: #F8F6F0;
+  --ws-sidebar-active-accent: #E2C374;
+  --ws-badge-bg: #A68438;
+  --ws-badge-text: #1A1E24;
+}
+
+.dark .workspace-theme[data-space="administrator"] {
+  --ws-bg: #121519;
+  --ws-surface: #1A1F25;
+  --ws-surface-muted: #222830;
+  --ws-border: #2E3640;
+  --ws-text: #EEF1F4;
+  --ws-text-muted: #B8C0CA;
+  --ws-text-subtle: #8C96A3;
+  --ws-accent: #2D6A4F;
+  --ws-accent-hover: #245740;
+  --ws-accent-soft: rgba(45, 106, 79, 0.22);
+  --ws-sidebar-bg: #15191E;
+  --ws-sidebar-border: #2A313B;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -102,3 +352,4 @@
     scroll-behavior: auto !important;
   }
 }
+

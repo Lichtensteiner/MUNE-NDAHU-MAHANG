@@ -3088,7 +3088,30 @@ function runTests() {
   const appSrc = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
   assert.ok(appSrc.includes('<DirectCallProvider>') && appSrc.includes('<DirectCallOverlay />'));
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION & DIRECT CALLS TESTS PASSED (38/38)');
+  // 39. Guidage UX vers la procédure exceptionnelle auditée (sans affaiblir le double contrôle)
+  const adminSvcSrc = fs.readFileSync(path.join(rootDir, 'src/services/adminService.ts'), 'utf8');
+  const rbacSvcSrc = fs.readFileSync(path.join(rootDir, 'src/services/rbacService.ts'), 'utf8');
+  assert.ok(
+    adminSvcSrc.includes('exige la procédure exceptionnelle auditée') &&
+      rbacSvcSrc.includes('exige la procédure exceptionnelle auditée') &&
+      rbacSql.includes('exige la procédure exceptionnelle auditée'),
+    'Les garde-fous SQL/services sur les rôles de direction doivent rester intacts'
+  );
+  assert.ok(
+    adminPageContent.includes('requestExceptionalDirectionChange') &&
+      adminPageContent.includes("actionType: 'revoke_direction_role'") &&
+      adminPageContent.includes("setGovernanceSubTab('direction_requests')") &&
+      adminPageContent.includes('initialSubTab={governanceSubTab}'),
+    'AdminDashboardPage doit guider le retrait de rôle de direction vers la procédure exceptionnelle auditée'
+  );
+  assert.ok(
+    govPanel.includes('En attente d’un autre compte de direction') &&
+      govPanel.includes('Validation impossible par le compte ciblé') &&
+      govPanel.includes('initialSubTab'),
+    'DirectionGovernancePanel doit expliquer le double contrôle et prévenir l’auto-retrait'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION, DIRECT CALLS & EXCEPTIONAL DIRECTION GOVERNANCE TESTS PASSED (39/39)');
 }
 
 runTests();

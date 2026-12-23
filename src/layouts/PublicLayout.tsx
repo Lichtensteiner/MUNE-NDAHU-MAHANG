@@ -367,6 +367,33 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({ children }) => {
 
   const isMonEspaceActive = isGroupActive(monEspaceItems);
 
+  const WORKSPACE_ROUTE_PREFIXES = [
+    '/espace-membre',
+    '/espace-patient',
+    '/espace-editeur',
+    '/espace-direction-spirituelle',
+    '/administration',
+    '/visioconference',
+  ];
+  const isWorkspaceRoute = WORKSPACE_ROUTE_PREFIXES.some(
+    (prefix) =>
+      location.pathname === prefix || location.pathname.startsWith(`${prefix}/`)
+  );
+
+  if (isWorkspaceRoute) {
+    return (
+      <div className="min-h-[100dvh] flex flex-col overflow-x-clip bg-[#F8F6F0] text-[#111411] dark:bg-[#0E120F] dark:text-[#F2EFE7]">
+        <main className="flex-1 min-w-0">{children}</main>
+        <PWAInstallPrompt />
+        <SmartSearchModal
+          open={smartSearchOpen}
+          onClose={() => setSmartSearchOpen(false)}
+        />
+        <OfflineBanner />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col overflow-x-clip bg-[#F8F6F0] text-[#111411] dark:bg-[#0E120F] dark:text-[#F2EFE7] transition-colors duration-200">
       {/* Barre de navigation principale unique — Sticky avec transparence au défilement */}

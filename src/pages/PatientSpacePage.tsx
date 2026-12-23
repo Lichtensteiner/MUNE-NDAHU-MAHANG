@@ -6,6 +6,7 @@ import {
   Calendar,
   ClipboardList,
   FileText,
+  KeyRound,
   Lock,
   MessageCircle,
   MessageSquare,
@@ -13,13 +14,23 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  User,
   Video,
 } from 'lucide-react';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { PatientOnlineConsultationsPanel } from '../components/patient/PatientOnlineConsultationsPanel';
 import { PatientRemindersPanel } from '../components/patient/PatientRemindersPanel';
 import { PatientRequestsPanel } from '../components/patient/PatientRequestsPanel';
-import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
+import { WorkspaceShell, type WorkspaceNavItem } from '../components/workspace/WorkspaceShell';
+import {
+  WorkspaceAlertBanner,
+  WorkspaceEmptyState,
+  WorkspaceHeroHeader,
+  WorkspaceLoadingRows,
+  WorkspaceSectionCard,
+  WorkspaceStatRow,
+  WorkspaceStatusText,
+} from '../components/workspace/WorkspacePrimitives';
 import { useAuth } from '../contexts/AuthContext';
 import {
   createPatientAppointment,
@@ -187,39 +198,122 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
     }
   };
 
+  const TAB_TITLES: Record<typeof tab, { title: string; breadcrumb: string }> = {
+    demandes: { title: 'Suivi de mes demandes', breadcrumb: 'Accompagnement' },
+    rappels: { title: 'Mes rappels de rendez-vous', breadcrumb: 'Accompagnement' },
+    rdv: { title: 'Mes rendez-vous', breadcrumb: 'Accompagnement' },
+    video: { title: 'Consultation à distance', breadcrumb: 'Consultations' },
+    chat: { title: 'Messagerie instantanée', breadcrumb: 'Consultations' },
+    messages: { title: 'Échanges privés', breadcrumb: 'Consultations' },
+    dossier: { title: 'Dossier personnel & consignes', breadcrumb: 'Confidentialité' },
+    documents: { title: 'Documents personnels', breadcrumb: 'Confidentialité' },
+  };
+
+  const navItems: WorkspaceNavItem[] = [
+    { id: 'demandes', label: 'Mes demandes', icon: <ClipboardList className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
+    { id: 'rdv', label: 'Rendez-vous', icon: <Calendar className="w-[18px] h-[18px]" />, group: 'Accompagnement', badge: appointments.length || undefined, badgeTone: 'neutral' },
+    { id: 'rappels', label: 'Rappels', icon: <BellRing className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
+    { id: 'video', label: 'Consultation à distance', icon: <Video className="w-[18px] h-[18px]" />, group: 'Consultations' },
+    { id: 'chat', label: 'Messages directs', icon: <MessageCircle className="w-[18px] h-[18px]" />, group: 'Consultations', badge: unreadChatCount },
+    { id: 'messages', label: 'Messagerie privée', icon: <MessageSquare className="w-[18px] h-[18px]" />, group: 'Consultations', badge: messages.length || undefined, badgeTone: 'neutral' },
+    { id: 'dossier', label: 'Mon dossier & consignes', icon: <ShieldCheck className="w-[18px] h-[18px]" />, group: 'Confidentialité' },
+    { id: 'documents', label: 'Documents personnels', icon: <FileText className="w-[18px] h-[18px]" />, group: 'Confidentialité', badge: documents.length || undefined, badgeTone: 'neutral' },
+  ];
+
+  const confirmedAppointmentsCount = appointments.filter((a) => a.status === 'confirmed').length;
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 space-y-6">
-      <section className="bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1.5">
-          <p className="text-[11px] uppercase tracking-widest text-[#A68438] flex items-center gap-1.5">
-            <Lock className="w-3.5 h-3.5" />
-            Espace Patient Confidentiel · MUNE NDAHU MAHANG (C.I.T.R.A.B.)
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-serif font-semibold">
-            Accompagnement privé de {profile?.full_name || user.email}
-          </h1>
-          <p className="text-xs text-[#F8F6F0]/75">
-            Accès chiffré RLS strict : votre dossier et vos échanges ne sont visibles que par vous
-            et les accompagnants explicitement autorisés (aucun accès automatique pour la direction
-            ni l’administration).
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <SpaceSwitcher variant="dark" />
-          <Link
-            to="/espace-membre?tab=securite"
-            className="px-4 py-2 text-xs font-medium border border-[#A68438]/40 text-[#F8F6F0] rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
-          >
-            Sécurité &amp; mot de passe
-          </Link>
+    <WorkspaceShell
+      spaceId="patient"
+      spaceLabel="Espace Patient"
+      spaceSubtitle="Confidentiel & apaisant"
+      pageTitle={TAB_TITLES[tab].title}
+      pageBreadcrumb={TAB_TITLES[tab].breadcrumb}
+      navItems={navItems}
+      navGroups={[
+        { id: 'Accompagnement', label: 'Accompagnement' },
+        { id: 'Consultations', label: 'Consultations' },
+        { id: 'Confidentialité', label: 'Confidentialité' },
+      ]}
+      activeId={tab}
+      onSelect={(id) => setTab(id as typeof tab)}
+      headerActions={
+        <button
+          type="button"
+          onClick={() => void loadData()}
+          title="Actualiser mes données confidentielles"
+          className="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-[var(--ws-border)] text-[var(--ws-text-muted)] hover:text-[var(--ws-text)] hover:bg-[var(--ws-surface-muted)] cursor-pointer"
+        >
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      }
+      footerLinks={
+        <>
           <Link
             to="/espace-membre"
-            className="px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 shrink-0"
+            className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ws-sidebar-muted)] hover:text-[var(--ws-sidebar-text)] hover:bg-[var(--ws-sidebar-surface)] transition-colors"
           >
-            Mon espace membre
+            <User className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Espace Membre</span>
           </Link>
-        </div>
-      </section>
+          <Link
+            to="/espace-membre?tab=securite"
+            className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ws-sidebar-muted)] hover:text-[var(--ws-sidebar-text)] hover:bg-[var(--ws-sidebar-surface)] transition-colors"
+          >
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Sécurité du compte</span>
+          </Link>
+        </>
+      }
+    >
+      <WorkspaceHeroHeader
+        kicker="MUNE NDAHU MAHANG · Espace protégé RLS"
+        title={`Accompagnement privé de ${profile?.full_name || user.email}`}
+        subtitle="Vos échanges, demandes et documents restent strictement confidentiels. Seuls vous et les accompagnants expressément autorisés y ont accès."
+        actions={
+          <button
+            type="button"
+            onClick={() => setTab('video')}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#1D3557] text-[#F8F9FA] hover:bg-[#152842] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Video className="w-4 h-4" />
+            Consultation en ligne
+          </button>
+        }
+      />
+
+      <WorkspaceStatRow
+        items={[
+          {
+            label: 'Rendez-vous',
+            value: appointments.length,
+            detail: `${confirmedAppointmentsCount} confirmé(s)`,
+            icon: <Calendar className="w-4 h-4" />,
+            onClick: () => setTab('rdv'),
+          },
+          {
+            label: 'Documents autorisés',
+            value: documents.length,
+            detail: 'Comptes rendus & notes',
+            icon: <FileText className="w-4 h-4" />,
+            onClick: () => setTab('documents'),
+          },
+          {
+            label: 'Échanges privés',
+            value: messages.length,
+            detail: 'Fil confidentiel dédié',
+            icon: <MessageSquare className="w-4 h-4" />,
+            onClick: () => setTab('messages'),
+          },
+          {
+            label: 'Messages directs',
+            value: unreadChatCount,
+            detail: 'Non lu(s)',
+            icon: <MessageCircle className="w-4 h-4" />,
+            onClick: () => setTab('chat'),
+          },
+        ]}
+      />
 
       {hasAnyDiagnostic && (
         <div className="space-y-2.5 text-xs">
@@ -342,50 +436,17 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
       )}
 
       {feedback && (
-        <div
-          className={`p-3.5 rounded-lg border text-xs ${
-            feedback.type === 'error'
-              ? 'bg-[#FFF5F5] dark:bg-[#231414] border-[#9B2C2C]/45 text-[#742A2A] dark:text-[#F5B7B1]'
-              : 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#1B4332]/40 text-[#1B4332] dark:text-[#A68438]'
-          }`}
-        >
-          {feedback.text}
-        </div>
+        <WorkspaceAlertBanner
+          tone={feedback.type === 'error' ? 'error' : 'success'}
+          message={feedback.text}
+          onDismiss={() => setFeedback(null)}
+        />
       )}
 
-      <div className="flex flex-wrap gap-2 border-b border-[#DFDAD0] dark:border-[#2C3F33] pb-3 text-xs">
-        {[
-          { id: 'demandes', label: 'Mes demandes', icon: <ClipboardList className="w-4 h-4" /> },
-          { id: 'rappels', label: 'Mes rappels', icon: <BellRing className="w-4 h-4" /> },
-          { id: 'video', label: 'Consultation à distance', icon: <Video className="w-4 h-4" /> },
-          { id: 'dossier', label: 'Mon dossier & consignes', icon: <ShieldCheck className="w-4 h-4" /> },
-          { id: 'rdv', label: `Rendez-vous (${appointments.length})`, icon: <Calendar className="w-4 h-4" /> },
-          { id: 'documents', label: `Documents (${documents.length})`, icon: <FileText className="w-4 h-4" /> },
-          {
-            id: 'chat',
-            label: unreadChatCount > 0 ? `Messages (${unreadChatCount})` : 'Messages',
-            icon: <MessageCircle className="w-4 h-4" />,
-          },
-          { id: 'messages', label: `Messagerie privée (${messages.length})`, icon: <MessageSquare className="w-4 h-4" /> },
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id as typeof tab)}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium cursor-pointer ${
-              tab === item.id
-                ? 'bg-[#1B4332] text-[#F8F6F0]'
-                : 'bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] text-[#5C4033] dark:text-[#C9C2B2]'
-            }`}
-          >
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </div>
-
       {loading ? (
-        <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">Chargement sécurisé…</p>
+        <WorkspaceSectionCard title="Chargement sécurisé de votre espace">
+          <WorkspaceLoadingRows rows={4} />
+        </WorkspaceSectionCard>
       ) : (
         <>
           {tab === 'demandes' && (
@@ -407,142 +468,157 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
 
           {tab === 'dossier' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-              <form
-                onSubmit={handleSaveDossier}
-                className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4 text-xs"
+              <WorkspaceSectionCard
+                title="Mon dossier personnel (18+)"
+                subtitle="Informations confidentielles transmises à votre accompagnant"
+                className="lg:col-span-7"
               >
-                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                  Mon dossier personnel (18+)
-                </h2>
-                <label className="flex items-start gap-2.5 cursor-pointer text-[#5C4033] dark:text-[#C9C2B2]">
-                  <input
-                    type="checkbox"
-                    checked={isAdult}
-                    onChange={(e) => setIsAdult(e.target.checked)}
-                    className="mt-0.5 accent-[#1B4332]"
-                  />
-                  <span>J’atteste être majeur(e) (18 ans ou plus).</span>
-                </label>
-                <div>
-                  <label className="block font-medium text-[#5C4033] dark:text-[#C9C2B2] mb-1">
-                    Éléments préalables personnels (confidentiels)
+                <form onSubmit={handleSaveDossier} className="space-y-4 text-xs">
+                  <label className="flex items-start gap-2.5 cursor-pointer text-[var(--ws-text-muted)]">
+                    <input
+                      type="checkbox"
+                      checked={isAdult}
+                      onChange={(e) => setIsAdult(e.target.checked)}
+                      className="mt-0.5 accent-[#1D3557]"
+                    />
+                    <span>J’atteste être majeur(e) (18 ans ou plus).</span>
                   </label>
-                  <textarea
-                    rows={5}
-                    value={intakeNotes}
-                    onChange={(e) => setIntakeNotes(e.target.value)}
-                    placeholder="Précisez votre démarche ou vos questions pour Papa Eli…"
-                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isTableUnavailable('patient_records')}
-                  className="px-4 py-2.5 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
-                >
-                  Enregistrer mon dossier
-                </button>
-              </form>
-
-              <div className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-3 text-xs">
-                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                  Consignes validées par Papa Eli
-                </h2>
-                <p className="text-[#5C4033] dark:text-[#C9C2B2] whitespace-pre-line leading-relaxed">
-                  {record?.follow_up_instructions ||
-                    'Aucune consigne spécifique enregistrée pour le moment.'}
-                </p>
-                {record?.spiritual_guidance && (
-                  <div className="p-3 bg-[#EFECE4] dark:bg-[#111411] rounded-md">
-                    <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                      Orientation autorisée
-                    </p>
-                    <p className="mt-1 text-[#5C4033] dark:text-[#C9C2B2]">
-                      {record.spiritual_guidance}
-                    </p>
+                  <div>
+                    <label className="block font-medium text-[var(--ws-text)] mb-1.5">
+                      Éléments préalables personnels (confidentiels)
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={intakeNotes}
+                      onChange={(e) => setIntakeNotes(e.target.value)}
+                      placeholder="Précisez votre démarche ou vos questions pour Papa Eli…"
+                      className="w-full px-3.5 py-2.5 border border-[var(--ws-border)] rounded-lg bg-[var(--ws-bg)] text-[var(--ws-text)] focus:outline-none focus:border-[#457B9D]"
+                    />
                   </div>
-                )}
-              </div>
+                  <button
+                    type="submit"
+                    disabled={isTableUnavailable('patient_records')}
+                    className="px-5 py-2.5 bg-[#1D3557] text-[#F8F9FA] rounded-lg font-medium hover:bg-[#152842] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Enregistrer mon dossier
+                  </button>
+                </form>
+              </WorkspaceSectionCard>
+
+              <WorkspaceSectionCard
+                title="Consignes validées par Papa Eli"
+                className="lg:col-span-5"
+              >
+                <div className="space-y-3 text-xs">
+                  <p className="text-[var(--ws-text-muted)] whitespace-pre-line leading-relaxed">
+                    {record?.follow_up_instructions ||
+                      'Aucune consigne spécifique enregistrée pour le moment.'}
+                  </p>
+                  {record?.spiritual_guidance && (
+                    <div className="p-3.5 bg-[var(--ws-surface-muted)] border border-[var(--ws-border)] rounded-lg">
+                      <p className="font-semibold text-[var(--ws-text)]">Orientation autorisée</p>
+                      <p className="mt-1 text-[var(--ws-text-muted)] leading-relaxed">
+                        {record.spiritual_guidance}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </WorkspaceSectionCard>
             </div>
           )}
 
           {tab === 'rdv' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 text-xs">
-              <form
-                onSubmit={handleRequestAppointment}
-                className="lg:col-span-5 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4"
-              >
-                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                  Demander un rendez-vous
-                </h2>
-                <div>
-                  <label className="block font-medium mb-1">Mode de consultation</label>
-                  <select
-                    value={apptMode}
-                    onChange={(e) => setApptMode(e.target.value as ConsultationMode)}
-                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
+              <WorkspaceSectionCard title="Demander un rendez-vous" className="lg:col-span-5">
+                <form onSubmit={handleRequestAppointment} className="space-y-4">
+                  <div>
+                    <label className="block font-medium text-[var(--ws-text)] mb-1.5">
+                      Mode de consultation
+                    </label>
+                    <select
+                      value={apptMode}
+                      onChange={(e) => setApptMode(e.target.value as ConsultationMode)}
+                      className="w-full px-3.5 py-2.5 border border-[var(--ws-border)] rounded-lg bg-[var(--ws-bg)] text-[var(--ws-text)] focus:outline-none focus:border-[#457B9D]"
+                    >
+                      <option value="in_person">En présentiel à Ntoum</option>
+                      <option value="remote">À distance (Visioconférence)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-[var(--ws-text)] mb-1.5">
+                      Date souhaitée (optionnel)
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={apptDate}
+                      onChange={(e) => setApptDate(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-[var(--ws-border)] rounded-lg bg-[var(--ws-bg)] text-[var(--ws-text)] focus:outline-none focus:border-[#457B9D]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-[var(--ws-text)] mb-1.5">
+                      Objet de la demande
+                    </label>
+                    <textarea
+                      required
+                      rows={4}
+                      value={motif}
+                      onChange={(e) => setMotif(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-[var(--ws-border)] rounded-lg bg-[var(--ws-bg)] text-[var(--ws-text)] focus:outline-none focus:border-[#457B9D]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isTableUnavailable('appointments')}
+                    className="w-full py-2.5 bg-[#1D3557] text-[#F8F9FA] rounded-lg font-medium hover:bg-[#152842] transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    <option value="in_person">En présentiel à Ntoum</option>
-                    <option value="remote">À distance (Visioconférence)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-medium mb-1">Date souhaitée (optionnel)</label>
-                  <input
-                    type="datetime-local"
-                    value={apptDate}
-                    onChange={(e) => setApptDate(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium mb-1">Objet de la demande</label>
-                  <textarea
-                    required
-                    rows={4}
-                    value={motif}
-                    onChange={(e) => setMotif(e.target.value)}
-                    className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isTableUnavailable('appointments')}
-                  className="w-full py-2.5 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
-                >
-                  Envoyer la demande
-                </button>
-              </form>
+                    Envoyer la demande
+                  </button>
+                </form>
+              </WorkspaceSectionCard>
 
-              <div className="lg:col-span-7 bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-                <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                  Mes demandes et rendez-vous
-                </h2>
-                {availability.length > 0 && (
-                  <p className="text-[#1B4332] dark:text-[#A68438]">
-                    {availability.length} créneau(x) ouvert(s) par le responsable spirituel.
-                  </p>
-                )}
+              <WorkspaceSectionCard
+                title="Mes demandes et rendez-vous"
+                subtitle={
+                  availability.length > 0
+                    ? `${availability.length} créneau(x) ouvert(s) par la direction spirituelle`
+                    : undefined
+                }
+                className="lg:col-span-7"
+              >
                 {appointments.length === 0 ? (
-                  <p className="text-[#5C4033] dark:text-[#C9C2B2]">
-                    Aucune demande de rendez-vous enregistrée.
-                  </p>
+                  <WorkspaceEmptyState
+                    icon={<Calendar className="w-5 h-5" />}
+                    title="Aucun rendez-vous"
+                    description="Vos demandes de rencontre en présentiel ou par visioconférence apparaîtront ici."
+                  />
                 ) : (
-                  <div className="divide-y divide-[#EFECE4] dark:divide-[#253B2F]">
+                  <div className="divide-y divide-[var(--ws-border)]">
                     {appointments.map((a) => (
-                      <div key={a.id} className="py-3 space-y-1">
-                        <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                          {a.consultation_mode === 'remote' ? 'Visioconférence' : 'Présentiel Ntoum'} ·{' '}
-                          <span className="text-[#A68438] uppercase">{a.status}</span>
-                        </p>
-                        <p className="text-[#5C4033] dark:text-[#C9C2B2]">{a.motif_summary}</p>
+                      <div key={a.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-[var(--ws-text)]">
+                            {a.consultation_mode === 'remote' ? 'Visioconférence' : 'Présentiel Ntoum'}
+                          </p>
+                          <WorkspaceStatusText
+                            tone={
+                              a.status === 'confirmed'
+                                ? 'success'
+                                : a.status === 'cancelled'
+                                ? 'danger'
+                                : 'warning'
+                            }
+                            label={a.status}
+                          />
+                        </div>
+                        <p className="text-[var(--ws-text-muted)]">{a.motif_summary}</p>
                         {a.preferred_date && (
-                          <p className="text-[11px] text-[#78655A] tabular-nums">
+                          <p className="text-[11px] text-[var(--ws-text-subtle)] tabular-nums">
                             Date souhaitée : {formatGabonDateTime(a.preferred_date)}
                           </p>
                         )}
                         {a.responsible_note && (
-                          <p className="text-[11px] text-[#1B4332] dark:text-[#A68438]">
+                          <p className="text-[11px] text-[#457B9D]">
                             Note du responsable : {a.responsible_note}
                           </p>
                         )}
@@ -550,83 +626,90 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                     ))}
                   </div>
                 )}
-              </div>
+              </WorkspaceSectionCard>
             </div>
           )}
 
           {tab === 'documents' && (
-            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-3 text-xs">
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Mes documents &amp; comptes rendus autorisés
-              </h2>
+            <WorkspaceSectionCard
+              title="Mes documents et comptes rendus autorisés"
+              subtitle="Accès strictement réservé à votre compte patient"
+            >
               {documents.length === 0 ? (
-                <p className="text-[#5C4033] dark:text-[#C9C2B2]">
-                  Aucun document confidentiel autorisé n’est encore disponible.
-                </p>
+                <WorkspaceEmptyState
+                  icon={<FileText className="w-5 h-5" />}
+                  title="Aucun document disponible"
+                  description="Les comptes rendus partagés par votre accompagnant apparaîtront ici."
+                />
               ) : (
-                documents.map((doc) => (
-                  <div
-                    key={doc.id}
-                    className="py-3 border-b border-[#EFECE4] dark:border-[#253B2F] flex justify-between"
-                  >
-                    <span className="font-medium text-[#111411] dark:text-[#F8F6F0]">
-                      {doc.title} ({doc.document_type})
-                    </span>
-                    <span className="text-[#78655A] tabular-nums">
-                      {formatGabonDateTime(doc.created_at)}
-                    </span>
-                  </div>
-                ))
+                <div className="divide-y divide-[var(--ws-border)] text-xs">
+                  {documents.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-medium text-[var(--ws-text)]">{doc.title}</p>
+                        <p className="text-[11px] text-[var(--ws-text-subtle)]">{doc.document_type}</p>
+                      </div>
+                      <span className="text-[var(--ws-text-subtle)] tabular-nums">
+                        {formatGabonDateTime(doc.created_at)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
-            </div>
+            </WorkspaceSectionCard>
           )}
 
           {tab === 'messages' && (
-            <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4 text-xs">
-              <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                Messagerie privée avec le responsable spirituel
-              </h2>
-              <div className="space-y-2.5 max-h-80 overflow-y-auto p-3 bg-[#F8F6F0] dark:bg-[#111411] rounded-lg">
-                {messages.length === 0 ? (
-                  <p className="text-[#78655A]">Aucun échange privé pour le moment.</p>
-                ) : (
-                  messages.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`p-3 rounded-lg border ${
-                        m.sender_role === 'patient'
-                          ? 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#DFDAD0] dark:border-[#2C3F33]'
-                          : 'bg-[#1B4332]/10 border-[#1B4332]/30'
-                      }`}
-                    >
-                      <p className="font-semibold text-[11px] text-[#A68438]">
-                        {m.sender_role === 'patient' ? 'Vous' : 'Papa Eli (Responsable)'} ·{' '}
-                        {formatGabonDateTime(m.created_at)}
-                      </p>
-                      <p className="mt-1 text-[#111411] dark:text-[#F8F6F0]">{m.body}</p>
-                    </div>
-                  ))
-                )}
+            <WorkspaceSectionCard
+              title="Messagerie privée avec le responsable spirituel"
+              subtitle="Fil d’échange confidentiel dédié à votre suivi"
+            >
+              <div className="space-y-4 text-xs">
+                <div className="space-y-2.5 max-h-80 overflow-y-auto p-3.5 bg-[var(--ws-bg)] border border-[var(--ws-border)] rounded-xl">
+                  {messages.length === 0 ? (
+                    <p className="text-[var(--ws-text-subtle)]">Aucun échange privé pour le moment.</p>
+                  ) : (
+                    messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`p-3 rounded-lg border ${
+                          m.sender_role === 'patient'
+                            ? 'bg-[var(--ws-surface)] border-[var(--ws-border)]'
+                            : 'bg-[#457B9D]/10 border-[#457B9D]/30'
+                        }`}
+                      >
+                        <p className="font-semibold text-[11px] text-[#457B9D] tabular-nums">
+                          {m.sender_role === 'patient' ? 'Vous' : 'Papa Eli (Responsable)'} ·{' '}
+                          {formatGabonDateTime(m.created_at)}
+                        </p>
+                        <p className="mt-1 text-[var(--ws-text)] leading-relaxed">{m.body}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <form onSubmit={handleSendMessage} className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={msgText}
+                    onChange={(e) => setMsgText(e.target.value)}
+                    placeholder="Écrire un message confidentiel…"
+                    className="flex-1 px-3.5 py-2.5 border border-[var(--ws-border)] rounded-lg bg-[var(--ws-bg)] text-[var(--ws-text)] focus:outline-none focus:border-[#457B9D]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isTableUnavailable('private_messages')}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#1D3557] text-[#F8F9FA] rounded-lg font-medium hover:bg-[#152842] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Envoyer
+                  </button>
+                </form>
               </div>
-              <form onSubmit={handleSendMessage} className="flex gap-2">
-                <input
-                  type="text"
-                  required
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  placeholder="Écrire un message confidentiel…"
-                  className="flex-1 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#111411]"
-                />
-                <button
-                  type="submit"
-                  disabled={isTableUnavailable('private_messages')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1B4332] text-[#F8F6F0] rounded-md font-medium cursor-pointer disabled:opacity-50"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  Envoyer
-                </button>
-              </form>
-            </div>
+            </WorkspaceSectionCard>
           )}
 
           {tab === 'chat' && (
@@ -647,6 +730,6 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
           )}
         </>
       )}
-    </div>
+    </WorkspaceShell>
   );
 };

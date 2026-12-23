@@ -726,8 +726,9 @@ export const CommunityManagerSection: React.FC<CommunityManagerSectionProps> = (
                         className="py-2.5 flex items-center justify-between gap-3"
                       >
                         <span className="truncate">{item.title}</span>
-                        <span className="font-semibold tabular-nums text-[#B42318] shrink-0">
-                          {item.count} ❤️
+                        <span className="inline-flex items-center gap-1 font-semibold tabular-nums text-[#B42318] shrink-0">
+                          {item.count}
+                          <Heart className="w-3.5 h-3.5" aria-hidden="true" />
                         </span>
                       </li>
                     ))}

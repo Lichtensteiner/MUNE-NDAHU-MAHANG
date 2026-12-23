@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   ClipboardList,
   Lock,
+  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -48,6 +50,7 @@ import { formatGabonDateTime } from '../../utils/formatters';
 interface DirectionGovernancePanelProps {
   members: AdminMemberSummary[];
   onRefreshMembers: () => Promise<void>;
+  initialSubTab?: 'accounts' | 'direction_requests' | 'patient_access' | 'audit';
 }
 
 const SCOPE_LABELS: Record<PatientAccessScope, string> = {
@@ -61,9 +64,18 @@ const SCOPE_LABELS: Record<PatientAccessScope, string> = {
 export const DirectionGovernancePanel: React.FC<DirectionGovernancePanelProps> = ({
   members,
   onRefreshMembers,
+  initialSubTab,
 }) => {
   const { user, activeRole } = useAuth();
-  const [subTab, setSubTab] = useState<'accounts' | 'direction_requests' | 'patient_access' | 'audit'>('accounts');
+  const [subTab, setSubTab] = useState<'accounts' | 'direction_requests' | 'patient_access' | 'audit'>(
+    initialSubTab ?? 'accounts'
+  );
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -146,6 +158,13 @@ export const DirectionGovernancePanel: React.FC<DirectionGovernancePanelProps> =
   const handleToggleRole = async (targetUserId: string, role: OfficialRole, hasIt: boolean) => {
     setFeedback(null);
     if (hasIt && isProtectedDirectionRole(role)) {
+      if (targetUserId === user.id) {
+        setFeedback({
+          kind: 'err',
+          text: 'Par sécurité, vous ne pouvez pas ouvrir de procédure exceptionnelle contre votre propre compte. Un autre compte de direction doit initier et faire valider cette demande.',
+        });
+        return;
+      }
       setExceptionalTarget({
         userId: targetUserId,
         label: memberNameById.get(targetUserId) ?? targetUserId.slice(0, 8),
@@ -183,6 +202,13 @@ export const DirectionGovernancePanel: React.FC<DirectionGovernancePanelProps> =
   ) => {
     setFeedback(null);
     if (targetRoles.some((r) => isProtectedDirectionRole(r)) && nextStatus !== 'active') {
+      if (targetUserId === user.id) {
+        setFeedback({
+          kind: 'err',
+          text: 'Par sécurité, vous ne pouvez pas suspendre ou archiver votre propre compte de direction.',
+        });
+        return;
+      }
       setExceptionalTarget({
         userId: targetUserId,
         label: memberNameById.get(targetUserId) ?? targetUserId.slice(0, 8),
@@ -447,21 +473,32 @@ export const DirectionGovernancePanel: React.FC<DirectionGovernancePanelProps> =
                         {OFFICIAL_ROLES.map((role) => {
                           const active = normRoles.includes(role);
                           const isBusy = busyId === `${profile.id}:${role}`;
+                          const isSelfProtected =
+                            profile.id === user.id && active && isProtectedDirectionRole(role);
+                          const title = isSelfProtected
+                            ? 'Par sécurité, vous ne pouvez pas retirer votre propre rôle de direction.'
+                            : active && isProtectedDirectionRole(role)
+                            ? 'Retrait protégé : ouvre la procédure exceptionnelle auditée (double contrôle).'
+                            : ROLE_METADATA[role].description;
                           return (
                             <button
                               key={role}
                               type="button"
-                              disabled={isBusy || (role === 'member' && active)}
+                              disabled={isBusy || (role === 'member' && active) || isSelfProtected}
                               onClick={() => void handleToggleRole(profile.id, role, active)}
-                              title={ROLE_METADATA[role].description}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-60 ${
+                              title={title}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors cursor-pointer disabled:opacity-60 ${
                                 active
                                   ? ROLE_METADATA[role].accentBadgeClass
                                   : 'bg-[#F8F6F0] dark:bg-[#111411] border-[#DFDAD0] dark:border-[#2C3F33] text-[#78655A] hover:border-[#A68438]'
                               }`}
                             >
-                              {active ? '✓ ' : '+ '}
-                              {ROLE_METADATA[role].shortLabel}
+                              {active ? (
+                                <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              ) : (
+                                <Plus className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              )}
+                              <span>{ROLE_METADATA[role].shortLabel}</span>
                             </button>
                           );
                         })}
@@ -537,8 +574,7 @@ export const DirectionGovernancePanel: React.FC<DirectionGovernancePanelProps> =
                     </p>
                   </div>
                   {req.status === 'pending' &&
-                    req.requested_by !== user.id &&
-                    req.target_user_id !== user.id && (
+                    (req.requested_by !== user.id && req.target_user_id !== user.id ? (
                       <div className="flex gap-2 shrink-0">
                         <button
                           type="button"
@@ -555,7 +591,13 @@ export const DirectionGovernancePanel: React.FC<DirectionGovernancePanelProps> =
                           Refuser
                         </button>
                       </div>
-                    )}
+                    ) : (
+                      <span className="px-2.5 py-1 rounded-md border border-[#A68438]/40 bg-[#F8F6F0] dark:bg-[#111411] text-[11px] text-[#7A5E1D] dark:text-[#E7CA7C] shrink-0">
+                        {req.target_user_id === user.id
+                          ? 'Validation impossible par le compte ciblé'
+                          : 'En attente d’un autre compte de direction'}
+                      </span>
+                    ))}
                 </div>
               ))}
             </div>

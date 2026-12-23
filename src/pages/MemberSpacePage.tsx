@@ -4,7 +4,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   Bell,
+  BookOpen,
   Calendar,
   CheckCircle2,
   History,
@@ -15,6 +17,7 @@ import {
   LogOut,
   MapPin,
   MessageCircle,
+  Newspaper,
   Save,
   Settings,
   ShieldCheck,
@@ -29,10 +32,19 @@ import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { PasswordSecurityCard } from '../components/PasswordSecurityCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
+import { WorkspaceShell, type WorkspaceNavItem } from '../components/workspace/WorkspaceShell';
+import {
+  WorkspaceAlertBanner,
+  WorkspaceEmptyState,
+  WorkspaceHeroHeader,
+  WorkspaceSectionCard,
+  WorkspaceStatRow,
+  WorkspaceStatusText,
+} from '../components/workspace/WorkspacePrimitives';
 import { useAuth } from '../contexts/AuthContext';
 import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { fetchPublishedEvents } from '../services/cmsPublicService';
+import { fetchPublishedContents, fetchPublishedEvents } from '../services/cmsPublicService';
 import {
   createVoluntaryLocationShare,
   fetchMyActiveLocationShares,
@@ -67,6 +79,7 @@ import type {
   DisplayDensity,
   EventRegistration,
   LocationShare,
+  SiteContentItem,
   SupportedLanguage,
   SupportRequest,
   TempleEvent,
@@ -162,6 +175,8 @@ export const MemberSpacePage: React.FC = () => {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [communityNotifs, setCommunityNotifs] = useState<CommunityUserNotification[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [recentNews, setRecentNews] = useState<SiteContentItem[]>([]);
+  const [recentPublications, setRecentPublications] = useState<SiteContentItem[]>([]);
   const [events, setEvents] = useState<TempleEvent[]>([]);
   const [registrations, setRegistrations] = useState<EventRegistration[]>([]);
   const [supportRequests, setSupportRequests] = useState<SupportRequest[]>([]);
@@ -180,10 +195,22 @@ export const MemberSpacePage: React.FC = () => {
 
   const loadExtendedMemberData = useCallback(async () => {
     if (!user) return;
-    const [notifRes, commNotifRes, evList, regList, supList, shareList, chatUnread] = await Promise.all([
+    const [
+      notifRes,
+      commNotifRes,
+      evList,
+      newsList,
+      pubList,
+      regList,
+      supList,
+      shareList,
+      chatUnread,
+    ] = await Promise.all([
       fetchMyNotifications(),
       fetchMyCommunityNotifications(40),
       fetchPublishedEvents(),
+      fetchPublishedContents('news').catch(() => []),
+      fetchPublishedContents('publication').catch(() => []),
       fetchMyEventRegistrations(user.id),
       fetchMySupportRequests(user.id),
       fetchMyActiveLocationShares(user.id),
@@ -193,6 +220,8 @@ export const MemberSpacePage: React.FC = () => {
     setCommunityNotifs(commNotifRes.items);
     setUnreadChatCount(chatUnread);
     setEvents(evList);
+    setRecentNews(newsList.slice(0, 4));
+    setRecentPublications(pubList.slice(0, 4));
     setRegistrations(regList);
     setSupportRequests(supList);
     setLocationShares(shareList);
@@ -415,274 +444,350 @@ export const MemberSpacePage: React.FC = () => {
     notifications.filter((n) => !n.read_at).length +
     communityNotifs.filter((n) => !n.is_read).length;
 
+  const activeTabMeta = TAB_LIST.find((t) => t.id === activeTab) ?? TAB_LIST[0];
+
+  const navItems: WorkspaceNavItem[] = [
+    { id: 'apercu', label: 'Tableau de bord', icon: <LayoutDashboard className="w-[18px] h-[18px]" />, group: 'Communauté' },
+    { id: 'evenements', label: 'Événements', icon: <Calendar className="w-[18px] h-[18px]" />, group: 'Communauté', badge: events.length > 0 ? events.length : undefined, badgeTone: 'neutral' },
+    { id: 'messages', label: 'Messages', icon: <MessageCircle className="w-[18px] h-[18px]" />, group: 'Communauté', badge: unreadChatCount },
+    { id: 'notifications', label: 'Notifications', icon: <Bell className="w-[18px] h-[18px]" />, group: 'Communauté', badge: unreadCount },
+    { id: 'profil', label: 'Ma fiche personnelle', icon: <UserIcon className="w-[18px] h-[18px]" />, group: 'Mon compte' },
+    { id: 'assistance', label: 'Assistance', icon: <HelpCircle className="w-[18px] h-[18px]" />, group: 'Mon compte' },
+    { id: 'localisation', label: 'Partage position', icon: <MapPin className="w-[18px] h-[18px]" />, group: 'Mon compte' },
+    { id: 'activites', label: 'Historique', icon: <History className="w-[18px] h-[18px]" />, group: 'Sécurité & réglages' },
+    { id: 'securite', label: 'Sécurité & mot de passe', icon: <KeyRound className="w-[18px] h-[18px]" />, group: 'Sécurité & réglages' },
+    { id: 'parametres', label: 'Paramètres', icon: <Settings className="w-[18px] h-[18px]" />, group: 'Sécurité & réglages' },
+  ];
+
+  const roleShortcuts = (
+    <>
+      {roles.includes('patient') && (
+        <Link to="/espace-patient" className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ws-sidebar-muted)] hover:text-[var(--ws-sidebar-text)] hover:bg-[var(--ws-sidebar-surface)] transition-colors">
+          <Lock className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Espace Patient</span>
+        </Link>
+      )}
+      {roles.includes('editor') && (
+        <Link to="/espace-editeur" className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ws-sidebar-muted)] hover:text-[var(--ws-sidebar-text)] hover:bg-[var(--ws-sidebar-surface)] transition-colors">
+          <Newspaper className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Espace Éditeur</span>
+        </Link>
+      )}
+      {roles.includes('spiritual_responsible') && (
+        <Link to="/espace-direction-spirituelle" className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ws-sidebar-muted)] hover:text-[var(--ws-sidebar-text)] hover:bg-[var(--ws-sidebar-surface)] transition-colors">
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Direction spirituelle</span>
+        </Link>
+      )}
+      {(roles.includes('spiritual_responsible') || roles.includes('administrator')) && (
+        <Link to="/administration" className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--ws-sidebar-muted)] hover:text-[var(--ws-sidebar-text)] hover:bg-[var(--ws-sidebar-surface)] transition-colors">
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Administration</span>
+        </Link>
+      )}
+    </>
+  );
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 space-y-6">
+    <WorkspaceShell
+      spaceId="member"
+      spaceLabel="Espace Membre"
+      spaceSubtitle="Communauté & tradition"
+      pageTitle={activeTabMeta.label}
+      pageBreadcrumb="Vie communautaire"
+      navItems={navItems}
+      navGroups={[
+        { id: 'Communauté', label: 'Communauté' },
+        { id: 'Mon compte', label: 'Mon compte' },
+        { id: 'Sécurité & réglages', label: 'Sécurité & réglages', collapsible: true, defaultOpen: true },
+      ]}
+      activeId={activeTab}
+      onSelect={(id) => selectTab(id as MemberTab)}
+      onOpenProfile={() => selectTab('profil')}
+      footerLinks={
+        roles.some((r) => r !== 'member' && r !== 'visitor') ? roleShortcuts : undefined
+      }
+    >
       {locationShares.length > 0 && (
-        <div className="p-3.5 bg-[#1B4332] text-[#F8F6F0] rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
-          <span className="inline-flex items-center gap-2 font-medium">
-            <MapPin className="w-4 h-4 text-[#A68438]" />
-            Partage volontaire de position actif (visible uniquement par le responsable spirituel)
-            jusqu’à {formatGabonDateTime(locationShares[0].expires_at)}.
-          </span>
-          <button
-            type="button"
-            disabled={busyAction}
-            onClick={() => void handleRevokeShare(locationShares[0].id)}
-            className="px-3 py-1.5 rounded bg-[#8B261D] text-[#FFFFFF] font-medium cursor-pointer"
-          >
-            Interrompre maintenant
-          </button>
-        </div>
+        <WorkspaceAlertBanner
+          tone="info"
+          title="Partage volontaire de position actif"
+          message={`Visible uniquement par le responsable spirituel jusqu’à ${formatGabonDateTime(locationShares[0].expires_at)}.`}
+          action={
+            <button
+              type="button"
+              disabled={busyAction}
+              onClick={() => void handleRevokeShare(locationShares[0].id)}
+              className="px-3 py-1.5 rounded-lg bg-[#8B261D] text-[#FFFFFF] text-xs font-medium cursor-pointer"
+            >
+              Interrompre
+            </button>
+          }
+        />
       )}
 
-      {/* En-tête identité du membre */}
-      <motion.section
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: TEMPLE_EASE }}
-        className="bg-[#111411] text-[#F8F6F0] border border-[#253B2F] rounded-xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6"
-      >
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 min-w-0">
-          <MemberAvatar
-            src={profile.avatar_url}
-            name={profile.full_name}
-            email={profile.email}
-            size="lg"
-          />
-          <div className="space-y-1.5 min-w-0 w-full">
-            <p className="text-[11px] uppercase tracking-widest text-[#A68438]">
-              Espace Membre · MUNE NDAHU MAHANG (C.I.T.R.A.B.)
-            </p>
-            <h1 className="text-2xl sm:text-3xl font-serif font-semibold break-words">
-              Bonjour, {profile.full_name || 'Membre MUNE NDAHU MAHANG'}
-            </h1>
-            <p className="text-xs text-[#F8F6F0]/75 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="break-all">{profile.email}</span>
-              <span>·</span>
-              <span>Connexion via {providerLabel}</span>
-              <span>·</span>
-              <span>Rôles : {roles.map((r) => ROLE_LABELS[r]).join(', ')}</span>
-            </p>
-            <p className="text-[11px] text-[#F8F6F0]/60 tabular-nums">
-              Inscrit le {formatGabonDateTime(profile.created_at)} · Dernière connexion :{' '}
-              {profile.last_login_at ? formatGabonDateTime(profile.last_login_at) : 'Session active'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto lg:shrink-0">
-          <SpaceSwitcher variant="dark" />
-          {roles.includes('patient') && (
-            <Link
-              to="/espace-patient"
-              className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
-            >
-              Ouvrir l’Espace Patient
-            </Link>
-          )}
-          {roles.includes('spiritual_responsible') && (
-            <Link
-              to="/espace-direction-spirituelle"
-              className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
-            >
-              Direction spirituelle
-            </Link>
-          )}
-          {roles.includes('editor') && (
-            <Link
-              to="/espace-editeur"
-              className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
-            >
-              Espace Éditeur
-            </Link>
-          )}
-          {(roles.includes('spiritual_responsible') || roles.includes('administrator')) && (
-            <Link
-              to="/administration"
-              className="px-4 py-2 text-xs font-medium bg-[#1B4332] border border-[#A68438]/50 rounded-md hover:bg-[#143326] transition-colors"
-            >
-              Administration
-            </Link>
-          )}
-          <button
-            type="button"
-            onClick={() => void signOut()}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border border-[#F8F6F0]/25 rounded-md hover:bg-[#FFFFFF]/10 transition-colors cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5 text-[#A68438]" />
-            Déconnexion
-          </button>
-        </div>
-      </motion.section>
-
-      <PWAInstallButton variant="card" />
-
       {migrationPending && (
-        <div className="p-4 bg-[#EFECE4] dark:bg-[#161B16] border border-[#A68438]/50 rounded-xl flex items-start gap-3 text-xs text-[#5C4033] dark:text-[#C9C2B2]">
-          <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-              Base de données Supabase en attente de migration SQL
-            </p>
-            <p className="leading-relaxed">
-              Exécutez les migrations SQL dans votre SQL Editor Supabase pour activer l’ensemble des
-              fonctionnalités persistantes.
-            </p>
-          </div>
-        </div>
+        <WorkspaceAlertBanner
+          tone="warning"
+          title="Base de données Supabase en attente de migration SQL"
+          message="Exécutez les migrations SQL dans votre SQL Editor Supabase pour activer l’ensemble des fonctionnalités persistantes."
+        />
       )}
 
       {feedback && (
-        <div
-          className={`p-3.5 rounded-lg border text-xs flex items-start gap-2 ${
-            feedback.type === 'ok'
-              ? 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#1B4332]/40 text-[#1B4332] dark:text-[#A68438]'
-              : 'bg-[#FFFFFF] dark:bg-[#161B16] border-[#8B261D]/40 text-[#8B261D] dark:text-[#F2B8B5]'
-          }`}
-        >
-          {feedback.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
+        <WorkspaceAlertBanner
+          tone={feedback.type === 'ok' ? 'success' : 'error'}
+          message={feedback.text}
+          onDismiss={() => setFeedback(null)}
+        />
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <aside className="lg:col-span-3 max-w-full bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-2 flex lg:flex-col gap-1 overflow-x-auto">
-          {TAB_LIST.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => selectTab(tab.id)}
-                className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#1B4332] text-[#F8F6F0]'
-                    : 'text-[#5C4033] dark:text-[#C9C2B2] hover:bg-[#EFECE4] dark:hover:bg-[#1E261E] hover:text-[#111411] dark:hover:text-[#F8F6F0]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  {tab.icon}
-                  <span>{tab.label}</span>
-                </span>
-                {tab.id === 'notifications' && unreadCount > 0 && (
-                  <span className="font-mono tabular-nums text-[11px] text-[#A68438]">
-                    ({unreadCount})
-                  </span>
-                )}
-                {tab.id === 'messages' && unreadChatCount > 0 && (
-                  <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#A68438] text-[#111411] font-mono tabular-nums text-[10px] font-semibold inline-flex items-center justify-center">
-                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </aside>
-
-        <div className="lg:col-span-9 space-y-6">
-          {activeTab === 'apercu' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 space-y-1.5">
-                  <p className="text-[11px] uppercase tracking-wider text-[#78655A] dark:text-[#A8A093]">
-                    Statut du compte
-                  </p>
-                  <p className="text-lg font-serif font-semibold text-[#1B4332] dark:text-[#A68438]">
-                    {profile.account_status === 'active' ? 'Actif' : profile.account_status}
-                  </p>
-                  <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
-                    {profile.profile_completed
-                      ? 'Fiche personnelle complétée'
-                      : 'Complétez vos coordonnées dans « Ma fiche personnelle »'}
-                  </p>
-                </div>
-
-                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 space-y-1.5">
-                  <p className="text-[11px] uppercase tracking-wider text-[#78655A] dark:text-[#A8A093]">
-                    Inscriptions &amp; Notifications
-                  </p>
-                  <p className="text-lg font-serif font-semibold text-[#111411] dark:text-[#F8F6F0] tabular-nums">
-                    {registrations.length} événement(s) · {unreadCount} non lue(s)
-                  </p>
-                  <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
-                    Données réelles synchronisées via Supabase.
-                  </p>
-                </div>
-
-                <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 space-y-1.5">
-                  <p className="text-[11px] uppercase tracking-wider text-[#78655A] dark:text-[#A8A093]">
-                    Accès attribués
-                  </p>
-                  <p className="text-sm font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                    {roles.map((r) => ROLE_LABELS[r]).join(' · ')}
-                  </p>
-                  <p className="text-xs text-[#5C4033] dark:text-[#C9C2B2]">
-                    Cloisonnement strict entre espaces.
-                  </p>
-                </div>
-              </div>
-
-              <div className="bg-[#FFFFFF] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-6 space-y-4">
-                <div className="flex items-center justify-between gap-4">
-                  <h2 className="text-xl font-serif font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                    Synthèse de votre profil membre
-                  </h2>
+      <motion.div
+        key={activeTab}
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2, ease: TEMPLE_EASE }}
+        className="space-y-6"
+      >
+        {activeTab === 'apercu' && (
+          <div className="space-y-6">
+            <WorkspaceHeroHeader
+              kicker="MUNE NDAHU MAHANG · C.I.T.R.A.B. — Communauté de Ntoum"
+              title={`Bienvenue, ${profile.full_name || 'Membre'}`}
+              subtitle={`${profile.email} · Connexion via ${providerLabel} · ${roles.map((r) => ROLE_LABELS[r]).join(', ')}`}
+              avatar={
+                <MemberAvatar
+                  src={profile.avatar_url}
+                  name={profile.full_name}
+                  email={profile.email}
+                  size="lg"
+                />
+              }
+              actions={
+                <>
+                  <SpaceSwitcher variant="compact" className="sm:hidden" />
+                  <button
+                    type="button"
+                    onClick={() => selectTab('messages')}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#1B4332] text-[#F8F6F0] hover:bg-[#143326] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    Messagerie
+                  </button>
                   <button
                     type="button"
                     onClick={() => selectTab('profil')}
-                    className="text-xs font-medium text-[#1B4332] dark:text-[#A68438] hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-[var(--ws-border)] text-[var(--ws-text)] hover:bg-[var(--ws-surface-muted)] transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    Modifier ma fiche →
+                    Modifier ma fiche
                   </button>
-                </div>
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                  <div>
-                    <dt className="text-[#78655A] dark:text-[#A8A093]">Nom complet</dt>
-                    <dd className="font-medium text-[#111411] dark:text-[#F8F6F0] mt-0.5">
-                      {profile.full_name || 'À compléter'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[#78655A] dark:text-[#A8A093]">Adresse e-mail</dt>
-                    <dd className="font-medium text-[#111411] dark:text-[#F8F6F0] mt-0.5">
-                      {profile.email || '—'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[#78655A] dark:text-[#A8A093]">Téléphone</dt>
-                    <dd className="font-medium text-[#111411] dark:text-[#F8F6F0] mt-0.5 tabular-nums">
-                      {profile.phone || 'Non renseigné'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[#78655A] dark:text-[#A8A093]">Ville / Pays</dt>
-                    <dd className="font-medium text-[#111411] dark:text-[#F8F6F0] mt-0.5">
-                      {[profile.city, profile.country].filter(Boolean).join(', ') ||
-                        'Non renseigné'}
-                    </dd>
-                  </div>
-                </dl>
+                </>
+              }
+            />
+
+            <WorkspaceStatRow
+              items={[
+                {
+                  label: 'Statut du compte',
+                  value: profile.account_status === 'active' ? 'Actif' : profile.account_status,
+                  detail: profile.profile_completed
+                    ? 'Fiche personnelle complétée'
+                    : 'Coordonnées à compléter',
+                  icon: <ShieldCheck className="w-4 h-4" />,
+                  onClick: () => selectTab('profil'),
+                },
+                {
+                  label: 'Inscriptions événements',
+                  value: registrations.length,
+                  detail: `${events.length} événement(s) publié(s)`,
+                  icon: <Calendar className="w-4 h-4" />,
+                  onClick: () => selectTab('evenements'),
+                },
+                {
+                  label: 'Notifications non lues',
+                  value: unreadCount,
+                  detail: 'Alertes & vie communautaire',
+                  icon: <Bell className="w-4 h-4" />,
+                  onClick: () => selectTab('notifications'),
+                },
+                {
+                  label: 'Messages non lus',
+                  value: unreadChatCount,
+                  detail: 'Conversations privées',
+                  icon: <MessageCircle className="w-4 h-4" />,
+                  onClick: () => selectTab('messages'),
+                },
+              ]}
+            />
+
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <div className="xl:col-span-7 space-y-6">
+                <WorkspaceSectionCard
+                  title="Actualités de la communauté"
+                  subtitle="Dernières communications officielles publiées"
+                  action={
+                    <Link
+                      to="/actualites"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#1B4332] dark:text-[#E6C978] hover:underline whitespace-nowrap"
+                    >
+                      Tout voir
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  }
+                >
+                  {recentNews.length === 0 ? (
+                    <WorkspaceEmptyState
+                      icon={<Newspaper className="w-5 h-5" />}
+                      title="Aucune actualité récente"
+                      description="Les prochaines nouvelles de MUNE NDAHU MAHANG apparaîtront ici dès leur publication."
+                    />
+                  ) : (
+                    <div className="divide-y divide-[var(--ws-border)]">
+                      {recentNews.map((item) => (
+                        <article key={item.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1">
+                          <div className="flex items-center justify-between gap-3">
+                            <h4 className="font-serif text-base font-semibold text-[var(--ws-text)] leading-snug">
+                              {item.title}
+                            </h4>
+                            <span className="text-[11px] text-[var(--ws-text-subtle)] tabular-nums shrink-0">
+                              {formatGabonDateTime(item.published_at || item.created_at)}
+                            </span>
+                          </div>
+                          {item.subtitle && (
+                            <p className="text-xs text-[var(--ws-text-muted)] line-clamp-2">
+                              {item.subtitle}
+                            </p>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </WorkspaceSectionCard>
+
+                <WorkspaceSectionCard
+                  title="Publications récentes"
+                  subtitle="Textes et repères culturels validés par le temple"
+                  action={
+                    <Link
+                      to="/publications"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#1B4332] dark:text-[#E6C978] hover:underline whitespace-nowrap"
+                    >
+                      Médiathèque
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  }
+                >
+                  {recentPublications.length === 0 ? (
+                    <WorkspaceEmptyState
+                      icon={<BookOpen className="w-5 h-5" />}
+                      title="Aucune publication disponible"
+                      description="Les textes institutionnels et enseignements validés seront listés ici."
+                    />
+                  ) : (
+                    <div className="divide-y divide-[var(--ws-border)]">
+                      {recentPublications.map((pub) => (
+                        <article key={pub.id} className="py-3 first:pt-0 last:pb-0 space-y-0.5">
+                          <h4 className="text-sm font-semibold text-[var(--ws-text)]">
+                            {pub.title}
+                          </h4>
+                          <p className="text-xs text-[var(--ws-text-muted)] line-clamp-2">
+                            {pub.subtitle || pub.body}
+                          </p>
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </WorkspaceSectionCard>
               </div>
 
-              <div className="bg-[#EFECE4] dark:bg-[#161B16] border border-[#DFDAD0] dark:border-[#2C3F33] rounded-xl p-5 flex items-start gap-3 text-xs text-[#5C4033] dark:text-[#C9C2B2]">
-                <Lock className="w-4 h-4 text-[#1B4332] dark:text-[#A68438] shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                    Séparation stricte entre Espace Membre et Espace Patient
-                  </p>
-                  <p className="mt-1 leading-relaxed">
-                    Vos données générales de membre sont séparées de tout dossier de consultation.
-                    Les demandes de consultation et tarifs en FCFA restent soumis à validation de
-                    Papa Eli.
+              <div className="xl:col-span-5 space-y-6">
+                <WorkspaceSectionCard
+                  title="Prochains événements"
+                  subtitle="Rencontres et rassemblements à Ntoum"
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => selectTab('evenements')}
+                      className="text-xs font-medium text-[#1B4332] dark:text-[#E6C978] hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Gérer
+                    </button>
+                  }
+                >
+                  {events.length === 0 ? (
+                    <WorkspaceEmptyState
+                      icon={<Calendar className="w-5 h-5" />}
+                      title="Aucun événement programmé"
+                      description="Les prochaines dates officielles apparaîtront ici."
+                    />
+                  ) : (
+                    <div className="divide-y divide-[var(--ws-border)]">
+                      {events.slice(0, 4).map((ev) => {
+                        const isRegistered = registrations.some((r) => r.event_id === ev.id);
+                        return (
+                          <div key={ev.id} className="py-3 first:pt-0 last:pb-0 space-y-1">
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-sm font-semibold text-[var(--ws-text)] leading-snug">
+                                {ev.title}
+                              </p>
+                              {isRegistered && (
+                                <WorkspaceStatusText tone="success" label="Inscrit" />
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--ws-text-subtle)] tabular-nums">
+                              {formatGabonDateTime(ev.event_date)} · {ev.location}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </WorkspaceSectionCard>
+
+                <WorkspaceSectionCard title="Synthèse de votre fiche">
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+                    <div>
+                      <dt className="text-[var(--ws-text-subtle)]">Nom complet</dt>
+                      <dd className="font-medium text-[var(--ws-text)] mt-0.5">
+                        {profile.full_name || 'À compléter'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--ws-text-subtle)]">Téléphone</dt>
+                      <dd className="font-medium text-[var(--ws-text)] mt-0.5 tabular-nums">
+                        {profile.phone || 'Non renseigné'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--ws-text-subtle)]">Localisation</dt>
+                      <dd className="font-medium text-[var(--ws-text)] mt-0.5">
+                        {[profile.city, profile.country].filter(Boolean).join(', ') ||
+                          'Non renseigné'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[var(--ws-text-subtle)]">Inscrit le</dt>
+                      <dd className="font-medium text-[var(--ws-text)] mt-0.5 tabular-nums">
+                        {formatGabonDateTime(profile.created_at)}
+                      </dd>
+                    </div>
+                  </dl>
+                </WorkspaceSectionCard>
+
+                <PWAInstallButton variant="card" />
+
+                <div className="p-4 rounded-xl bg-[var(--ws-surface-muted)] border border-[var(--ws-border)] flex items-start gap-3 text-xs text-[var(--ws-text-muted)]">
+                  <Lock className="w-4 h-4 text-[#1B4332] dark:text-[#E6C978] shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <strong className="text-[var(--ws-text)]">Confidentialité :</strong> vos
+                    informations communautaires restent strictement séparées de tout dossier
+                    d’accompagnement individuel.
                   </p>
                 </div>
               </div>
             </div>
-          )}
+          </div>
+        )}
 
           {activeTab === 'profil' && (
             <div className="space-y-6">
@@ -1251,8 +1356,7 @@ export const MemberSpacePage: React.FC = () => {
               </div>
             </form>
           )}
-        </div>
-      </div>
-    </div>
+        </motion.div>
+    </WorkspaceShell>
   );
 };
