@@ -50,6 +50,7 @@ import {
   UserCheck,
   UserCog,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { CitragLogo } from '../components/CitragMedia';
@@ -68,6 +69,7 @@ import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { PatientRequestsAdminPanel } from '../components/admin/PatientRequestsAdminPanel';
 import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
 import { UserDeletionModal } from '../components/admin/UserDeletionModal';
+import { FinanceWorkspace } from '../components/finance/FinanceWorkspace';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { MessagingSupervisionSection } from '../components/messaging/MessagingSupervisionSection';
 import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
@@ -153,6 +155,7 @@ const VALID_ADMIN_SECTIONS = [
   'support',
   'notifications',
   'tasks',
+  'finance',
   'site_sections',
   'reports',
   'audit',
@@ -1464,6 +1467,12 @@ export const AdminDashboardPage: React.FC = () => {
       icon: <CheckSquare className="w-4 h-4 shrink-0" />,
       group: 'Opérations',
       count: openTasksCount || undefined,
+    },
+    {
+      id: 'finance',
+      label: 'Gestion financière & Cotisations',
+      icon: <Wallet className="w-4 h-4 shrink-0" />,
+      group: 'Opérations',
     },
     {
       id: 'reports',
@@ -3217,6 +3226,11 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+            )}
+
+            {/* GESTION FINANCIÈRE & COTISATIONS */}
+            {activeSection === 'finance' && (
+              <FinanceWorkspace mode={roles.includes('administrator') ? 'admin' : 'readonly'} />
             )}
 
             {/* 15. JOURNAL D'AUDIT & ERREURS */}

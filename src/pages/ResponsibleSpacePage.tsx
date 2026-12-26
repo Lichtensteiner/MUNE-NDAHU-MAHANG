@@ -16,7 +16,9 @@ import {
   User,
   Users,
   Video,
+  Wallet,
 } from 'lucide-react';
+import { FinanceWorkspace } from '../components/finance/FinanceWorkspace';
 import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
@@ -48,6 +50,7 @@ type SpiritualTab =
   | 'agenda'
   | 'accompagnement'
   | 'consultations'
+  | 'finance'
   | 'governance'
   | 'messages'
   | 'notifications'
@@ -72,6 +75,7 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
       requestedTab === 'agenda' ||
       requestedTab === 'accompagnement' ||
       requestedTab === 'consultations' ||
+      requestedTab === 'finance' ||
       requestedTab === 'governance' ||
       requestedTab === 'messages' ||
       requestedTab === 'notifications' ||
@@ -133,6 +137,7 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
     agenda: { title: 'Agenda & rappels', breadcrumb: 'Accompagnement' },
     accompagnement: { title: 'Demandes & suivi', breadcrumb: 'Accompagnement' },
     consultations: { title: 'Consultations en ligne', breadcrumb: 'Accompagnement' },
+    finance: { title: 'Rapports financiers', breadcrumb: 'Gouvernance' },
     governance: { title: 'Utilisateurs, rôles & audit', breadcrumb: 'Gouvernance' },
     messages: { title: 'Messages', breadcrumb: 'Échanges' },
     notifications: { title: 'Notifications de direction', breadcrumb: 'Échanges' },
@@ -145,6 +150,7 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
     { id: 'accompagnement', label: 'Demandes & suivi', icon: <HeartHandshake className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
     { id: 'agenda', label: 'Agenda et rappels', icon: <CalendarDays className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
     { id: 'consultations', label: 'Consultations en ligne', icon: <Video className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
+    { id: 'finance', label: 'Rapports financiers', icon: <Wallet className="w-[18px] h-[18px]" />, group: 'Gouvernance' },
     { id: 'governance', label: 'Utilisateurs, rôles & audit', icon: <Users className="w-[18px] h-[18px]" />, group: 'Gouvernance' },
     { id: 'messages', label: 'Messages', icon: <MessageCircle className="w-[18px] h-[18px]" />, group: 'Gouvernance', badge: unreadChat },
     { id: 'notifications', label: 'Notifications', icon: <Bell className="w-[18px] h-[18px]" />, group: 'Gouvernance', badge: unreadNotifCount },
@@ -344,6 +350,8 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
           initialAppointmentId={selectedVideoAppointmentId}
         />
       )}
+
+      {tab === 'finance' && <FinanceWorkspace mode="readonly" />}
 
       {tab === 'governance' && (
         <DirectionGovernancePanel members={members} onRefreshMembers={loadAll} />

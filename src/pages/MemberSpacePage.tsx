@@ -22,9 +22,11 @@ import {
   Settings,
   ShieldCheck,
   User as UserIcon,
+  Wallet,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { normalizeLanguageCode } from '../i18n/config';
+import { MemberDuesPanel } from '../components/finance/MemberDuesPanel';
 import { LanguageSelector } from '../components/LanguageSelector';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
@@ -90,6 +92,7 @@ import { formatGabonDateTime } from '../utils/formatters';
 
 type MemberTab =
   | 'apercu'
+  | 'cotisations'
   | 'profil'
   | 'messages'
   | 'securite'
@@ -102,6 +105,7 @@ type MemberTab =
 
 const TAB_LIST: { id: MemberTab; label: string; icon: React.ReactNode }[] = [
   { id: 'apercu', label: 'Tableau de bord', icon: <LayoutDashboard className="w-4 h-4" /> },
+  { id: 'cotisations', label: 'Mes cotisations', icon: <Wallet className="w-4 h-4" /> },
   { id: 'messages', label: 'Messages', icon: <MessageCircle className="w-4 h-4" /> },
   { id: 'profil', label: 'Ma fiche personnelle', icon: <UserIcon className="w-4 h-4" /> },
   { id: 'securite', label: 'Sécurité & mot de passe', icon: <KeyRound className="w-4 h-4" /> },
@@ -450,6 +454,7 @@ export const MemberSpacePage: React.FC = () => {
 
   const navItems: WorkspaceNavItem[] = [
     { id: 'apercu', label: 'Tableau de bord', icon: <LayoutDashboard className="w-[18px] h-[18px]" />, group: 'Communauté' },
+    { id: 'cotisations', label: 'Mes cotisations', icon: <Wallet className="w-[18px] h-[18px]" />, group: 'Communauté' },
     { id: 'evenements', label: 'Événements', icon: <Calendar className="w-[18px] h-[18px]" />, group: 'Communauté', badge: events.length > 0 ? events.length : undefined, badgeTone: 'neutral' },
     { id: 'messages', label: 'Messages', icon: <MessageCircle className="w-[18px] h-[18px]" />, group: 'Communauté', badge: unreadChatCount },
     { id: 'notifications', label: 'Notifications', icon: <Bell className="w-[18px] h-[18px]" />, group: 'Communauté', badge: unreadCount },
@@ -1219,6 +1224,8 @@ export const MemberSpacePage: React.FC = () => {
               )}
             </div>
           )}
+
+          {activeTab === 'cotisations' && <MemberDuesPanel />}
 
           {activeTab === 'messages' && (
             <MessagingWorkspace

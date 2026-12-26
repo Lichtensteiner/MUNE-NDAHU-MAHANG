@@ -1,0 +1,531 @@
+import { supabase } from './supabaseClient';
+import {
+  DEFAULT_FINANCE_SETTINGS,
+  generateIdempotencyKey,
+} from '../utils/financeCalculations';
+import type {
+  DuesAllocationInput,
+  DuesPaymentMethod,
+  ExpenseCategory,
+  FinanceAuditLog,
+  FinanceDuesAllocation,
+  FinanceDuesPayment,
+  FinanceEvent,
+  FinanceEventContribution,
+  FinanceEventStatus,
+  FinanceExpense,
+  FinanceMemberRef,
+  FinanceMonthlyClosing,
+  FinanceSettings,
+  FinanceWorkspaceBundle,
+} from '../types/finance';
+
+const MISSING_SCHEMA_CODES = new Set(['PGRST205', 'PGRST202', '42P01', '42883']);
+
+export function isFinanceMigrationPendingError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  if (e.code && MISSING_SCHEMA_CODES.has(e.code)) return true;
+  const msg = (e.message ?? '').toLowerCase();
+  return (
+    msg.includes('finance_dues_payments') ||
+    msg.includes('finance_settings') ||
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist')
+  );
+}
+
+export function translateFinanceError(err: unknown): string {
+  if (isFinanceMigrationPendingError(err)) {
+    return 'La migration SQL financière (202701030001_financial_management_and_treasury.sql) n’est pas encore exécutée sur Supabase.';
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (/42501|accès refusé|permission denied/i.test(msg)) {
+    return 'Accès refusé : cette opération est réservée exclusivement au rôle Administrateur.';
+  }
+  if (/duplicate|unique|idempotency/i.test(msg)) {
+    return 'Opération déjà enregistrée : doublon bloqué automatiquement.';
+  }
+  if (/network|failed to fetch/i.test(msg)) {
+    return 'Erreur réseau. Vérifiez votre connexion avant de réessayer.';
+  }
+  return msg || 'Une erreur financière est survenue.';
+}
+
+const EMPTY_BUNDLE: FinanceWorkspaceBundle = {
+  migrationPending: true,
+  settings: DEFAULT_FINANCE_SETTINGS,
+  members: [],
+  payments: [],
+  allocations: [],
+  closings: [],
+  events: [],
+  eventContributions: [],
+  expenses: [],
+  auditLogs: [],
+  templeEvents: [],
+};
+
+/**
+ * Charge l'ensemble des données financières réelles pour Administrateur (lecture/écriture)
+ * ou Responsable spirituel (lecture seule via RLS).
+ */
+export async function fetchFinanceWorkspaceBundle(): Promise<FinanceWorkspaceBundle> {
+  if (!supabase) return EMPTY_BUNDLE;
+
+  const [
+    settingsRes,
+    membersRes,
+    paymentsRes,
+    allocationsRes,
+    closingsRes,
+    eventsRes,
+    contribRes,
+    expensesRes,
+    auditRes,
+    templeEventsRes,
+  ] = await Promise.all([
+    supabase.from('finance_settings').select('*').eq('id', 1).maybeSingle(),
+    supabase
+      .from('profiles')
+      .select('id, full_name, email, member_number, account_status, created_at')
+      .order('created_at', { ascending: true }),
+    supabase
+      .from('finance_dues_payments')
+      .select('*')
+      .order('payment_date', { ascending: false })
+      .order('created_at', { ascending: false }),
+    supabase.from('finance_dues_allocations').select('*'),
+    supabase
+      .from('finance_monthly_closings')
+      .select('*')
+      .order('period_year', { ascending: false })
+      .order('period_month', { ascending: false }),
+    supabase
+      .from('finance_events')
+      .select('*')
+      .order('event_date', { ascending: false }),
+    supabase
+      .from('finance_event_contributions')
+      .select('*')
+      .order('contribution_date', { ascending: false }),
+    supabase
+      .from('finance_expenses')
+      .select('*')
+      .order('expense_date', { ascending: false })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('finance_audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(200),
+    supabase
+      .from('temple_events')
+      .select('id, title, event_date')
+      .order('event_date', { ascending: false }),
+  ]);
+
+  if (
+    settingsRes.error && isFinanceMigrationPendingError(settingsRes.error)
+  ) {
+    return {
+      ...EMPTY_BUNDLE,
+      members: (membersRes.data ?? []) as FinanceMemberRef[],
+      templeEvents: (templeEventsRes.data ?? []) as { id: string; title: string; event_date: string }[],
+    };
+  }
+
+  // Fallback si la colonne member_number n'est pas présente sur une base plus ancienne
+  let members: FinanceMemberRef[] = [];
+  if (membersRes.error && /member_number/i.test(membersRes.error.message)) {
+    const fallback = await supabase
+      .from('profiles')
+      .select('id, full_name, email, account_status, created_at')
+      .order('created_at', { ascending: true });
+    members = (fallback.data ?? []).map((m) => ({
+      ...m,
+      member_number: null,
+    })) as FinanceMemberRef[];
+  } else {
+    members = (membersRes.data ?? []) as FinanceMemberRef[];
+  }
+
+  return {
+    migrationPending: false,
+    settings: (settingsRes.data as FinanceSettings | null) ?? DEFAULT_FINANCE_SETTINGS,
+    members,
+    payments: (paymentsRes.data ?? []) as FinanceDuesPayment[],
+    allocations: (allocationsRes.data ?? []) as FinanceDuesAllocation[],
+    closings: (closingsRes.data ?? []) as FinanceMonthlyClosing[],
+    events: (eventsRes.data ?? []) as FinanceEvent[],
+    eventContributions: (contribRes.data ?? []) as FinanceEventContribution[],
+    expenses: (expensesRes.data ?? []) as FinanceExpense[],
+    auditLogs: (auditRes.data ?? []) as FinanceAuditLog[],
+    templeEvents: (templeEventsRes.data ?? []) as { id: string; title: string; event_date: string }[],
+  };
+}
+
+/**
+ * Charge strictement les cotisations personnelles du membre connecté (isolation RLS par member_id = auth.uid()).
+ */
+export async function fetchMyMemberFinanceData(userId: string): Promise<{
+  migrationPending: boolean;
+  settings: FinanceSettings;
+  payments: FinanceDuesPayment[];
+  allocations: FinanceDuesAllocation[];
+}> {
+  if (!supabase || !userId) {
+    return {
+      migrationPending: true,
+      settings: DEFAULT_FINANCE_SETTINGS,
+      payments: [],
+      allocations: [],
+    };
+  }
+
+  const [settingsRes, paymentsRes, allocsRes] = await Promise.all([
+    supabase.from('finance_settings').select('*').eq('id', 1).maybeSingle(),
+    supabase
+      .from('finance_dues_payments')
+      .select('*')
+      .eq('member_id', userId)
+      .order('payment_date', { ascending: false }),
+    supabase
+      .from('finance_dues_allocations')
+      .select('*')
+      .eq('member_id', userId),
+  ]);
+
+  if (paymentsRes.error && isFinanceMigrationPendingError(paymentsRes.error)) {
+    return {
+      migrationPending: true,
+      settings: DEFAULT_FINANCE_SETTINGS,
+      payments: [],
+      allocations: [],
+    };
+  }
+
+  return {
+    migrationPending: false,
+    settings: (settingsRes.data as FinanceSettings | null) ?? DEFAULT_FINANCE_SETTINGS,
+    payments: (paymentsRes.data ?? []) as FinanceDuesPayment[],
+    allocations: (allocsRes.data ?? []) as FinanceDuesAllocation[],
+  };
+}
+
+/**
+ * Enregistre un versement (simple, partiel, multi-mois ou régularisation) via RPC atomique.
+ */
+export async function recordDuesPayment(input: {
+  idempotencyKey?: string;
+  memberId: string;
+  totalAmountFcfa: number;
+  paymentDate: string;
+  paymentMethod: DuesPaymentMethod;
+  recipientNumber?: string | null;
+  transactionReference?: string;
+  proofPath?: string | null;
+  observation?: string;
+  allocations: DuesAllocationInput[];
+  markVerified?: boolean;
+}): Promise<{ id: string; receiptNumber: string; recordedAfterClosing: boolean; duplicate: boolean }> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+
+  const key = input.idempotencyKey ?? generateIdempotencyKey('cot');
+  const { data, error } = await supabase.rpc('record_finance_dues_payment', {
+    _idempotency_key: key,
+    _member_id: input.memberId,
+    _total_amount_fcfa: Math.round(input.totalAmountFcfa),
+    _payment_date: input.paymentDate,
+    _payment_method: input.paymentMethod,
+    _recipient_number: input.recipientNumber?.trim() || null,
+    _transaction_reference: input.transactionReference?.trim() || null,
+    _proof_path: input.proofPath?.trim() || null,
+    _observation: input.observation?.trim() || null,
+    _allocations: input.allocations.map((a) => ({
+      period_year: a.period_year,
+      period_month: a.period_month,
+      amount_fcfa: Math.round(a.amount_fcfa),
+    })),
+    _mark_verified: Boolean(input.markVerified),
+  });
+
+  if (error) throw new Error(translateFinanceError(error));
+  const payload = (data ?? {}) as {
+    id: string;
+    receipt_number: string;
+    recorded_after_closing?: boolean;
+    duplicate?: boolean;
+  };
+  return {
+    id: payload.id,
+    receiptNumber: payload.receipt_number,
+    recordedAfterClosing: Boolean(payload.recorded_after_closing),
+    duplicate: Boolean(payload.duplicate),
+  };
+}
+
+export async function verifyDuesPayment(
+  paymentId: string,
+  decision: 'verified' | 'rejected',
+  note?: string
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('verify_finance_dues_payment', {
+    _payment_id: paymentId,
+    _decision: decision,
+    _note: note?.trim() || null,
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}
+
+export async function voidDuesPayment(paymentId: string, reason: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('void_finance_dues_payment', {
+    _payment_id: paymentId,
+    _reason: reason.trim(),
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}
+
+export async function correctDuesPayment(input: {
+  paymentId: string;
+  paymentDate: string;
+  paymentMethod: DuesPaymentMethod;
+  transactionReference?: string;
+  observation?: string;
+  reason: string;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('correct_finance_dues_payment', {
+    _payment_id: input.paymentId,
+    _payment_date: input.paymentDate,
+    _payment_method: input.paymentMethod,
+    _transaction_reference: input.transactionReference?.trim() || null,
+    _observation: input.observation?.trim() || null,
+    _reason: input.reason.trim(),
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}
+
+export async function closeFinanceMonth(input: {
+  year: number;
+  month: number;
+  notes?: string;
+  snapshotJson: Record<string, unknown>;
+}): Promise<{ id: string }> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { data, error } = await supabase.rpc('close_finance_month', {
+    _period_year: input.year,
+    _period_month: input.month,
+    _notes: input.notes?.trim() || null,
+    _snapshot_json: input.snapshotJson,
+  });
+  if (error) throw new Error(translateFinanceError(error));
+  return { id: String((data as { id?: string })?.id ?? '') };
+}
+
+export async function reopenFinanceMonth(closingId: string, reason: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('reopen_finance_month', {
+    _closing_id: closingId,
+    _reason: reason.trim(),
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}
+
+const ALLOWED_RECEIPT_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+export async function uploadFinanceReceipt(file: File): Promise<string> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  if (!ALLOWED_RECEIPT_TYPES.has(file.type)) {
+    throw new Error('Format de justificatif non autorisé (PDF, JPEG, PNG ou WEBP uniquement).');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Le justificatif dépasse la limite autorisée de 10 Mo.');
+  }
+  const safeExt = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '').toLowerCase() || 'pdf';
+  const path = `${new Date().getUTCFullYear()}/${generateIdempotencyKey('rec')}.${safeExt}`;
+  const { error } = await supabase.storage
+    .from('finance-receipts')
+    .upload(path, file, { contentType: file.type, upsert: false });
+  if (error) throw new Error(translateFinanceError(error));
+  return path;
+}
+
+export async function createFinanceReceiptSignedUrl(path: string): Promise<string | null> {
+  if (!supabase || !path) return null;
+  const { data, error } = await supabase.storage
+    .from('finance-receipts')
+    .createSignedUrl(path, 120);
+  if (error || !data?.signedUrl) return null;
+  return data.signedUrl;
+}
+
+export async function recordFinanceExpense(input: {
+  idempotencyKey?: string;
+  title: string;
+  category: ExpenseCategory;
+  amountFcfa: number;
+  expenseDate: string;
+  beneficiary?: string;
+  description?: string;
+  receiptPath?: string | null;
+  financeEventId?: string | null;
+}): Promise<{ id: string; referenceNumber: string; duplicate: boolean }> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { data, error } = await supabase.rpc('record_finance_expense', {
+    _idempotency_key: input.idempotencyKey ?? generateIdempotencyKey('dep'),
+    _title: input.title.trim(),
+    _category: input.category,
+    _amount_fcfa: Math.round(input.amountFcfa),
+    _expense_date: input.expenseDate,
+    _beneficiary: input.beneficiary?.trim() || null,
+    _description: input.description?.trim() || '',
+    _receipt_path: input.receiptPath || null,
+    _finance_event_id: input.financeEventId || null,
+  });
+  if (error) throw new Error(translateFinanceError(error));
+  const payload = (data ?? {}) as { id: string; reference_number: string; duplicate?: boolean };
+  return {
+    id: payload.id,
+    referenceNumber: payload.reference_number,
+    duplicate: Boolean(payload.duplicate),
+  };
+}
+
+export async function correctFinanceExpense(input: {
+  expenseId: string;
+  title: string;
+  category: ExpenseCategory;
+  expenseDate: string;
+  beneficiary?: string;
+  description?: string;
+  reason: string;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('correct_finance_expense', {
+    _expense_id: input.expenseId,
+    _title: input.title.trim(),
+    _category: input.category,
+    _expense_date: input.expenseDate,
+    _beneficiary: input.beneficiary?.trim() || null,
+    _description: input.description?.trim() || '',
+    _reason: input.reason.trim(),
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}
+
+export async function voidFinanceExpense(expenseId: string, reason: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('void_finance_expense', {
+    _expense_id: expenseId,
+    _reason: reason.trim(),
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}
+
+export async function saveFinanceEvent(input: {
+  id?: string;
+  actorId: string;
+  templeEventId?: string | null;
+  title: string;
+  description: string;
+  eventDate: string;
+  budgetFcfa: number;
+  status: FinanceEventStatus;
+}): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  if (input.id) {
+    const { error } = await supabase
+      .from('finance_events')
+      .update({
+        temple_event_id: input.templeEventId || null,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        event_date: input.eventDate,
+        budget_fcfa: Math.max(0, Math.round(input.budgetFcfa)),
+        status: input.status,
+        updated_by: input.actorId,
+      })
+      .eq('id', input.id);
+    if (error) throw new Error(translateFinanceError(error));
+  } else {
+    const { error } = await supabase.from('finance_events').insert({
+      temple_event_id: input.templeEventId || null,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      event_date: input.eventDate,
+      budget_fcfa: Math.max(0, Math.round(input.budgetFcfa)),
+      status: input.status,
+      created_by: input.actorId,
+    });
+    if (error) throw new Error(translateFinanceError(error));
+  }
+}
+
+export async function recordEventContribution(input: {
+  idempotencyKey?: string;
+  financeEventId: string;
+  memberId?: string | null;
+  contributorName: string;
+  amountFcfa: number;
+  contributionDate: string;
+  paymentMethod: DuesPaymentMethod;
+  recipientNumber?: string | null;
+  transactionReference?: string;
+  proofPath?: string | null;
+  observation?: string;
+  markVerified?: boolean;
+}): Promise<{ id: string; referenceNumber: string; duplicate: boolean }> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { data, error } = await supabase.rpc('record_finance_event_contribution', {
+    _idempotency_key: input.idempotencyKey ?? generateIdempotencyKey('evt'),
+    _finance_event_id: input.financeEventId,
+    _member_id: input.memberId || null,
+    _contributor_name: input.contributorName.trim(),
+    _amount_fcfa: Math.round(input.amountFcfa),
+    _contribution_date: input.contributionDate,
+    _payment_method: input.paymentMethod,
+    _recipient_number: input.recipientNumber?.trim() || null,
+    _transaction_reference: input.transactionReference?.trim() || null,
+    _proof_path: input.proofPath?.trim() || null,
+    _observation: input.observation?.trim() || null,
+    _mark_verified: Boolean(input.markVerified),
+  });
+  if (error) throw new Error(translateFinanceError(error));
+  const payload = (data ?? {}) as { id: string; reference_number: string; duplicate?: boolean };
+  return {
+    id: payload.id,
+    referenceNumber: payload.reference_number,
+    duplicate: Boolean(payload.duplicate),
+  };
+}
+
+export async function verifyEventContribution(
+  contributionId: string,
+  decision: 'verified' | 'rejected',
+  note?: string
+): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('verify_finance_event_contribution', {
+    _contribution_id: contributionId,
+    _decision: decision,
+    _note: note?.trim() || null,
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}
+
+export async function voidEventContribution(contributionId: string, reason: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  const { error } = await supabase.rpc('void_finance_event_contribution', {
+    _contribution_id: contributionId,
+    _reason: reason.trim(),
+  });
+  if (error) throw new Error(translateFinanceError(error));
+}

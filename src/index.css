@@ -353,3 +353,22 @@
   }
 }
 
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .finance-print-root,
+  .finance-print-root * {
+    visibility: visible;
+  }
+  .finance-print-root {
+    position: absolute;
+    inset: 0;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #FFFFFF !important;
+    color: #111411 !important;
+    max-width: 100% !important;
+  }
+}
