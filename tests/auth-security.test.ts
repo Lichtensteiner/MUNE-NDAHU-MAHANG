@@ -104,6 +104,8 @@ import {
   computeMessageDeliveryStatus,
   filterConversationsList,
   mergeMessageIdempotent,
+  translateDirectConversationError,
+  validateDirectMessageTarget,
   validateMessagingAttachment,
 } from '../src/services/messagingService';
 import {
@@ -3318,7 +3320,71 @@ function runTests() {
     'RichTextEditor doit assainir la prop value avant toute écriture dans innerHTML'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION, DIRECT CALLS, EXCEPTIONAL DIRECTION GOVERNANCE, INSTITUTIONAL GALLERY/COMMENTS FIX & REALTIME PRESENCE/AUDIT HARDENING TESTS PASSED (41/41)');
+  // 42. Clic sur un utilisateur en ligne -> conversation privée directe (zéro doublon, sécurité stricte)
+  const uuidA = '11111111-1111-4111-8111-111111111111';
+  const uuidB = '22222222-2222-4222-8222-222222222222';
+  assert.equal(validateDirectMessageTarget('', uuidB).ok, false);
+  assert.equal(validateDirectMessageTarget(uuidA, 'invalid').ok, false);
+  assert.equal(validateDirectMessageTarget(uuidA, uuidA).ok, false);
+  assert.match(
+    validateDirectMessageTarget(uuidA, uuidA).ok
+      ? ''
+      : (validateDirectMessageTarget(uuidA, uuidA) as { ok: false; reason: string }).reason,
+    /propre compte/
+  );
+  assert.deepEqual(validateDirectMessageTarget(uuidA, uuidB), { ok: true });
+
+  assert.match(
+    translateDirectConversationError(new Error('un blocage est actif')),
+    /blocage/
+  );
+  assert.match(
+    translateDirectConversationError({ code: '42501', message: 'permission denied' }),
+    /autorisation/
+  );
+  assert.match(
+    translateDirectConversationError({ code: 'PGRST202', message: 'function does not exist' }),
+    /migration SQL/
+  );
+  assert.match(
+    translateDirectConversationError(new Error('Failed to fetch')),
+    /Erreur réseau/
+  );
+
+  const onlinePanelSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/presence/OnlineUsersPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    onlinePanelSrc.includes('inFlightUserRef') &&
+      onlinePanelSrc.includes('getOrCreateDirectConversation') &&
+      onlinePanelSrc.includes('validateDirectMessageTarget') &&
+      onlinePanelSrc.includes('Envoyer un message') &&
+      onlinePanelSrc.includes('onOpenConversation && !isSelf'),
+    'OnlineUsersPanel doit empêcher l’auto-conversation, les doubles clics rapides et réutiliser getOrCreateDirectConversation'
+  );
+
+  assert.ok(
+    messagingWsPresenceSrc.includes('initialConversationId') &&
+      messagingWsPresenceSrc.includes('onInitialConversationHandled') &&
+      messagingWsPresenceSrc.includes('Conversation introuvable ou accès refusé.'),
+    'MessagingWorkspace doit ouvrir initialConversationId uniquement si la conversation appartient au compte connecté'
+  );
+
+  for (const hostPage of [
+    'src/pages/AdminDashboardPage.tsx',
+    'src/pages/MemberSpacePage.tsx',
+    'src/pages/ResponsibleSpacePage.tsx',
+    'src/pages/EditorSpacePage.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(rootDir, hostPage), 'utf8');
+    assert.ok(
+      src.includes('onOpenConversation={') && src.includes('initialConversationId={pendingConversationId}'),
+      `${hostPage} doit relier OnlineUsersPanel à MessagingWorkspace via pendingConversationId`
+    );
+  }
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION, DIRECT CALLS, EXCEPTIONAL DIRECTION GOVERNANCE, INSTITUTIONAL GALLERY/COMMENTS FIX, REALTIME PRESENCE/AUDIT HARDENING & ONLINE USER DIRECT MESSAGING TESTS PASSED (42/42)');
 }
 
 runTests();

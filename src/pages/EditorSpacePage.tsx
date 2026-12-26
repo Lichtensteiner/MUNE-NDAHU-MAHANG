@@ -83,6 +83,7 @@ export const EditorSpacePage: React.FC = () => {
   const [comments, setComments] = useState<PostComment[]>([]);
   const [commentsRestricted, setCommentsRestricted] = useState(false);
   const [unreadChat, setUnreadChat] = useState(0);
+  const [pendingConversationId, setPendingConversationId] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | EditorialValidationStatus>('all');
@@ -398,7 +399,13 @@ export const EditorSpacePage: React.FC = () => {
             </WorkspaceSectionCard>
           </div>
 
-          <OnlineUsersPanel title="Utilisateurs en ligne" />
+          <OnlineUsersPanel
+            title="Utilisateurs en ligne"
+            onOpenConversation={(conversationId) => {
+              setPendingConversationId(conversationId);
+              setTab('messages');
+            }}
+          />
         </div>
       )}
 
@@ -709,7 +716,13 @@ export const EditorSpacePage: React.FC = () => {
         </div>
       )}
 
-      {tab === 'messages' && <MessagingWorkspace />}
+      {tab === 'messages' && (
+        <MessagingWorkspace
+          onUnreadCountChange={setUnreadChat}
+          initialConversationId={pendingConversationId}
+          onInitialConversationHandled={() => setPendingConversationId(null)}
+        />
+      )}
 
       {tab === 'notifications' && (
         <WorkspaceSectionCard title="Notifications éditoriales">

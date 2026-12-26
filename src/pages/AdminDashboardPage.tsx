@@ -481,6 +481,7 @@ export const AdminDashboardPage: React.FC = () => {
   // Badges dynamiques barre latérale
   const [unreadCommunityNotifCount, setUnreadCommunityNotifCount] = useState(0);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [pendingConversationId, setPendingConversationId] = useState<string | null>(null);
 
   // Notifications & Support
   const [notifRole, setNotifRole] = useState<Exclude<AppRole, 'visitor'>>('member');
@@ -2463,7 +2464,13 @@ export const AdminDashboardPage: React.FC = () => {
                   analytics={analytics}
                   onNavigate={navigateToSection}
                 />
-                <OnlineUsersPanel title="Utilisateurs en ligne" />
+                <OnlineUsersPanel
+                  title="Utilisateurs en ligne"
+                  onOpenConversation={(conversationId) => {
+                    setPendingConversationId(conversationId);
+                    navigateToSection('messages');
+                  }}
+                />
               </div>
             )}
 
@@ -3331,6 +3338,8 @@ export const AdminDashboardPage: React.FC = () => {
                   heading="Messages"
                   allowPermanentDelete={roles.includes('administrator')}
                   onUnreadCountChange={setUnreadChatCount}
+                  initialConversationId={pendingConversationId}
+                  onInitialConversationHandled={() => setPendingConversationId(null)}
                   heightClassName="h-[calc(100dvh-15rem)] min-h-[540px] max-h-[820px]"
                 />
               </div>

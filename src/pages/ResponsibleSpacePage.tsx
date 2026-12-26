@@ -92,6 +92,7 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
     events: 0,
   });
   const [unreadChat, setUnreadChat] = useState(0);
+  const [pendingConversationId, setPendingConversationId] = useState<string | null>(null);
   const [migrationPending, setMigrationPending] = useState(false);
 
   const loadAll = useCallback(async () => {
@@ -307,7 +308,13 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
             </Link>
           </div>
 
-          <OnlineUsersPanel title="Utilisateurs en ligne" />
+          <OnlineUsersPanel
+            title="Utilisateurs en ligne"
+            onOpenConversation={(conversationId) => {
+              setPendingConversationId(conversationId);
+              setTab('messages');
+            }}
+          />
         </div>
       )}
 
@@ -342,7 +349,13 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
         <DirectionGovernancePanel members={members} onRefreshMembers={loadAll} />
       )}
 
-      {tab === 'messages' && <MessagingWorkspace />}
+      {tab === 'messages' && (
+        <MessagingWorkspace
+          onUnreadCountChange={setUnreadChat}
+          initialConversationId={pendingConversationId}
+          onInitialConversationHandled={() => setPendingConversationId(null)}
+        />
+      )}
 
       {tab === 'notifications' && (
         <WorkspaceSectionCard title="Notifications de direction">

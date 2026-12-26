@@ -176,6 +176,7 @@ export const MemberSpacePage: React.FC = () => {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [communityNotifs, setCommunityNotifs] = useState<CommunityUserNotification[]>([]);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [pendingConversationId, setPendingConversationId] = useState<string | null>(null);
   const [recentNews, setRecentNews] = useState<SiteContentItem[]>([]);
   const [recentPublications, setRecentPublications] = useState<SiteContentItem[]>([]);
   const [events, setEvents] = useState<TempleEvent[]>([]);
@@ -702,7 +703,13 @@ export const MemberSpacePage: React.FC = () => {
               </div>
 
               <div className="xl:col-span-5 space-y-6">
-                <OnlineUsersPanel title="Utilisateurs en ligne" />
+                <OnlineUsersPanel
+                  title="Utilisateurs en ligne"
+                  onOpenConversation={(conversationId) => {
+                    setPendingConversationId(conversationId);
+                    selectTab('messages');
+                  }}
+                />
                 <WorkspaceSectionCard
                   title="Prochains événements"
                   subtitle="Rencontres et rassemblements à Ntoum"
@@ -1217,6 +1224,8 @@ export const MemberSpacePage: React.FC = () => {
             <MessagingWorkspace
               heading="Messages"
               onUnreadCountChange={setUnreadChatCount}
+              initialConversationId={pendingConversationId}
+              onInitialConversationHandled={() => setPendingConversationId(null)}
             />
           )}
 

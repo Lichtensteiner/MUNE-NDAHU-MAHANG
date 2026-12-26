@@ -436,13 +436,95 @@ export async function listMessagableContacts(search = ''): Promise<MessagingCont
   return data as MessagingContact[];
 }
 
+const DIRECT_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function validateDirectMessageTarget(
+  currentUserId: string | null | undefined,
+  targetUserId: string | null | undefined
+): { ok: true } | { ok: false; reason: string } {
+  const me = (currentUserId ?? '').trim();
+  const target = (targetUserId ?? '').trim();
+  if (!me || !DIRECT_UUID_REGEX.test(me)) {
+    return { ok: false, reason: 'Veuillez vous connecter pour envoyer un message.' };
+  }
+  if (!target || !DIRECT_UUID_REGEX.test(target)) {
+    return { ok: false, reason: 'Identifiant du correspondant invalide.' };
+  }
+  if (me === target) {
+    return {
+      ok: false,
+      reason: 'Vous ne pouvez pas démarrer une conversation avec votre propre compte.',
+    };
+  }
+  return { ok: true };
+}
+
+export function translateDirectConversationError(error: unknown): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : error && typeof error === 'object' && 'message' in error
+        ? String((error as { message?: unknown }).message ?? '')
+        : '';
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('blocage') || lower.includes('blocked')) {
+    return 'Conversation impossible : un blocage est actif entre ces comptes.';
+  }
+  if (lower.includes('introuvable') || lower.includes('not found')) {
+    return 'Utilisateur ou conversation introuvable.';
+  }
+  if (lower.includes('correspondant invalide') || lower.includes('propre compte')) {
+    return 'Vous ne pouvez pas démarrer une conversation avec votre propre compte.';
+  }
+  if (
+    code === '42501' ||
+    lower.includes('refus') ||
+    lower.includes('permission') ||
+    lower.includes('not authorized') ||
+    lower.includes('non autoris')
+  ) {
+    return 'Vous n’avez pas l’autorisation d’envoyer un message à ce compte.';
+  }
+  if (
+    code === 'PGRST202' ||
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    lower.includes('does not exist') ||
+    lower.includes('could not find the function')
+  ) {
+    return 'La messagerie instantanée nécessite la migration SQL Supabase correspondante.';
+  }
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('network') ||
+    lower.includes('offline') ||
+    lower.includes('load failed')
+  ) {
+    return 'Erreur réseau : impossible de joindre le serveur. Vérifiez votre connexion.';
+  }
+  if (raw.trim() && raw.trim().length <= 180) {
+    return raw.trim();
+  }
+  return 'Impossible d’ouvrir la conversation privée. Veuillez réessayer.';
+}
+
 export async function getOrCreateDirectConversation(otherUserId: string): Promise<string> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const target = otherUserId.trim();
+  if (!DIRECT_UUID_REGEX.test(target)) {
+    throw new Error('Identifiant du correspondant invalide.');
+  }
   const { data, error } = await supabase.rpc('get_or_create_direct_conversation', {
-    _other_user_id: otherUserId,
+    _other_user_id: target,
   });
   if (error || !data) {
-    throw new Error(error?.message || 'Impossible de démarrer la conversation.');
+    throw new Error(translateDirectConversationError(error));
   }
   return String(data);
 }

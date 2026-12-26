@@ -60,6 +60,7 @@ import {
   sendChatMessage,
   softDeleteOwnMessage,
   submitMessageReport,
+  translateDirectConversationError,
   unblockChatUser,
   updateConversationPreference,
   type ConversationFilter,
@@ -85,6 +86,10 @@ interface MessagingWorkspaceProps {
   heading?: string;
   /** Active les contrôles de suppression définitive (réservés aux conversations participantes). */
   allowPermanentDelete?: boolean;
+  /** Ouvre directement une conversation privée existante ou créée depuis un autre écran. */
+  initialConversationId?: string | null;
+  /** Callback invoqué après traitement de initialConversationId (succès ou erreur). */
+  onInitialConversationHandled?: () => void;
 }
 
 const EMOJI_PALETTE = [
@@ -121,6 +126,8 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
   onUnreadCountChange,
   heading = 'Messages',
   allowPermanentDelete = false,
+  initialConversationId = null,
+  onInitialConversationHandled,
 }) => {
   const { user, profile } = useAuth();
   const { startCall, isCallBusy, lastEndedCallEvent } = useDirectCall();
@@ -187,7 +194,7 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
   }, []);
 
   const refreshConversations = useCallback(async () => {
-    if (!currentUserId) return;
+    if (!currentUserId) return [];
     const res = await fetchConversations(currentUserId);
     setConversations(res.conversations);
     setMigrationPending(res.migrationPending);
@@ -197,11 +204,56 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
       0
     );
     onUnreadCountChange?.(totalUnread);
+    return res.conversations;
   }, [currentUserId, onUnreadCountChange]);
 
   useEffect(() => {
     void refreshConversations();
   }, [refreshConversations]);
+
+  // Ouverture directe demandée depuis le panneau « Utilisateurs en ligne »
+  // (vérifie strictement que la conversation appartient au compte connecté)
+  const handledInitialConvRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialConversationId) {
+      handledInitialConvRef.current = null;
+      return;
+    }
+    if (!currentUserId || handledInitialConvRef.current === initialConversationId) return;
+    handledInitialConvRef.current = initialConversationId;
+
+    let cancelled = false;
+    void refreshConversations()
+      .then((list) => {
+        if (cancelled) return;
+        const match = list.find((c) => c.id === initialConversationId);
+        if (!match) {
+          showToast('err', 'Conversation introuvable ou accès refusé.');
+          return;
+        }
+        setSelectedConvId(match.id);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          showToast('err', translateDirectConversationError(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          onInitialConversationHandled?.();
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentUserId,
+    initialConversationId,
+    onInitialConversationHandled,
+    refreshConversations,
+    showToast,
+  ]);
 
   const activeConv = useMemo(
     () => conversations.find((c) => c.id === selectedConvId) ?? null,
@@ -419,7 +471,7 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
       await refreshConversations();
       setSelectedConvId(convId);
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Impossible d’ouvrir la conversation.');
+      showToast('err', translateDirectConversationError(err));
     }
   };
 
