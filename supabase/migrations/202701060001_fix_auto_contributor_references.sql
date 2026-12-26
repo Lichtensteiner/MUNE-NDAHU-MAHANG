@@ -45,16 +45,36 @@ BEGIN;
 -- 0. PRÉREQUIS STRICT
 -- ------------------------------------------------------------------------------
 DO $prereq$
+DECLARE
+  v_missing text[] := ARRAY[]::text[];
 BEGIN
-  IF to_regclass('public.profiles') IS NULL
-     OR to_regclass('public.finance_external_contributors') IS NULL
-     OR to_regclass('public.finance_external_contrib_seq') IS NULL
-     OR to_regclass('public.finance_contributor_references') IS NULL
-     OR to_regclass('public.finance_contributor_ref_seq') IS NULL
-     OR to_regprocedure('public.is_finance_admin(uuid)') IS NULL
-     OR to_regprocedure('public.can_read_all_finances(uuid)') IS NULL
-     OR to_regprocedure('public._write_finance_audit(uuid, text, text, text, jsonb, jsonb, text)') IS NULL THEN
-    RAISE EXCEPTION 'Prérequis manquant : exécutez d’abord 202701030001_financial_management_and_treasury.sql et 202701040001_contributor_references_and_remove_proofs.sql avant cette migration.';
+  IF to_regclass('public.profiles') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.profiles');
+  END IF;
+  IF to_regclass('public.finance_external_contributors') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_external_contributors (202701030001)');
+  END IF;
+  IF to_regclass('public.finance_external_contrib_seq') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_external_contrib_seq (202701030001)');
+  END IF;
+  IF to_regprocedure('public.is_finance_admin(uuid)') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.is_finance_admin(uuid) (202701030001)');
+  END IF;
+  IF to_regprocedure('public.can_read_all_finances(uuid)') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.can_read_all_finances(uuid) (202701030001)');
+  END IF;
+  IF to_regprocedure('public._write_finance_audit(uuid, text, text, text, jsonb, jsonb, text)') IS NULL THEN
+    v_missing := array_append(v_missing, 'public._write_finance_audit(...) (202701030001)');
+  END IF;
+  IF to_regclass('public.finance_contributor_references') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_contributor_references (202701040001)');
+  END IF;
+  IF to_regclass('public.finance_contributor_ref_seq') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_contributor_ref_seq (202701040001)');
+  END IF;
+  IF array_length(v_missing, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'Prérequis manquant(s) : %. Exécutez d’abord 202701030001_financial_management_and_treasury.sql et 202701040001_contributor_references_and_remove_proofs.sql avant cette migration.',
+      array_to_string(v_missing, ', ');
   END IF;
 END
 $prereq$;

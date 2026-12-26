@@ -26,15 +26,33 @@ BEGIN;
 -- 0. PRÉREQUIS STRICT
 -- ------------------------------------------------------------------------------
 DO $prereq$
+DECLARE
+  v_missing text[] := ARRAY[]::text[];
 BEGIN
-  IF to_regclass('public.finance_dues_payments') IS NULL
-     OR to_regclass('public.finance_dues_allocations') IS NULL
-     OR to_regclass('public.finance_event_contributions') IS NULL
-     OR to_regclass('public.finance_events') IS NULL
-     OR to_regclass('public.finance_contributor_references') IS NULL
-     OR to_regclass('public.notifications') IS NULL
-     OR to_regprocedure('public.can_read_all_finances(uuid)') IS NULL THEN
-    RAISE EXCEPTION 'Prérequis manquant : exécutez d’abord 202701030001_financial_management_and_treasury.sql et 202701040001_contributor_references_and_remove_proofs.sql.';
+  IF to_regclass('public.finance_dues_payments') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_dues_payments (202701030001)');
+  END IF;
+  IF to_regclass('public.finance_dues_allocations') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_dues_allocations (202701030001)');
+  END IF;
+  IF to_regclass('public.finance_event_contributions') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_event_contributions (202701030001)');
+  END IF;
+  IF to_regclass('public.finance_events') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_events (202701030001)');
+  END IF;
+  IF to_regprocedure('public.can_read_all_finances(uuid)') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.can_read_all_finances(uuid) (202701030001)');
+  END IF;
+  IF to_regclass('public.finance_contributor_references') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.finance_contributor_references (202701040001)');
+  END IF;
+  IF to_regclass('public.notifications') IS NULL THEN
+    v_missing := array_append(v_missing, 'public.notifications (202612180001_security_hardening_spaces_settings_geo.sql)');
+  END IF;
+  IF array_length(v_missing, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'Prérequis manquant(s) : %. Exécutez d’abord 202701030001_financial_management_and_treasury.sql, 202701040001_contributor_references_and_remove_proofs.sql (et 202612180001 si public.notifications manque).',
+      array_to_string(v_missing, ', ');
   END IF;
 END
 $prereq$;
