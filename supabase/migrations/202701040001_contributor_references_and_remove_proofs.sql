@@ -28,6 +28,24 @@
 BEGIN;
 
 -- ------------------------------------------------------------------------------
+-- 0. PRÉREQUIS STRICT (la migration 202701030001 doit être exécutée en premier)
+-- ------------------------------------------------------------------------------
+DO $prereq$
+BEGIN
+  IF to_regclass('public.profiles') IS NULL THEN
+    RAISE EXCEPTION 'Prérequis manquant : public.profiles introuvable.';
+  END IF;
+  IF to_regclass('public.finance_external_contributors') IS NULL
+     OR to_regclass('public.finance_external_contrib_seq') IS NULL
+     OR to_regprocedure('public.is_finance_admin(uuid)') IS NULL
+     OR to_regprocedure('public.can_read_all_finances(uuid)') IS NULL
+     OR to_regprocedure('public._write_finance_audit(uuid, text, text, text, jsonb, jsonb, text)') IS NULL THEN
+    RAISE EXCEPTION 'Prérequis manquant : exécutez d’abord supabase/migrations/202701030001_financial_management_and_treasury.sql avant d’exécuter cette migration.';
+  END IF;
+END
+$prereq$;
+
+-- ------------------------------------------------------------------------------
 -- 1. SÉQUENCE CHRONOLOGIQUE UNIQUE, ATOMIQUE ET JAMAIS RÉUTILISÉE
 -- ------------------------------------------------------------------------------
 CREATE SEQUENCE IF NOT EXISTS public.finance_contributor_ref_seq
