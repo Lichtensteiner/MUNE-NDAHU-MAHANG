@@ -340,7 +340,7 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
         );
         return;
       }
-    } else {
+    } else if (payerType === 'registered_member') {
       if (!selectedEventId) {
         setError('Sélectionnez un événement financier pour cette contribution exceptionnelle.');
         return;
@@ -418,7 +418,7 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
 
         const result = await recordEventContribution({
           idempotencyKey: idempotencyKeyRef.current,
-          financeEventId: selectedEventId,
+          financeEventId: payerType === 'external_contributor' ? null : selectedEventId,
           memberId: resolvedMemberId,
           externalContributorId: resolvedExternalId,
           contributorName: finalName,
@@ -466,7 +466,7 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
     payerValid &&
     (operationType === 'dues'
       ? distribution.allocations.length > 0 && distribution.unallocatedFcfa === 0
-      : Boolean(selectedEventId));
+      : payerType === 'external_contributor' || Boolean(selectedEventId));
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center overflow-y-auto p-3 sm:p-6">
@@ -877,25 +877,25 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
           </div>
 
           {operationType === 'event' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="space-y-1.5 block">
-                <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Événement / cérémonie *</span>
-                <select
-                  value={selectedEventId}
-                  onChange={(e) => setSelectedEventId(e.target.value)}
-                  required
-                  className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
-                >
-                  {events.length === 0 && <option value="">Aucun événement créé</option>}
-                  {events.map((ev) => (
-                    <option key={ev.id} value={ev.id}>
-                      {ev.title} ({ev.event_date})
-                    </option>
-                  ))}
-                </select>
-              </label>
+            payerType === 'registered_member' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1.5 block">
+                  <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Événement / cérémonie *</span>
+                  <select
+                    value={selectedEventId}
+                    onChange={(e) => setSelectedEventId(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                  >
+                    {events.length === 0 && <option value="">Aucun événement créé</option>}
+                    {events.map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.title} ({ev.event_date})
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              {payerType === 'registered_member' && (
                 <label className="space-y-1.5 block">
                   <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Nom affiché sur le reçu *</span>
                   <input
@@ -907,8 +907,8 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
                     className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
                   />
                 </label>
-              )}
-            </div>
+              </div>
+            ) : null
           ) : (
             /* Sélection des mois concernés */
             <div className="space-y-2.5">

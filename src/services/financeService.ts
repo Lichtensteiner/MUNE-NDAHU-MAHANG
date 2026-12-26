@@ -711,7 +711,7 @@ export async function saveFinanceEvent(input: {
 
 export async function recordEventContribution(input: {
   idempotencyKey?: string;
-  financeEventId: string;
+  financeEventId?: string | null;
   memberId?: string | null;
   externalContributorId?: string | null;
   contributorName: string;
@@ -726,7 +726,7 @@ export async function recordEventContribution(input: {
   if (!supabase) throw new Error('Supabase non configuré.');
   const { data, error } = await supabase.rpc('record_finance_event_contribution', {
     _idempotency_key: input.idempotencyKey ?? generateIdempotencyKey('evt'),
-    _finance_event_id: input.financeEventId,
+    _finance_event_id: input.financeEventId || null,
     _member_id: input.memberId || null,
     _contributor_name: input.contributorName.trim(),
     _amount_fcfa: Math.round(input.amountFcfa),

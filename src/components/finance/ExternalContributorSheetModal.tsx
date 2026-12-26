@@ -578,7 +578,9 @@ export const ExternalContributorSheetModal: React.FC<ExternalContributorSheetMod
                           <td className="px-3 py-2 font-mono text-[11px]">{c.reference_number}</td>
                           <td className="px-3 py-2">{c.contribution_date}</td>
                           <td className="px-3 py-2">
-                            {eventMap.get(c.finance_event_id)?.title ?? 'Événement'}
+                            {c.finance_event_id
+                              ? eventMap.get(c.finance_event_id)?.title ?? 'Événement'
+                              : 'Contribution libre'}
                           </td>
                           <td className="px-3 py-2 text-right font-semibold">
                             {formatFcfa(c.amount_fcfa)}

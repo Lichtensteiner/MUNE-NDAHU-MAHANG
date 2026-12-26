@@ -305,7 +305,7 @@ export interface FinanceEventContribution {
   id: string;
   reference_number: string;
   idempotency_key: string;
-  finance_event_id: string;
+  finance_event_id: string | null;
   member_id: string | null;
   external_contributor_id?: string | null;
   contributor_name: string;

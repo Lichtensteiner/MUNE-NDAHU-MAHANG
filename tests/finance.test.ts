@@ -1296,3 +1296,127 @@ console.log(
   'ALL AUTOMATIC CONTRIBUTOR REFERENCE FIX, TRIGGER, CONCURRENCY, IMMUTABILITY & PERSISTENCE TESTS PASSED'
 );
 
+// ---------------------------------------------------------------------------
+// 16. Contribution externe sans champ « Événement / Cérémonie »
+//     (suppression ciblée du champ, validation adaptée, conservation des événements)
+// ---------------------------------------------------------------------------
+
+// A. Audit statique de la migration 202701070001 (+ rollback)
+const nullEventSql = fs.readFileSync(
+  'supabase/migrations/202701070001_allow_null_event_on_contributions.sql',
+  'utf8'
+);
+const nullEventDownSql = fs.readFileSync(
+  'supabase/migrations/202701070001_allow_null_event_on_contributions.down.sql',
+  'utf8'
+);
+assert.ok(nullEventSql.includes('ALTER TABLE public.finance_event_contributions'));
+assert.ok(nullEventSql.includes('ALTER COLUMN finance_event_id DROP NOT NULL;'));
+const activeNullEventSql = nullEventSql
+  .split('\n')
+  .filter((line) => !line.trimStart().startsWith('--'))
+  .join('\n');
+assert.ok(!/DROP\s+COLUMN/i.test(activeNullEventSql));
+assert.ok(!/DELETE\s+FROM/i.test(activeNullEventSql));
+assert.ok(nullEventDownSql.includes('WHERE finance_event_id IS NULL'));
+
+// B. Audit statique PaymentRecordModal, financeService & ExternalContributorSheetModal
+const latestModalSrc = fs.readFileSync('src/components/finance/PaymentRecordModal.tsx', 'utf8');
+const latestServiceSrc = fs.readFileSync('src/services/financeService.ts', 'utf8');
+const extSheetSrc = fs.readFileSync('src/components/finance/ExternalContributorSheetModal.tsx', 'utf8');
+
+assert.ok(
+  latestModalSrc.includes(
+    "financeEventId: payerType === 'external_contributor' ? null : selectedEventId,"
+  )
+);
+assert.ok(
+  latestModalSrc.includes(": payerType === 'external_contributor' || Boolean(selectedEventId));")
+);
+assert.ok(latestModalSrc.includes("} else if (payerType === 'registered_member') {"));
+assert.ok(latestModalSrc.includes("payerType === 'registered_member' ? ("));
+// Le champ reste bien présent pour les membres inscrits
+assert.ok(latestModalSrc.includes('Événement / cérémonie *'));
+// Le service transmet null si aucun événement n'est fourni
+assert.ok(latestServiceSrc.includes('_finance_event_id: input.financeEventId || null,'));
+// La fiche contributeur externe affiche proprement une contribution sans événement
+assert.ok(extSheetSrc.includes('Contribution libre'));
+
+// C. Vérification fonctionnelle : une contribution externe avec finance_event_id = null
+//    est incluse dans la trésorerie sans planter les synthèses par événement.
+const freeExtContrib: FinanceEventContribution = {
+  id: 'ec-free-ext',
+  reference_number: 'EVT-2026-00999',
+  idempotency_key: 'evt-free-ext-test-001',
+  finance_event_id: null,
+  member_id: null,
+  external_contributor_id: ext1.id,
+  contributor_name: 'Paul Ndong',
+  amount_fcfa: 15000,
+  contribution_date: '2026-03-20',
+  payment_method: 'airtel_money',
+  recipient_number: '077022306',
+  transaction_reference: 'AIR-FREE-001',
+  observation: 'Contribution libre externe sans cérémonie',
+  reconciliation_status: 'verified',
+  verified_by: m1.id,
+  verified_at: '2026-03-20T12:00:00Z',
+  reconciliation_note: null,
+  status: 'recorded',
+  recorded_by: m1.id,
+  voided_by: null,
+  voided_at: null,
+  void_reason: null,
+  created_at: '2026-03-20T12:00:00Z',
+};
+
+const summariesWithFree = buildEventFinanceSummaries({
+  events,
+  contributions: [...eventContribs, freeExtContrib],
+  expenses,
+});
+// Ne s'agrège dans aucun événement spécifique et ne provoque aucune erreur
+const baseSummaries = buildEventFinanceSummaries({
+  events,
+  contributions: eventContribs,
+  expenses,
+});
+assert.equal(summariesWithFree[0].contributionsFcfa, baseSummaries[0].contributionsFcfa);
+
+// Mais est bien comptabilisée dans la trésorerie globale
+const metricsBefore = computeMonthlyDashboardMetrics({
+  members,
+  externalContributors: externals,
+  payments,
+  allocations,
+  expenses,
+  eventContributions: eventContribs,
+  year: 2026,
+  month: 3,
+  referenceDateIso: '2026-03-25',
+});
+const metricsWithFree = computeMonthlyDashboardMetrics({
+  members,
+  externalContributors: externals,
+  payments,
+  allocations,
+  expenses,
+  eventContributions: [...eventContribs, freeExtContrib],
+  year: 2026,
+  month: 3,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(
+  metricsWithFree.totalEventContributionsAllTimeFcfa,
+  metricsBefore.totalEventContributionsAllTimeFcfa + 15000
+);
+assert.equal(
+  metricsWithFree.treasuryBalanceFcfa,
+  metricsBefore.treasuryBalanceFcfa + 15000
+);
+
+console.log(
+  'ALL EXTERNAL CONTRIBUTION WITHOUT EVENT/CEREMONY TESTS PASSED'
+);
+
+
