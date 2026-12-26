@@ -58,6 +58,30 @@ function stripEmails(text: string): string {
   return text.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[e-mail masqué]');
 }
 
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+const adminRateBuckets = new Map<string, RateBucket>();
+const publicRateBuckets = new Map<string, RateBucket>();
+
+function checkRateLimit(store: Map<string, RateBucket>, key: string, limit: number): boolean {
+  const now = Date.now();
+  const entry = store.get(key);
+  if (!entry || now >= entry.resetAt) {
+    store.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= limit) return false;
+  entry.count += 1;
+  return true;
+}
+
+function getClientKey(request: Request): string {
+  const fwd = request.headers.get('x-forwarded-for') ?? '';
+  return fwd.split(',')[0]?.trim() || 'anon';
+}
+
 async function callConfiguredProvider(
   systemInstruction: string,
   prompt: string
@@ -204,6 +228,9 @@ Deno.serve(async (request) => {
     if (!allowed) {
       return jsonResp(request, 403, { error: 'Accès réservé à l’administration.' });
     }
+    if (!checkRateLimit(adminRateBuckets, userData.user.id, 20)) {
+      return jsonResp(request, 429, { error: 'Limite de requêtes atteinte. Patientez une minute.' });
+    }
 
     const message = stripEmails(String(body.message ?? '').trim()).slice(0, 4000);
     const contextText = stripEmails(String(body.contextText ?? '').trim()).slice(0, 14000);
@@ -237,8 +264,20 @@ Deno.serve(async (request) => {
   }
 
   if (action === 'smart_search') {
+    if (!checkRateLimit(publicRateBuckets, getClientKey(request), 15)) {
+      return jsonResp(request, 429, { error: 'Trop de recherches en peu de temps. Veuillez patienter.' });
+    }
     const query = stripEmails(String(body.query ?? '').trim()).slice(0, 300);
-    const candidates = Array.isArray(body.candidates) ? body.candidates.slice(0, 12) : [];
+    const rawCandidates = Array.isArray(body.candidates) ? body.candidates.slice(0, 12) : [];
+    const candidates = rawCandidates
+      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+      .map((c, idx) => ({
+        index: idx + 1,
+        title: stripEmails(String(c.title ?? '')).slice(0, 140),
+        category: stripEmails(String(c.category ?? '')).slice(0, 60),
+        description: stripEmails(String(c.description ?? '')).slice(0, 240),
+        date: String(c.date ?? '').slice(0, 30),
+      }));
     if (!query) return jsonResp(request, 400, { error: 'Requête vide.' });
     try {
       const result = await callConfiguredProvider(

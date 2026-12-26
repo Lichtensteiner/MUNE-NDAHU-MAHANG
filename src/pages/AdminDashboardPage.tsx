@@ -70,6 +70,7 @@ import { TranslationsManagerSection } from '../components/admin/TranslationsMana
 import { UserDeletionModal } from '../components/admin/UserDeletionModal';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { MessagingSupervisionSection } from '../components/messaging/MessagingSupervisionSection';
+import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
 import { DirectionGovernancePanel } from '../components/rbac/DirectionGovernancePanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import { getRoleLabel, isDirectionRole, isProtectedDirectionRole } from '../config/permissions';
@@ -2456,11 +2457,14 @@ export const AdminDashboardPage: React.FC = () => {
           >
             {/* 1. VUE GÉNÉRALE */}
             {activeSection === 'overview' && (
-              <AdminOverviewSection
-                workspace={workspace}
-                analytics={analytics}
-                onNavigate={navigateToSection}
-              />
+              <div className="space-y-6">
+                <AdminOverviewSection
+                  workspace={workspace}
+                  analytics={analytics}
+                  onNavigate={navigateToSection}
+                />
+                <OnlineUsersPanel title="Utilisateurs en ligne" />
+              </div>
             )}
 
             {/* 2. MEMBRES */}

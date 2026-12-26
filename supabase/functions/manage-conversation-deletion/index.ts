@@ -21,21 +21,51 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-const ALLOWED_ORIGIN = Deno.env.get('APP_ORIGIN') ?? '*';
+const DEFAULT_ALLOWED_ORIGINS = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+];
 const BUCKET_ID = 'message-attachments';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+function getAllowedOrigin(req: Request): string {
+  const origin = req.headers.get('origin') ?? '';
+  const raw =
+    Deno.env.get('ALLOWED_ORIGINS') ??
+    Deno.env.get('APP_ORIGIN') ??
+    '';
+  const configured = raw
+    .split(',')
+    .map((v) => v.trim())
+    .filter((v) => v && v !== '*');
+  const allowlist = new Set([...DEFAULT_ALLOWED_ORIGINS, ...configured]);
+  if (origin && allowlist.has(origin)) return origin;
+  if (
+    configured.length === 0 &&
+    (origin.endsWith('.vercel.app') ||
+      origin.endsWith('.netlify.app') ||
+      origin.endsWith('.run.app'))
+  ) {
+    return origin;
+  }
+  return configured[0] ?? 'http://localhost:3000';
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  return {
+    'Access-Control-Allow-Origin': getAllowedOrigin(req),
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function json(status: number, payload: Record<string, unknown>) {
+function json(req: Request, status: number, payload: Record<string, unknown>) {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+    headers: { ...buildCorsHeaders(req), 'Content-Type': 'application/json; charset=utf-8' },
   });
 }
 
@@ -46,18 +76,18 @@ function isSafeAttachmentPath(path: string, conversationId: string): boolean {
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS });
+    return new Response('ok', { headers: buildCorsHeaders(req) });
   }
   if (req.method !== 'POST') {
-    return json(405, { error: 'Méthode non autorisée.' });
+    return json(req, 405, { error: 'Méthode non autorisée.' });
   }
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
-    return json(500, { error: 'Configuration serveur Supabase incomplète.' });
+    return json(req, 500, { error: 'Configuration serveur Supabase incomplète.' });
   }
 
   const authHeader = req.headers.get('Authorization') ?? '';
   if (!authHeader.startsWith('Bearer ')) {
-    return json(401, { error: 'Authentification requise.' });
+    return json(req, 401, { error: 'Authentification requise.' });
   }
 
   const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -71,7 +101,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData?.user) {
-    return json(401, { error: 'Session invalide ou expirée.' });
+    return json(req, 401, { error: 'Session invalide ou expirée.' });
   }
   const actor = userData.user;
 
@@ -79,12 +109,12 @@ Deno.serve(async (req: Request) => {
   try {
     body = await req.json();
   } catch {
-    return json(400, { error: 'Corps JSON invalide.' });
+    return json(req, 400, { error: 'Corps JSON invalide.' });
   }
 
   const action = typeof body.action === 'string' ? body.action.trim() : '';
   if (action !== 'delete_message' && action !== 'delete_conversation') {
-    return json(400, { error: 'Action invalide (delete_message ou delete_conversation).' });
+    return json(req, 400, { error: 'Action invalide (delete_message ou delete_conversation).' });
   }
 
   const targetId =
@@ -97,7 +127,7 @@ Deno.serve(async (req: Request) => {
       : '';
 
   if (!UUID_REGEX.test(targetId)) {
-    return json(400, { error: 'Identifiant cible invalide.' });
+    return json(req, 400, { error: 'Identifiant cible invalide.' });
   }
 
   // Rôles de l'acteur pour le journal d'audit (lecture seule)
@@ -124,7 +154,7 @@ Deno.serve(async (req: Request) => {
       rpcErr.message.toLowerCase().includes('refus') ||
       rpcErr.message.toLowerCase().includes('seul l’auteur');
     const isNotFound = rpcErr.message.toLowerCase().includes('introuvable');
-    return json(isForbidden ? 403 : isNotFound ? 404 : 500, {
+    return json(req, isForbidden ? 403 : isNotFound ? 404 : 500, {
       error: rpcErr.message || 'Échec de la suppression en base de données.',
     });
   }
@@ -194,7 +224,7 @@ Deno.serve(async (req: Request) => {
     is_exceptional: false,
   });
 
-  return json(200, {
+  return json(req, 200, {
     ok: true,
     action,
     conversationId,

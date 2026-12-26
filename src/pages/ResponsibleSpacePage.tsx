@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { MfaSecurityCard } from '../components/MfaSecurityCard';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
+import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
 import { DirectionGovernancePanel } from '../components/rbac/DirectionGovernancePanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import { SpiritualAccompanimentPanel } from '../components/spiritual/SpiritualAccompanimentPanel';
@@ -305,6 +306,8 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
               </span>
             </Link>
           </div>
+
+          <OnlineUsersPanel title="Utilisateurs en ligne" />
         </div>
       )}
 

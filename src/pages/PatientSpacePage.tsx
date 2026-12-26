@@ -18,6 +18,7 @@ import {
   Video,
 } from 'lucide-react';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
+import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
 import { PatientOnlineConsultationsPanel } from '../components/patient/PatientOnlineConsultationsPanel';
 import { PatientRemindersPanel } from '../components/patient/PatientRemindersPanel';
 import { PatientRequestsPanel } from '../components/patient/PatientRequestsPanel';
@@ -313,6 +314,11 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
             onClick: () => setTab('chat'),
           },
         ]}
+      />
+
+      <OnlineUsersPanel
+        showDirectory={false}
+        title="Confidentialité de ma présence"
       />
 
       {hasAnyDiagnostic && (

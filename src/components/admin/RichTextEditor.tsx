@@ -64,7 +64,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     const returnedToEdit = prevModeRef.current !== 'edit' && mode === 'edit';
     prevModeRef.current = mode;
     if (!el || mode !== 'edit') return;
-    const normalized = value || '';
+    const normalized = sanitizeRichTextHtml(value || '', maxLength);
     if (
       returnedToEdit ||
       (normalized !== lastEmittedRef.current && el.innerHTML !== normalized)
@@ -72,7 +72,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       el.innerHTML = normalized;
       lastEmittedRef.current = normalized;
     }
-  }, [mode, value]);
+  }, [maxLength, mode, value]);
 
   const emitChange = () => {
     const el = editorRef.current;
@@ -80,7 +80,7 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
     const rawHtml = el.innerHTML;
     const sanitized = sanitizeRichTextHtml(rawHtml, maxLength);
     const plain = richTextToPlainText(sanitized, 8000);
-    lastEmittedRef.current = rawHtml;
+    lastEmittedRef.current = sanitized;
     onChange(sanitized, plain);
   };
 
@@ -189,7 +189,9 @@ export const RichTextEditor: React.FC<RichTextEditorProps> = ({
       const labelToUse = (linkText.trim() || safeUrl)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
       const isExternal = safeUrl.startsWith('http://') || safeUrl.startsWith('https://');
       const targetAttr = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
       const escapedHref = safeUrl.replace(/"/g, '&quot;');

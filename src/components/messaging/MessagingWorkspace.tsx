@@ -33,6 +33,7 @@ import {
 import { MemberAvatar } from '../MemberAvatar';
 import { useAuth } from '../../contexts/AuthContext';
 import { useDirectCall } from '../../contexts/DirectCallContext';
+import { usePresence } from '../../contexts/PresenceContext';
 import { supabase } from '../../services/supabaseClient';
 import {
   describeCallLogEntry,
@@ -123,6 +124,7 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
 }) => {
   const { user, profile } = useAuth();
   const { startCall, isCallBusy, lastEndedCallEvent } = useDirectCall();
+  const { isUserOnline } = usePresence();
   const currentUserId = user?.id ?? '';
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
@@ -800,6 +802,8 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
               filteredConversations.map((conv) => {
                 const isActive = conv.id === selectedConvId;
                 const displayName = conv.peer?.full_name || conv.title || 'Utilisateur';
+                const peerOnline =
+                  !conv.is_blocked_by_me && Boolean(conv.peer?.id && isUserOnline(conv.peer.id));
                 return (
                   <button
                     key={conv.id}
@@ -811,11 +815,22 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                         : 'hover:bg-[#F8F6F0] dark:hover:bg-[#1B221D]'
                     }`}
                   >
-                    <MemberAvatar
-                      src={conv.peer?.avatar_url}
-                      name={displayName}
-                      size="md"
-                    />
+                    <div className="relative shrink-0">
+                      <MemberAvatar
+                        src={conv.peer?.avatar_url}
+                        name={displayName}
+                        size="md"
+                      />
+                      {conv.peer?.id && !conv.is_blocked_by_me && (
+                        <span
+                          aria-label={peerOnline ? 'En ligne' : 'Hors ligne'}
+                          title={peerOnline ? 'En ligne' : 'Hors ligne'}
+                          className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-[#FFFFFF] dark:ring-[#161B16] ${
+                            peerOnline ? 'bg-emerald-600' : 'bg-[#A8A093]/70'
+                          }`}
+                        />
+                      )}
+                    </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0] truncate flex items-center gap-1">
@@ -889,19 +904,51 @@ export const MessagingWorkspace: React.FC<MessagingWorkspaceProps> = ({
                   >
                     <ArrowLeft className="w-5 h-5" />
                   </button>
-                  <MemberAvatar
-                    src={activeConv.peer?.avatar_url}
-                    name={activeConv.peer?.full_name || activeConv.title}
-                    size="md"
-                  />
+                  <div className="relative shrink-0">
+                    <MemberAvatar
+                      src={activeConv.peer?.avatar_url}
+                      name={activeConv.peer?.full_name || activeConv.title}
+                      size="md"
+                    />
+                    {activeConv.peer?.id && !activeConv.is_blocked_by_me && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-[#FFFFFF] dark:ring-[#161B16] ${
+                          isUserOnline(activeConv.peer.id)
+                            ? 'bg-emerald-600'
+                            : 'bg-[#A8A093]/70'
+                        }`}
+                      />
+                    )}
+                  </div>
                   <div className="min-w-0">
                     <h3 className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0] truncate">
                       {activeConv.peer?.full_name || activeConv.title || 'Correspondant'}
                     </h3>
-                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A093] truncate">
-                      {activeConv.is_blocked_by_me
-                        ? 'Contact bloqué'
-                        : ROLE_DISPLAY[activeConv.peer?.primary_role ?? 'member'] ?? 'Membre'}
+                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A093] truncate flex items-center gap-1.5">
+                      {activeConv.is_blocked_by_me ? (
+                        <span>Contact bloqué</span>
+                      ) : (
+                        <>
+                          <span>
+                            {ROLE_DISPLAY[activeConv.peer?.primary_role ?? 'member'] ?? 'Membre'}
+                          </span>
+                          {activeConv.peer?.id && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  isUserOnline(activeConv.peer.id)
+                                    ? 'text-[#1B4332] dark:text-[#7FD1A8] font-medium'
+                                    : 'text-[#78655A] dark:text-[#A8A093]'
+                                }
+                              >
+                                {isUserOnline(activeConv.peer.id) ? 'En ligne' : 'Hors ligne'}
+                              </span>
+                            </>
+                          )}
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>

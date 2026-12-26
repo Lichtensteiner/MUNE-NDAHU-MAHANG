@@ -155,6 +155,13 @@ import {
   isActiveCallStatus,
   isTerminalCallStatus,
 } from '../src/services/directCallService';
+import {
+  aggregatePresenceState,
+  buildPresencePayload,
+  derivePublicPresenceScope,
+  formatPresenceCountLabel,
+  sanitizePresenceDisplayName,
+} from '../src/contexts/PresenceContext';
 import type { AIKnowledgeItem, MediaItem, PostComment } from '../src/types/domain';
 import type { DirectCallRow } from '../src/types/messaging';
 
@@ -3188,7 +3195,130 @@ function runTests() {
     'La migration 202701020001 doit être idempotente, non destructive, sans doublon et couvrir RLS + Realtime'
   );
 
-  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION, DIRECT CALLS, EXCEPTIONAL DIRECTION GOVERNANCE & INSTITUTIONAL GALLERY/COMMENTS FIX TESTS PASSED (40/40)');
+  // 41. Présence en temps réel & durcissements issus de l'audit général
+  assert.equal(sanitizePresenceDisplayName('Jean <script> jean@example.ga'), 'Jean script');
+  assert.equal(sanitizePresenceDisplayName('   '), 'Utilisateur');
+  assert.equal(derivePublicPresenceScope(['member', 'patient']), 'community');
+  assert.equal(derivePublicPresenceScope(['editor']), 'editorial');
+  assert.equal(derivePublicPresenceScope(['spiritual_responsible']), 'direction');
+  assert.equal(derivePublicPresenceScope(['administrator']), 'direction');
+
+  const safePayload = buildPresencePayload({
+    userId: '11111111-1111-4111-8111-111111111111',
+    fullName: 'Papa Eli eli@citrag.ga',
+    avatarUrl: 'javascript:alert(1)',
+    roles: ['member', 'patient'],
+    sessionId: 'tab-a',
+    connectedAt: '2026-12-26T10:00:00.000Z',
+  });
+  assert.equal(safePayload.avatarUrl, null);
+  assert.equal(safePayload.scope, 'community');
+  assert.ok(!('email' in safePayload), 'La présence ne doit jamais diffuser d’adresse e-mail');
+  assert.ok(!safePayload.displayName.includes('@'), 'Le nom diffusé ne doit contenir aucun e-mail');
+
+  const aggregated = aggregatePresenceState({
+    '11111111-1111-4111-8111-111111111111': [
+      {
+        userId: '11111111-1111-4111-8111-111111111111',
+        displayName: 'Alpha',
+        scope: 'community',
+        sessionId: 'device-1',
+        connectedAt: '2026-12-26T10:00:00Z',
+      },
+      {
+        userId: '11111111-1111-4111-8111-111111111111',
+        displayName: 'Alpha',
+        scope: 'community',
+        sessionId: 'device-2',
+        connectedAt: '2026-12-26T10:05:00Z',
+      },
+    ],
+    invalid_key: [{ userId: 'not-a-uuid', displayName: 'Invalid' }],
+  });
+  assert.equal(aggregated.length, 1);
+  assert.equal(aggregated[0].deviceCount, 2);
+  assert.equal(formatPresenceCountLabel(0), 'Aucun utilisateur visible en ligne');
+  assert.equal(formatPresenceCountLabel(1), '1 utilisateur en ligne');
+  assert.equal(formatPresenceCountLabel(3), '3 utilisateurs en ligne');
+
+  const presenceCtxSrc = fs.readFileSync(
+    path.join(rootDir, 'src/contexts/PresenceContext.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    presenceCtxSrc.includes('channel.untrack()') &&
+      presenceCtxSrc.includes('removeChannel(channel)') &&
+      presenceCtxSrc.includes("window.addEventListener('offline'") &&
+      presenceCtxSrc.includes("window.addEventListener('pagehide'"),
+    'PresenceContext doit gérer untrack, offline, pagehide et le nettoyage complet du canal'
+  );
+
+  const messagingWsPresenceSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/messaging/MessagingWorkspace.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    messagingWsPresenceSrc.includes('usePresence') &&
+      messagingWsPresenceSrc.includes('isUserOnline') &&
+      messagingWsPresenceSrc.includes("'En ligne'") &&
+      messagingWsPresenceSrc.includes("'Hors ligne'"),
+    'MessagingWorkspace doit afficher la présence temps réel dans la liste et l’en-tête'
+  );
+
+  const patientPageSrc = fs.readFileSync(
+    path.join(rootDir, 'src/pages/PatientSpacePage.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    patientPageSrc.includes('showDirectory={false}'),
+    'PatientSpacePage ne doit jamais exposer d’annuaire global des utilisateurs en ligne'
+  );
+
+  for (const fnName of [
+    'admin-delete-user',
+    'manage-conversation-deletion',
+    'get-turn-credentials',
+  ]) {
+    const fnSrc = fs.readFileSync(
+      path.join(rootDir, `supabase/functions/${fnName}/index.ts`),
+      'utf8'
+    );
+    assert.ok(
+      !fnSrc.includes("?? '*'") &&
+        fnSrc.includes('getAllowedOrigin(req)') &&
+        fnSrc.includes('Vary: \'Origin\''),
+      `La fonction ${fnName} ne doit plus utiliser de CORS générique * et doit envoyer Vary: Origin`
+    );
+  }
+
+  const citragAiFnSrc = fs.readFileSync(
+    path.join(rootDir, 'supabase/functions/citrag-ai/index.ts'),
+    'utf8'
+  );
+  assert.ok(
+    citragAiFnSrc.includes('checkRateLimit(adminRateBuckets') &&
+      citragAiFnSrc.includes('checkRateLimit(publicRateBuckets') &&
+      citragAiFnSrc.includes('rawCandidates'),
+    'citrag-ai doit limiter les requêtes et assainir les candidats smart_search'
+  );
+
+  const aiServerSrc = fs.readFileSync(path.join(rootDir, 'server/aiServer.ts'), 'utf8');
+  assert.ok(
+    aiServerSrc.includes("r.role === 'spiritual_responsible'"),
+    'server/aiServer.ts doit autoriser le rôle officiel spiritual_responsible'
+  );
+
+  const richEditorSrc = fs.readFileSync(
+    path.join(rootDir, 'src/components/admin/RichTextEditor.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    richEditorSrc.includes('const normalized = sanitizeRichTextHtml(value || \'\', maxLength);') &&
+      richEditorSrc.includes('lastEmittedRef.current = sanitized;'),
+    'RichTextEditor doit assainir la prop value avant toute écriture dans innerHTML'
+  );
+
+  console.log('ALL AUTH, MEMBER, RBAC, ZOD, UPLOAD, MEDIA, ANALYTICS, GEO, HEADERS, PWA, PASSWORD, IDENTITY, SIGNUP, GALLERY, NOTIFICATIONS, I18N, ANDROID PWA, VERCEL OAUTH, MEDIA HOME/RICH TEXT, COMMUNITY, AI CENTER, SERVER AUTH ALERTS, INSTANT MESSAGING/CITRAB, 5-ROLE RBAC/AUDIT, PATIENT DIAGNOSTIC, WORKFLOW/WEBRTC, REMINDERS, ADMIN NUMBERING/TASKS/DELETION, DIRECT CALLS, EXCEPTIONAL DIRECTION GOVERNANCE, INSTITUTIONAL GALLERY/COMMENTS FIX & REALTIME PRESENCE/AUDIT HARDENING TESTS PASSED (41/41)');
 }
 
 runTests();

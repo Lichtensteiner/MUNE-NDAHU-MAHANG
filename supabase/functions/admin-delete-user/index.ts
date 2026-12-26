@@ -21,20 +21,50 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-const ALLOWED_ORIGIN = Deno.env.get('APP_ORIGIN') ?? '*';
+const DEFAULT_ALLOWED_ORIGINS = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+];
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+function getAllowedOrigin(req: Request): string {
+  const origin = req.headers.get('origin') ?? '';
+  const raw =
+    Deno.env.get('ALLOWED_ORIGINS') ??
+    Deno.env.get('APP_ORIGIN') ??
+    '';
+  const configured = raw
+    .split(',')
+    .map((v) => v.trim())
+    .filter((v) => v && v !== '*');
+  const allowlist = new Set([...DEFAULT_ALLOWED_ORIGINS, ...configured]);
+  if (origin && allowlist.has(origin)) return origin;
+  if (
+    configured.length === 0 &&
+    (origin.endsWith('.vercel.app') ||
+      origin.endsWith('.netlify.app') ||
+      origin.endsWith('.run.app'))
+  ) {
+    return origin;
+  }
+  return configured[0] ?? 'http://localhost:3000';
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  return {
+    'Access-Control-Allow-Origin': getAllowedOrigin(req),
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function json(status: number, payload: Record<string, unknown>) {
+function json(req: Request, status: number, payload: Record<string, unknown>) {
   return new Response(JSON.stringify(payload), {
     status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+    headers: { ...buildCorsHeaders(req), 'Content-Type': 'application/json; charset=utf-8' },
   });
 }
 
@@ -58,18 +88,18 @@ async function safeCount(
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS });
+    return new Response('ok', { headers: buildCorsHeaders(req) });
   }
   if (req.method !== 'POST') {
-    return json(405, { error: 'Méthode non autorisée.' });
+    return json(req, 405, { error: 'Méthode non autorisée.' });
   }
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) {
-    return json(500, { error: 'Configuration serveur Supabase incomplète.' });
+    return json(req, 500, { error: 'Configuration serveur Supabase incomplète.' });
   }
 
   const authHeader = req.headers.get('Authorization') ?? '';
   if (!authHeader.startsWith('Bearer ')) {
-    return json(401, { error: 'Authentification requise.' });
+    return json(req, 401, { error: 'Authentification requise.' });
   }
 
   const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -84,7 +114,7 @@ Deno.serve(async (req: Request) => {
   // 1. Vérifier l'identité du demandeur
   const { data: callerData, error: callerErr } = await userClient.auth.getUser();
   if (callerErr || !callerData?.user) {
-    return json(401, { error: 'Session invalide ou expirée.' });
+    return json(req, 401, { error: 'Session invalide ou expirée.' });
   }
   const actor = callerData.user;
 
@@ -95,11 +125,11 @@ Deno.serve(async (req: Request) => {
     .eq('user_id', actor.id);
 
   if (actorRolesErr) {
-    return json(500, { error: 'Impossible de vérifier vos droits.' });
+    return json(req, 500, { error: 'Impossible de vérifier vos droits.' });
   }
   const actorRoles = (actorRolesRows ?? []).map((r) => String(r.role));
   if (!actorRoles.includes('administrator')) {
-    return json(403, {
+    return json(req, 403, {
       error: 'Action réservée exclusivement au rôle administrateur.',
     });
   }
@@ -114,7 +144,7 @@ Deno.serve(async (req: Request) => {
   try {
     body = await req.json();
   } catch {
-    return json(400, { error: 'Corps JSON invalide.' });
+    return json(req, 400, { error: 'Corps JSON invalide.' });
   }
 
   const targetUserId = typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
@@ -125,10 +155,10 @@ Deno.serve(async (req: Request) => {
     typeof body.reason === 'string' ? body.reason.trim().slice(0, 500) : '';
 
   if (!UUID_REGEX.test(targetUserId)) {
-    return json(400, { error: 'Identifiant utilisateur invalide.' });
+    return json(req, 400, { error: 'Identifiant utilisateur invalide.' });
   }
   if (mode !== 'preview' && mode !== 'archive' && mode !== 'permanent') {
-    return json(400, { error: 'Mode invalide (preview, archive ou permanent attendu).' });
+    return json(req, 400, { error: 'Mode invalide (preview, archive ou permanent attendu).' });
   }
 
   // 4. Charger le profil cible & ses rôles
@@ -139,10 +169,10 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
 
   if (profileErr) {
-    return json(500, { error: 'Erreur lors de la lecture du compte cible.' });
+    return json(req, 500, { error: 'Erreur lors de la lecture du compte cible.' });
   }
   if (!targetProfile) {
-    return json(404, { error: 'Compte utilisateur introuvable.' });
+    return json(req, 404, { error: 'Compte utilisateur introuvable.' });
   }
 
   const { data: targetRolesRows } = await adminClient
@@ -216,7 +246,7 @@ Deno.serve(async (req: Request) => {
     communityReviews +
     patientRecords;
 
-  const recommendedMode = totalHistoricalRecords > 0 ? 'archive' : 'archive';
+  const recommendedMode = 'archive' as const;
   const blockingReason = isSelf
     ? 'Vous ne pouvez pas désactiver ni supprimer votre propre compte administrateur.'
     : isLastActiveAdmin
@@ -224,7 +254,7 @@ Deno.serve(async (req: Request) => {
     : null;
 
   if (mode === 'preview') {
-    return json(200, {
+    return json(req, 200, {
       ok: true,
       mode: 'preview',
       target: {
@@ -248,7 +278,7 @@ Deno.serve(async (req: Request) => {
 
   // 7. Blocages stricts avant toute écriture
   if (blockingReason) {
-    return json(409, { error: blockingReason });
+    return json(req, 409, { error: blockingReason });
   }
 
   // 8. Mode ARCHIVE (désactivation logique recommandée — préserve 100 % des données)
@@ -259,7 +289,7 @@ Deno.serve(async (req: Request) => {
       .eq('id', targetUserId);
 
     if (updateErr) {
-      return json(500, { error: `Échec de l’archivage du profil : ${updateErr.message}` });
+      return json(req, 500, { error: `Échec de l’archivage du profil : ${updateErr.message}` });
     }
 
     // Bloquer la connexion Auth sans supprimer le compte ni ses données liées
@@ -293,7 +323,7 @@ Deno.serve(async (req: Request) => {
       is_exceptional: targetIsDirection,
     });
 
-    return json(200, {
+    return json(req, 200, {
       ok: true,
       mode: 'archive',
       authBanApplied: !banErr,
@@ -307,7 +337,7 @@ Deno.serve(async (req: Request) => {
   // 9. Mode PERMANENT (confirmation explicite stricte obligatoire)
   const expectedConfirm = (targetProfile.email || 'SUPPRIMER').toLowerCase();
   if (confirmationText.toLowerCase() !== expectedConfirm) {
-    return json(400, {
+    return json(req, 400, {
       error: `Confirmation invalide. Saisissez exactement : ${targetProfile.email || 'SUPPRIMER'}`,
     });
   }
@@ -380,12 +410,12 @@ Deno.serve(async (req: Request) => {
   // Exécuter la suppression définitive côté Auth (cascade vers profiles et tables liées)
   const { error: deleteErr } = await adminClient.auth.admin.deleteUser(targetUserId);
   if (deleteErr) {
-    return json(500, {
+    return json(req, 500, {
       error: `Échec de la suppression définitive : ${deleteErr.message}`,
     });
   }
 
-  return json(200, {
+  return json(req, 200, {
     ok: true,
     mode: 'permanent',
     deletedUserId: targetUserId,

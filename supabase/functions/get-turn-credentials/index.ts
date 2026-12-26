@@ -20,13 +20,43 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
-const ALLOWED_ORIGIN = Deno.env.get('APP_ORIGIN') ?? '*';
+const DEFAULT_ALLOWED_ORIGINS = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:5173',
+];
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': ALLOWED_ORIGIN,
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+function getAllowedOrigin(req: Request): string {
+  const origin = req.headers.get('origin') ?? '';
+  const raw =
+    Deno.env.get('ALLOWED_ORIGINS') ??
+    Deno.env.get('APP_ORIGIN') ??
+    '';
+  const configured = raw
+    .split(',')
+    .map((v) => v.trim())
+    .filter((v) => v && v !== '*');
+  const allowlist = new Set([...DEFAULT_ALLOWED_ORIGINS, ...configured]);
+  if (origin && allowlist.has(origin)) return origin;
+  if (
+    configured.length === 0 &&
+    (origin.endsWith('.vercel.app') ||
+      origin.endsWith('.netlify.app') ||
+      origin.endsWith('.run.app'))
+  ) {
+    return origin;
+  }
+  return configured[0] ?? 'http://localhost:3000';
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  return {
+    'Access-Control-Allow-Origin': getAllowedOrigin(req),
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+}
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
@@ -36,11 +66,11 @@ const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
-function json(status: number, payload: Record<string, unknown>) {
+function json(req: Request, status: number, payload: Record<string, unknown>) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
-      ...CORS_HEADERS,
+      ...buildCorsHeaders(req),
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'private, no-store',
     },
@@ -189,18 +219,18 @@ function hasTurnEntry(servers: RTCIceServer[]): boolean {
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: CORS_HEADERS });
+    return new Response('ok', { headers: buildCorsHeaders(req) });
   }
   if (req.method !== 'POST') {
-    return json(405, { error: 'Méthode non autorisée.' });
+    return json(req, 405, { error: 'Méthode non autorisée.' });
   }
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    return json(500, { error: 'Configuration serveur Supabase incomplète.' });
+    return json(req, 500, { error: 'Configuration serveur Supabase incomplète.' });
   }
 
   const authHeader = req.headers.get('Authorization') ?? '';
   if (!authHeader.startsWith('Bearer ')) {
-    return json(401, { error: 'Authentification requise.' });
+    return json(req, 401, { error: 'Authentification requise.' });
   }
 
   const userClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -211,7 +241,7 @@ Deno.serve(async (req: Request) => {
   // 1. Vérifier que l'appelant possède une session authentifiée valide
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData?.user) {
-    return json(401, { error: 'Session invalide ou expirée.' });
+    return json(req, 401, { error: 'Session invalide ou expirée.' });
   }
 
   // 2. Valider le contexte d'appel et vérifier la participation côté base
@@ -227,24 +257,24 @@ Deno.serve(async (req: Request) => {
 
   if (context && resourceId) {
     if (!UUID_REGEX.test(resourceId)) {
-      return json(400, { error: 'Identifiant de ressource invalide.' });
+      return json(req, 400, { error: 'Identifiant de ressource invalide.' });
     }
     if (context === 'direct_call') {
       const { error: accessErr } = await userClient.rpc('get_direct_call_access', {
         _call_id: resourceId,
       });
       if (accessErr) {
-        return json(403, { error: 'Accès refusé à cet appel privé.' });
+        return json(req, 403, { error: 'Accès refusé à cet appel privé.' });
       }
     } else if (context === 'consultation') {
       const { error: accessErr } = await userClient.rpc('verify_video_room_access', {
         _appointment_id: resourceId,
       });
       if (accessErr) {
-        return json(403, { error: 'Accès refusé à cette consultation privée.' });
+        return json(req, 403, { error: 'Accès refusé à cette consultation privée.' });
       }
     } else {
-      return json(400, { error: 'Contexte invalide.' });
+      return json(req, 400, { error: 'Contexte invalide.' });
     }
   }
 
@@ -272,7 +302,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const iceServers = mergeIceServers(DEFAULT_STUN_SERVERS, meteredServers);
-  return json(200, {
+  return json(req, 200, {
     ok: true,
     iceServers,
     turnEnabled: hasTurnEntry(iceServers),

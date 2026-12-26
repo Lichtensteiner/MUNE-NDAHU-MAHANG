@@ -28,6 +28,7 @@ import { normalizeLanguageCode } from '../i18n/config';
 import { LanguageSelector } from '../components/LanguageSelector';
 import { MemberAvatar } from '../components/MemberAvatar';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
+import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
 import { TEMPLE_EASE } from '../components/MotionPrimitives';
 import { PasswordSecurityCard } from '../components/PasswordSecurityCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -701,6 +702,7 @@ export const MemberSpacePage: React.FC = () => {
               </div>
 
               <div className="xl:col-span-5 space-y-6">
+                <OnlineUsersPanel title="Utilisateurs en ligne" />
                 <WorkspaceSectionCard
                   title="Prochains événements"
                   subtitle="Rencontres et rassemblements à Ntoum"

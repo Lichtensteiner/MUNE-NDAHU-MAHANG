@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
+import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
 import {
   WorkspaceAlertBanner,
@@ -396,6 +397,8 @@ export const EditorSpacePage: React.FC = () => {
               </p>
             </WorkspaceSectionCard>
           </div>
+
+          <OnlineUsersPanel title="Utilisateurs en ligne" />
         </div>
       )}
 

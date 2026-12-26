@@ -179,7 +179,10 @@ async function verifyAdminBearerToken(
     }
     const rolesJson = (await rolesRes.json()) as Array<{ role?: string }>;
     const allowed = rolesJson.some(
-      (r) => r.role === 'administrator' || r.role === 'responsible'
+      (r) =>
+        r.role === 'administrator' ||
+        r.role === 'spiritual_responsible' ||
+        r.role === 'responsible'
     );
     if (!allowed) {
       return {
