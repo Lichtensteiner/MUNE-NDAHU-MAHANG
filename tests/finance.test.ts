@@ -3,12 +3,19 @@ import fs from 'node:fs';
 import {
   buildAnnualFinanceSeries,
   buildArrearsList,
+  buildContributorReferenceMaps,
   buildEventFinanceSummaries,
   buildMemberAnnualSheet,
   buildMonthlyDuesRows,
   computeClosingComparison,
+  computeContributorNamePrefix,
   computeMonthlyDashboardMetrics,
   distributePaymentAcrossPeriods,
+  extractLastNameForPrefix,
+  findSimilarExternalContributors,
+  formatContributorReference,
+  getPayerKeyForRecord,
+  resolveContributorReference,
   resolveMonthlyDuesStatus,
 } from '../src/utils/financeCalculations';
 import {
@@ -16,11 +23,13 @@ import {
   buildInstitutionPdfBytes,
 } from '../src/utils/financeExports';
 import type {
+  FinanceContributorReference,
   FinanceDuesAllocation,
   FinanceDuesPayment,
   FinanceEvent,
   FinanceEventContribution,
   FinanceExpense,
+  FinanceExternalContributor,
   FinanceMemberRef,
   FinanceMonthlyClosing,
 } from '../src/types/finance';
@@ -58,6 +67,61 @@ const mArchived: FinanceMemberRef = {
   created_at: '2026-01-01T00:00:00Z',
 };
 const members = [m1, m2, m3, mArchived];
+
+const ext1: FinanceExternalContributor = {
+  id: '10000000-0000-0000-0000-000000000001',
+  contributor_code: 'EXT-2026-00001',
+  last_name: 'Ndong',
+  first_name: 'Jean-Paul',
+  full_name_normalized: 'jean paul ndong',
+  phone: '077111222',
+  notes: 'Ancien du village',
+  is_active: true,
+  created_by: m1.id,
+  updated_by: null,
+  created_at: '2026-01-05T00:00:00Z',
+  updated_at: '2026-01-05T00:00:00Z',
+};
+const ext2: FinanceExternalContributor = {
+  id: '10000000-0000-0000-0000-000000000002',
+  contributor_code: 'EXT-2026-00002',
+  last_name: 'Ékomi',
+  first_name: 'Sylvie',
+  full_name_normalized: 'sylvie ekomi',
+  phone: null,
+  notes: null,
+  is_active: true,
+  created_by: m1.id,
+  updated_by: null,
+  created_at: '2026-01-06T00:00:00Z',
+  updated_at: '2026-01-06T00:00:00Z',
+};
+const extInactive: FinanceExternalContributor = {
+  id: '10000000-0000-0000-0000-000000000003',
+  contributor_code: 'EXT-2026-00003',
+  last_name: 'Bikoro',
+  first_name: 'Marc',
+  full_name_normalized: 'marc bikoro',
+  phone: null,
+  notes: null,
+  is_active: false,
+  created_by: m1.id,
+  updated_by: null,
+  created_at: '2026-01-06T00:00:00Z',
+  updated_at: '2026-01-06T00:00:00Z',
+};
+const externals = [ext1, ext2, extInactive];
+
+// Détection d'homonymies sans fusion automatique
+assert.equal(findSimilarExternalContributors('Jean Paul', 'NDONG', externals).length, 1);
+assert.equal(findSimilarExternalContributors('NDONG', 'Jean-Paul', externals).length, 1);
+assert.equal(findSimilarExternalContributors('sylvie', 'ekomi', externals).length, 1);
+assert.equal(findSimilarExternalContributors('Lucas', 'Moussavou', externals).length, 0);
+
+// Identifiants uniques distincts entre membre inscrit et contributeur externe
+assert.equal(getPayerKeyForRecord({ member_id: m1.id }), `member:${m1.id}`);
+assert.equal(getPayerKeyForRecord({ external_contributor_id: ext1.id }), `external:${ext1.id}`);
+assert.equal(getPayerKeyForRecord({}), null);
 
 // 1 & 2. Cotisation 2 000 FCFA payée dans les délais (le 08 du mois)
 assert.equal(
@@ -149,7 +213,7 @@ const overDist = distributePaymentAcrossPeriods({
 });
 assert.equal(overDist.unallocatedFcfa, 500);
 
-// Jeu d'opérations réelles de test (vérifiées + en attente + rejetée + annulée)
+// Jeu d'opérations réelles de test (vérifiées + en attente + rejetée + annulée + contributeurs externes)
 const payments: FinanceDuesPayment[] = [
   {
     id: 'p1',
@@ -278,6 +342,51 @@ const payments: FinanceDuesPayment[] = [
     created_at: '2026-03-09T11:00:00Z',
     updated_at: '2026-03-09T12:00:00Z',
   },
+  // Versement contributeur externe #1 : multi-mois (fév + mars) payé en retard via Airtel Money (vérifié)
+  {
+    id: 'pExt1',
+    receipt_number: 'COT-2026-00007',
+    idempotency_key: 'kExt1',
+    member_id: null,
+    external_contributor_id: ext1.id,
+    total_amount_fcfa: 4000,
+    payment_date: '2026-03-14',
+    payment_method: 'airtel_money',
+    recipient_number: '077022306',
+    transaction_reference: 'AM-EXT-1',
+    observation: 'Contributeur externe multi-mois',
+    reconciliation_status: 'verified',
+    status: 'recorded',
+    recorded_by: m1.id,
+    voided_by: null,
+    voided_at: null,
+    void_reason: null,
+    recorded_after_closing: false,
+    created_at: '2026-03-14T10:00:00Z',
+    updated_at: '2026-03-14T10:00:00Z',
+  },
+  // Versement contributeur externe #2 : partiel vérifié (1 000 FCFA)
+  {
+    id: 'pExt2',
+    receipt_number: 'COT-2026-00008',
+    idempotency_key: 'kExt2',
+    member_id: null,
+    external_contributor_id: ext2.id,
+    total_amount_fcfa: 1000,
+    payment_date: '2026-03-08',
+    payment_method: 'cash',
+    transaction_reference: null,
+    observation: 'Paiement partiel externe',
+    reconciliation_status: 'verified',
+    status: 'recorded',
+    recorded_by: m1.id,
+    voided_by: null,
+    voided_at: null,
+    void_reason: null,
+    recorded_after_closing: false,
+    created_at: '2026-03-08T10:00:00Z',
+    updated_at: '2026-03-08T10:00:00Z',
+  },
 ];
 
 const allocations: FinanceDuesAllocation[] = [
@@ -287,6 +396,9 @@ const allocations: FinanceDuesAllocation[] = [
   { id: 'aPending', payment_id: 'pPending', member_id: m2.id, period_year: 2026, period_month: 3, amount_fcfa: 1000, is_late: true, is_post_closing_regularization: false, status: 'recorded', created_at: '2026-03-20T10:00:00Z' },
   { id: 'aRejected', payment_id: 'pRejected', member_id: m2.id, period_year: 2026, period_month: 3, amount_fcfa: 1000, is_late: true, is_post_closing_regularization: false, status: 'recorded', created_at: '2026-03-21T10:00:00Z' },
   { id: 'aVoid', payment_id: 'pVoid', member_id: m2.id, period_year: 2026, period_month: 3, amount_fcfa: 1000, is_late: false, is_post_closing_regularization: false, status: 'voided', created_at: '2026-03-09T11:00:00Z' },
+  { id: 'aExt1Feb', payment_id: 'pExt1', member_id: null, external_contributor_id: ext1.id, period_year: 2026, period_month: 2, amount_fcfa: 2000, is_late: true, is_post_closing_regularization: false, status: 'recorded', created_at: '2026-03-14T10:00:00Z' },
+  { id: 'aExt1Mar', payment_id: 'pExt1', member_id: null, external_contributor_id: ext1.id, period_year: 2026, period_month: 3, amount_fcfa: 2000, is_late: true, is_post_closing_regularization: false, status: 'recorded', created_at: '2026-03-14T10:00:00Z' },
+  { id: 'aExt2Mar', payment_id: 'pExt2', member_id: null, external_contributor_id: ext2.id, period_year: 2026, period_month: 3, amount_fcfa: 1000, is_late: false, is_post_closing_regularization: false, status: 'recorded', created_at: '2026-03-08T10:00:00Z' },
 ];
 
 const events: FinanceEvent[] = [
@@ -327,6 +439,29 @@ const eventContribs: FinanceEventContribution[] = [
     void_reason: null,
     created_at: '2026-03-15T10:00:00Z',
   },
+  // Contribution exceptionnelle d'un contributeur externe (vérifiée)
+  {
+    id: 'ecExt1',
+    reference_number: 'EVT-2026-00003',
+    idempotency_key: 'kecExt1',
+    finance_event_id: 'ev1',
+    member_id: null,
+    external_contributor_id: ext1.id,
+    contributor_name: 'Jean-Paul Ndong',
+    amount_fcfa: 5000,
+    contribution_date: '2026-03-16',
+    payment_method: 'cash',
+    recipient_number: null,
+    transaction_reference: null,
+    observation: 'Soutien cérémonie',
+    reconciliation_status: 'verified',
+    status: 'recorded',
+    recorded_by: m1.id,
+    voided_by: null,
+    voided_at: null,
+    void_reason: null,
+    created_at: '2026-03-16T10:00:00Z',
+  },
   // Contribution en attente (ne doit pas être incluse dans le bilan événement ni le solde)
   {
     id: 'ecPending',
@@ -362,7 +497,6 @@ const expenses: FinanceExpense[] = [
     expense_date: '2026-03-20',
     beneficiary: 'Fournisseur Ntoum',
     description: 'Bougies et encens',
-    receipt_path: null,
     finance_event_id: 'ev1',
     status: 'recorded',
     recorded_by: m1.id,
@@ -395,7 +529,8 @@ const closing: FinanceMonthlyClosing = {
   reopen_reason: null,
 };
 
-const marchRows = buildMonthlyDuesRows({
+// Membres inscrits uniquement (compatibilité clôture initiale)
+const registeredOnlyMarchRows = buildMonthlyDuesRows({
   members,
   payments,
   allocations,
@@ -403,23 +538,39 @@ const marchRows = buildMonthlyDuesRows({
   month: 3,
   referenceDateIso: '2026-03-25',
 });
-assert.equal(marchRows.length, 3); // membre archivé exclu
-assert.equal(marchRows.find((r) => r.memberId === m1.id)?.status, 'paid_on_time');
-assert.equal(marchRows.find((r) => r.memberId === m2.id)?.status, 'partial');
-assert.equal(marchRows.find((r) => r.memberId === m2.id)?.paidFcfa, 1000); // pPending et pRejected exclus
-assert.equal(marchRows.find((r) => r.memberId === m2.id)?.pendingVerificationFcfa, 1000);
-assert.equal(marchRows.find((r) => r.memberId === m3.id)?.status, 'paid_late');
+assert.equal(registeredOnlyMarchRows.length, 3); // membre archivé exclu
+assert.equal(registeredOnlyMarchRows.find((r) => r.memberId === m1.id)?.status, 'paid_on_time');
+assert.equal(registeredOnlyMarchRows.find((r) => r.memberId === m2.id)?.status, 'partial');
+assert.equal(registeredOnlyMarchRows.find((r) => r.memberId === m2.id)?.paidFcfa, 1000);
+assert.equal(registeredOnlyMarchRows.find((r) => r.memberId === m2.id)?.pendingVerificationFcfa, 1000);
+assert.equal(registeredOnlyMarchRows.find((r) => r.memberId === m3.id)?.status, 'paid_late');
 
-const closingComp = computeClosingComparison({ closing, liveRows: marchRows });
-assert.equal(closing.initial_collected_fcfa, 3000); // bilan initial intact
+const closingComp = computeClosingComparison({ closing, liveRows: registeredOnlyMarchRows });
+assert.equal(closing.initial_collected_fcfa, 3000);
 assert.equal(closingComp.postClosingCollectedFcfa, 2000);
 assert.equal(closingComp.postClosingRegularizationsCount, 1);
 assert.equal(closingComp.liveCollectedFcfa, 5000);
 assert.equal(closingComp.liveRemainingFcfa, 1000);
 
-// 8 & 11. Dépenses, ventilation Airtel Money / Moov Money & strictement vérifié
+// Vue combinée (membres inscrits + contributeurs externes actifs)
+const combinedMarchRows = buildMonthlyDuesRows({
+  members,
+  externalContributors: externals,
+  payments,
+  allocations,
+  year: 2026,
+  month: 3,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(combinedMarchRows.length, 5); // 3 inscrits actifs + 2 externes actifs (inactif exclu)
+assert.equal(combinedMarchRows.find((r) => r.payerKey === `external:${ext1.id}`)?.status, 'paid_late');
+assert.equal(combinedMarchRows.find((r) => r.payerKey === `external:${ext2.id}`)?.status, 'partial');
+assert.equal(combinedMarchRows.find((r) => r.payerKey === `external:${ext2.id}`)?.paidFcfa, 1000);
+
+// 8 & 11. Dépenses, ventilation Airtel/Moov, catégories (inscrits vs externes) et total combiné
 const marchMetrics = computeMonthlyDashboardMetrics({
   members,
+  externalContributors: externals,
   payments,
   allocations,
   expenses,
@@ -428,19 +579,26 @@ const marchMetrics = computeMonthlyDashboardMetrics({
   month: 3,
   referenceDateIso: '2026-03-25',
 });
-assert.equal(marchMetrics.expectedDuesFcfa, 6000);
-assert.equal(marchMetrics.collectedDuesFcfa, 5000); // pPending & pRejected exclus
-assert.equal(marchMetrics.remainingDuesFcfa, 1000);
-assert.equal(marchMetrics.monthAirtelMoneyFcfa, 2000); // uniquement p1 vérifié (pPending & ecPending exclus)
-assert.equal(marchMetrics.monthMoovMoneyFcfa, 26000); // p2 (1000) + ec1 (25000), pRejected exclu
-assert.equal(marchMetrics.monthOtherChannelFcfa, 2000); // p3 espèces
+assert.equal(marchMetrics.totalMembers, 5);
+assert.equal(marchMetrics.registeredMembersCount, 3);
+assert.equal(marchMetrics.externalContributorsCount, 2);
+assert.equal(marchMetrics.expectedDuesFcfa, 10000); // 5 x 2000
+assert.equal(marchMetrics.monthRegisteredCollectedFcfa, 5000); // m1(2000)+m2(1000)+m3(2000)
+assert.equal(marchMetrics.monthExternalCollectedFcfa, 3000); // ext1(2000 mars)+ext2(1000 mars)
+assert.equal(marchMetrics.collectedDuesFcfa, 8000); // combiné mars
+assert.equal(marchMetrics.remainingDuesFcfa, 2000); // m2(1000)+ext2(1000)
+assert.equal(marchMetrics.monthAirtelMoneyFcfa, 6000); // p1(2000)+pExt1(4000)
+assert.equal(marchMetrics.monthMoovMoneyFcfa, 26000); // p2(1000)+ec1(25000)
+assert.equal(marchMetrics.monthOtherChannelFcfa, 8000); // p3(2000)+pExt2(1000)+ecExt1(5000)
 assert.equal(marchMetrics.pendingVerificationCount, 2); // pPending + ecPending
-assert.equal(marchMetrics.pendingVerificationFcfa, 6000); // 1000 + 5000
-assert.equal(marchMetrics.totalDuesCollectedAllTimeFcfa, 5000);
-assert.equal(marchMetrics.totalEventContributionsAllTimeFcfa, 25000);
+assert.equal(marchMetrics.pendingVerificationFcfa, 6000);
+assert.equal(marchMetrics.registeredDuesAllTimeFcfa, 5000);
+assert.equal(marchMetrics.externalDuesAllTimeFcfa, 5000); // pExt1(4000)+pExt2(1000)
+assert.equal(marchMetrics.totalDuesCollectedAllTimeFcfa, 10000);
+assert.equal(marchMetrics.totalEventContributionsAllTimeFcfa, 30000); // ec1(25000)+ecExt1(5000)
 assert.equal(marchMetrics.totalExpensesAllTimeFcfa, 10000);
-assert.equal(marchMetrics.treasuryBalanceFcfa, 20000); // 5000 + 25000 - 10000
-assert.equal(marchMetrics.lateMembersCount, 1); // m2 (partiel après le 10)
+assert.equal(marchMetrics.treasuryBalanceFcfa, 30000); // 10000 + 30000 - 10000
+assert.equal(marchMetrics.lateMembersCount, 2); // m2 + ext2 (partiels après le 10)
 
 // 9. Bilan financier distinct d'un événement (séparé des cotisations ordinaires)
 const [evSum] = buildEventFinanceSummaries({
@@ -448,16 +606,17 @@ const [evSum] = buildEventFinanceSummaries({
   contributions: eventContribs,
   expenses,
 });
-assert.equal(evSum.contributionsCount, 1);
+assert.equal(evSum.contributionsCount, 2); // ec1 + ecExt1
 assert.equal(evSum.pendingContributionsCount, 1);
-assert.equal(evSum.contributionsFcfa, 25000);
+assert.equal(evSum.contributionsFcfa, 30000);
 assert.equal(evSum.expensesFcfa, 10000);
-assert.equal(evSum.balanceFcfa, 15000);
+assert.equal(evSum.balanceFcfa, 20000);
 assert.equal(evSum.budgetGapFcfa, 40000);
 
-// Série annuelle 12 mois + retards + fiche membre
+// Série annuelle 12 mois + retards + fiches individuelles (membre inscrit & externe)
 const series = buildAnnualFinanceSeries({
   members,
+  externalContributors: externals,
   payments,
   allocations,
   expenses,
@@ -466,16 +625,21 @@ const series = buildAnnualFinanceSeries({
   referenceDateIso: '2026-03-25',
 });
 assert.equal(series.length, 12);
-assert.equal(series[2].cumulativeBalanceFcfa, 20000);
+assert.equal(series[2].cumulativeBalanceFcfa, 30000);
 
 const arrears = buildArrearsList({
   members,
+  externalContributors: externals,
   payments,
   allocations,
   year: 2026,
   referenceDateIso: '2026-03-25',
 });
-assert.ok(arrears.some((a) => a.memberId === m2.id && a.overdueMonthCount === 3));
+assert.ok(arrears.some((a) => a.payerKey === `member:${m2.id}` && a.overdueMonthCount === 3));
+// ext1 a payé février et mars (4000) -> seul janvier reste en retard
+assert.ok(arrears.some((a) => a.payerKey === `external:${ext1.id}` && a.overdueMonthCount === 1));
+// ext2 a payé 1000 en mars -> 3 mois impayés/partiels
+assert.ok(arrears.some((a) => a.payerKey === `external:${ext2.id}` && a.overdueMonthCount === 3));
 
 const m1Sheet = buildMemberAnnualSheet({
   member: m1,
@@ -487,24 +651,38 @@ const m1Sheet = buildMemberAnnualSheet({
 assert.equal(m1Sheet.rows.length, 12);
 assert.equal(m1Sheet.totalPaidFcfa, 2000);
 
+const ext1Sheet = buildMemberAnnualSheet({
+  externalContributor: ext1,
+  payments,
+  allocations,
+  year: 2026,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(ext1Sheet.rows.length, 12);
+assert.equal(ext1Sheet.totalPaidFcfa, 4000);
+assert.equal(ext1Sheet.regularizationsCount, 2); // fév + mars payés en retard
+
 // Exports PDF & Excel (sans dépendance externe ni window.open)
 const sampleExport = {
   title: 'Rapport mensuel des cotisations',
   periodLabel: 'Mars 2026',
   generatedAtLabel: '26 mars 2026',
-  headers: ['Membre', 'Versé (FCFA)', 'Statut'],
-  rows: [['Jean Mba', 2000, 'Payé dans les délais'], ['Marie Nguema', 1000, 'Paiement partiel']],
-  totals: [{ label: 'Total encaissé', value: '3 000 FCFA' }],
+  headers: ['Nom', 'Catégorie', 'Versé (FCFA)', 'Statut'],
+  rows: [
+    ['Jean Mba', 'Membre inscrit', 2000, 'Payé dans les délais'],
+    ['Jean-Paul Ndong', 'Contributeur externe', 2000, 'Payé en retard'],
+  ],
+  totals: [{ label: 'Total encaissé', value: '4 000 FCFA' }],
 };
 const excelXml = buildExcelWorkbookXml(sampleExport);
 assert.ok(excelXml.includes('MUNE NDAHU MAHANG'));
-assert.ok(excelXml.includes('Excel.Sheet'));
+assert.ok(excelXml.includes('Contributeur externe'));
 assert.ok(excelXml.includes('2000'));
 const pdfBytes = buildInstitutionPdfBytes(sampleExport);
 const pdfHeader = new TextDecoder().decode(pdfBytes.slice(0, 8));
 assert.ok(pdfHeader.startsWith('%PDF-1.4'));
 
-// 10 & 12. Audit statique des autorisations RBAC, RLS SQL et intégrations pages
+// 10 & 12. Audit statique des autorisations RBAC, RLS SQL, contributeurs externes & intégrations pages
 const sql = fs.readFileSync('supabase/migrations/202701030001_financial_management_and_treasury.sql', 'utf8');
 assert.ok(sql.includes('CREATE OR REPLACE FUNCTION public.is_finance_admin'));
 assert.ok(sql.includes("ur.role = 'administrator'"));
@@ -514,6 +692,12 @@ assert.ok(sql.includes('ENABLE ROW LEVEL SECURITY'));
 assert.ok(sql.includes('REVOKE INSERT, UPDATE, DELETE ON public.finance_dues_payments'));
 assert.ok(sql.includes('REVOKE INSERT, UPDATE, DELETE ON public.finance_expenses'));
 assert.ok(sql.includes('REVOKE INSERT, UPDATE, DELETE ON public.finance_audit_logs'));
+assert.ok(sql.includes('REVOKE INSERT, UPDATE, DELETE ON public.finance_external_contributors'));
+assert.ok(sql.includes('chk_finance_payment_single_payer'));
+assert.ok(sql.includes('chk_finance_alloc_single_payer'));
+assert.ok(sql.includes('create_finance_external_contributor'));
+assert.ok(sql.includes('update_finance_external_contributor'));
+assert.ok(sql.includes('finance_external_contributors'));
 assert.ok(sql.includes('member_id = auth.uid()'));
 assert.ok(sql.includes('finance-receipts'));
 assert.ok(sql.includes('void_finance_dues_payment'));
@@ -524,6 +708,12 @@ assert.ok(sql.includes('reconciliation_status'));
 assert.ok(sql.includes('pending_verification'));
 assert.ok(sql.includes('verify_finance_dues_payment'));
 assert.ok(sql.includes('verify_finance_event_contribution'));
+// Aucune création de compte Auth ou rôle lors de la création d'un contributeur externe
+const extRpcSection = sql.slice(
+  sql.indexOf('create_finance_external_contributor'),
+  sql.indexOf('update_finance_external_contributor')
+);
+assert.ok(!/INSERT\s+INTO\s+auth\.users|INSERT\s+INTO\s+public\.user_roles|INSERT\s+INTO\s+public\.profiles/i.test(extRpcSection));
 
 const adminSrc = fs.readFileSync('src/pages/AdminDashboardPage.tsx', 'utf8');
 assert.ok(adminSrc.includes("label: 'Gestion financière & Cotisations'"));
@@ -540,11 +730,232 @@ assert.ok(channelsSrc.includes('Informations de versement'));
 assert.ok(channelsSrc.includes('OFFICIAL_AIRTEL_MONEY_NUMBER'));
 assert.ok(channelsSrc.includes('OFFICIAL_MOOV_MONEY_NUMBER'));
 
+const payModalSrc = fs.readFileSync('src/components/finance/PaymentRecordModal.tsx', 'utf8');
+assert.ok(payModalSrc.includes('Option A : Membre inscrit'));
+assert.ok(payModalSrc.includes('Option B : Contributeur externe'));
+assert.ok(payModalSrc.includes('findSimilarExternalContributors'));
+
 const financeWsSrc = fs.readFileSync('src/components/finance/FinanceWorkspace.tsx', 'utf8');
 assert.ok(financeWsSrc.includes("const canWrite = mode === 'admin' && roles.includes('administrator')"));
 assert.ok(financeWsSrc.includes('Compte rendu mensuel'));
 assert.ok(financeWsSrc.includes('OfficialPaymentChannelsCard'));
+assert.ok(financeWsSrc.includes('ExternalContributorSheetModal'));
+assert.ok(financeWsSrc.includes('Contributeurs externes'));
 assert.ok(!financeWsSrc.includes('window.open'));
 assert.ok(!financeWsSrc.includes('window.alert'));
 
-console.log('ALL FINANCIAL MANAGEMENT, MOBILE MONEY RECONCILIATION, AIRTEL/MOOV, REPORTS, RBAC & SQL RLS TESTS PASSED (15/15)');
+// ---------------------------------------------------------------------------
+// 13. Nouveau système unifié de références contributeurs & suppression preuves
+// ---------------------------------------------------------------------------
+
+// Normalisation des préfixes (accents, noms courts, ponctuation, vide)
+assert.equal(computeContributorNamePrefix('Ékomi'), 'EKO');
+assert.equal(computeContributorNamePrefix('Ndong'), 'NDO');
+assert.equal(computeContributorNamePrefix('Li'), 'LIX');
+assert.equal(computeContributorNamePrefix('A'), 'AXX');
+assert.equal(computeContributorNamePrefix('O’Brien'), 'OBR');
+assert.equal(computeContributorNamePrefix('   '), 'XXX');
+
+// Extraction du nom de famille depuis full_name (avec fallback email)
+assert.equal(extractLastNameForPrefix('Jean Mba', 'jean@citrag.ga'), 'MBA');
+assert.equal(extractLastNameForPrefix('Jean-Paul Ndong', null), 'NDO');
+assert.equal(extractLastNameForPrefix('   ', 'antonio@citrag.ga'), 'ANT');
+assert.equal(extractLastNameForPrefix('', null), 'XXX');
+
+// Formatage chronologique (3+ chiffres, passage au millier sans troncature)
+assert.equal(formatContributorReference('Memba', 1, 'MEMBRE'), 'MEM-001-MEMBRE');
+assert.equal(formatContributorReference('Antoine', 3, 'RESPONSABLE'), 'ANT-003-RESPONSABLE');
+assert.equal(formatContributorReference('Ludovic', 4, 'TRESORIER'), 'LUD-004-TRESORIER');
+assert.equal(formatContributorReference('Mba', 1000, 'SECRETAIRE_GENERAL'), 'MBA-1000-SECRETAIRE_GENERAL');
+
+// Jeu de références contributeurs couvrant membres inscrits + contributeurs externes
+const contributorRefs: FinanceContributorReference[] = [
+  {
+    id: 'ref-1',
+    member_id: m1.id,
+    external_contributor_id: null,
+    seq_number: 1,
+    contributor_reference: 'MBA-001-PRESIDENT',
+    institutional_status: 'PRESIDENT',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    updated_by: null,
+  },
+  {
+    id: 'ref-2',
+    member_id: m2.id,
+    external_contributor_id: null,
+    seq_number: 2,
+    contributor_reference: 'NGU-002-MEMBRE',
+    institutional_status: 'MEMBRE',
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    updated_by: null,
+  },
+  {
+    id: 'ref-3',
+    member_id: null,
+    external_contributor_id: ext1.id,
+    seq_number: 3,
+    contributor_reference: 'NDO-003-RESPONSABLE',
+    institutional_status: 'RESPONSABLE',
+    created_at: '2026-01-05T00:00:00Z',
+    updated_at: '2026-01-05T00:00:00Z',
+    updated_by: null,
+  },
+  {
+    id: 'ref-4',
+    member_id: null,
+    external_contributor_id: ext2.id,
+    seq_number: 4,
+    contributor_reference: 'EKO-004-TRESORIER',
+    institutional_status: 'TRESORIER',
+    created_at: '2026-01-06T00:00:00Z',
+    updated_at: '2026-01-06T00:00:00Z',
+    updated_by: null,
+  },
+];
+
+// Résolution via cartes d'indexation
+const refMaps = buildContributorReferenceMaps(contributorRefs);
+assert.equal(resolveContributorReference(refMaps, { memberId: m1.id })?.contributor_reference, 'MBA-001-PRESIDENT');
+assert.equal(resolveContributorReference(refMaps, { externalContributorId: ext1.id })?.contributor_reference, 'NDO-003-RESPONSABLE');
+assert.equal(resolveContributorReference(refMaps, { memberId: m3.id }), null);
+
+// Unicité des numéros chronologiques et des références
+assert.equal(new Set(contributorRefs.map((r) => r.seq_number)).size, contributorRefs.length);
+assert.equal(new Set(contributorRefs.map((r) => r.contributor_reference)).size, contributorRefs.length);
+
+// Rattachement dans buildMonthlyDuesRows, buildArrearsList et buildMemberAnnualSheet
+const rowsWithRefs = buildMonthlyDuesRows({
+  members,
+  externalContributors: externals,
+  contributorReferences: contributorRefs,
+  payments,
+  allocations,
+  year: 2026,
+  month: 3,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(rowsWithRefs.find((r) => r.memberId === m1.id)?.contributorReference, 'MBA-001-PRESIDENT');
+assert.equal(rowsWithRefs.find((r) => r.memberId === m1.id)?.institutionalStatus, 'PRESIDENT');
+assert.equal(rowsWithRefs.find((r) => r.externalContributorId === ext1.id)?.contributorReference, 'NDO-003-RESPONSABLE');
+assert.equal(rowsWithRefs.find((r) => r.externalContributorId === ext1.id)?.institutionalStatus, 'RESPONSABLE');
+assert.equal(rowsWithRefs.find((r) => r.externalContributorId === ext2.id)?.contributorReference, 'EKO-004-TRESORIER');
+
+const arrearsWithRefs = buildArrearsList({
+  members,
+  externalContributors: externals,
+  contributorReferences: contributorRefs,
+  payments,
+  allocations,
+  year: 2026,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(arrearsWithRefs.find((a) => a.payerKey === `member:${m2.id}`)?.contributorReference, 'NGU-002-MEMBRE');
+assert.equal(arrearsWithRefs.find((a) => a.payerKey === `external:${ext1.id}`)?.contributorReference, 'NDO-003-RESPONSABLE');
+
+const m1SheetWithRef = buildMemberAnnualSheet({
+  member: m1,
+  contributorReference: contributorRefs[0],
+  payments,
+  allocations,
+  year: 2026,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(m1SheetWithRef.rows[0]?.contributorReference, 'MBA-001-PRESIDENT');
+assert.equal(m1SheetWithRef.rows[0]?.institutionalStatus, 'PRESIDENT');
+
+const ext1SheetWithRef = buildMemberAnnualSheet({
+  externalContributor: ext1,
+  contributorReference: contributorRefs[2],
+  payments,
+  allocations,
+  year: 2026,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(ext1SheetWithRef.rows[0]?.contributorReference, 'NDO-003-RESPONSABLE');
+assert.equal(ext1SheetWithRef.rows[0]?.institutionalStatus, 'RESPONSABLE');
+
+// Exports Excel & PDF avec référence contributeur et statut institutionnel
+const refExport = {
+  title: 'Rapport mensuel des cotisations',
+  periodLabel: 'Mars 2026',
+  generatedAtLabel: '26 mars 2026',
+  headers: ['Référence', 'Nom', 'Statut institutionnel', 'Versé (FCFA)'],
+  rows: [
+    ['MBA-001-PRESIDENT', 'Jean Mba', 'Président', 2000],
+    ['NDO-003-RESPONSABLE', 'Jean-Paul Ndong', 'Responsable', 2000],
+  ],
+  totals: [{ label: 'Total encaissé', value: '4 000 FCFA' }],
+};
+const refExcelXml = buildExcelWorkbookXml(refExport);
+assert.ok(refExcelXml.includes('MBA-001-PRESIDENT'));
+assert.ok(refExcelXml.includes('NDO-003-RESPONSABLE'));
+assert.ok(refExcelXml.includes('Responsable'));
+const refPdfBytes = buildInstitutionPdfBytes(refExport);
+const refPdfText = new TextDecoder().decode(refPdfBytes);
+assert.ok(refPdfText.startsWith('%PDF-1.4'));
+assert.ok(refPdfText.includes('MBA-001-PRESIDENT'));
+assert.ok(refPdfText.includes('NDO-003-RESPONSABLE'));
+
+// Audit statique : aucune logique d'upload de capture/justificatif dans les services et UI finance
+const financeServiceSrc = fs.readFileSync('src/services/financeService.ts', 'utf8');
+const financeUiFiles = fs
+  .readdirSync('src/components/finance')
+  .filter((f) => f.endsWith('.tsx'))
+  .map((f) => `src/components/finance/${f}`);
+
+for (const file of ['src/services/financeService.ts', ...financeUiFiles]) {
+  const src = fs.readFileSync(file, 'utf8');
+  assert.ok(!src.includes('uploadFinanceReceipt'), `uploadFinanceReceipt trouvé dans ${file}`);
+  assert.ok(!src.includes('createFinanceReceiptSignedUrl'), `createFinanceReceiptSignedUrl trouvé dans ${file}`);
+  assert.ok(!src.includes('openReceipt'), `openReceipt trouvé dans ${file}`);
+  assert.ok(!src.includes('type="file"'), `input file trouvé dans ${file}`);
+  assert.ok(!src.includes('finance-receipts'), `finance-receipts trouvé dans ${file}`);
+}
+
+assert.ok(financeServiceSrc.includes('updateContributorInstitutionalStatus'));
+assert.ok(financeServiceSrc.includes('finance_contributor_references'));
+
+// Audit statique de la migration incrémentale 202701040001
+const refSql = fs.readFileSync(
+  'supabase/migrations/202701040001_contributor_references_and_remove_proofs.sql',
+  'utf8'
+);
+assert.ok(refSql.includes('finance_contributor_ref_seq'));
+assert.ok(refSql.includes('NO CYCLE'));
+assert.ok(refSql.includes('chk_finance_contrib_ref_single_owner'));
+assert.ok(refSql.includes('trg_freeze_finance_contributor_reference'));
+assert.ok(refSql.includes('trg_prevent_delete_finance_contributor_reference'));
+assert.ok(
+  refSql.includes(
+    'DROP FUNCTION IF EXISTS public.create_finance_external_contributor(text, text, text, text, boolean);'
+  )
+);
+for (const status of [
+  'MEMBRE',
+  'RESPONSABLE',
+  'TRESORIER',
+  'SECRETAIRE_GENERAL',
+  'PRESIDENT',
+  'AUTRE',
+]) {
+  assert.ok(refSql.includes(`'${status}'`), `Statut ${status} absent de la migration`);
+}
+assert.ok(refSql.includes('ENABLE ROW LEVEL SECURITY'));
+assert.ok(refSql.includes('REVOKE INSERT, UPDATE, DELETE ON public.finance_contributor_references'));
+assert.ok(refSql.includes('DO $backfill$'));
+assert.ok(refSql.includes('ORDER BY created_at ASC, entity_id ASC'));
+
+// Aucun DROP COLUMN ni DELETE storage actif hors commentaires
+const activeRefSqlLines = refSql
+  .split('\n')
+  .filter((line) => !line.trimStart().startsWith('--'))
+  .join('\n');
+assert.ok(!/DROP\s+COLUMN/i.test(activeRefSqlLines));
+assert.ok(!/DELETE\s+FROM\s+storage\.objects/i.test(activeRefSqlLines));
+
+console.log(
+  'ALL FINANCIAL MANAGEMENT, CONTRIBUTOR REFERENCES, PROOF REMOVAL, EXTERNAL CONTRIBUTORS, MOBILE MONEY RECONCILIATION, AIRTEL/MOOV, REPORTS, RBAC & SQL RLS TESTS PASSED'
+);

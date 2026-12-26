@@ -167,17 +167,76 @@ export interface FinanceMemberRef {
   created_at: string;
 }
 
+export type FinancePayerType = 'registered_member' | 'external_contributor';
+
+export type InstitutionalStatus =
+  | 'MEMBRE'
+  | 'RESPONSABLE'
+  | 'TRESORIER'
+  | 'SECRETAIRE_GENERAL'
+  | 'PRESIDENT'
+  | 'AUTRE';
+
+export const INSTITUTIONAL_STATUS_LIST: readonly InstitutionalStatus[] = [
+  'MEMBRE',
+  'RESPONSABLE',
+  'TRESORIER',
+  'SECRETAIRE_GENERAL',
+  'PRESIDENT',
+  'AUTRE',
+] as const;
+
+export const INSTITUTIONAL_STATUS_LABELS: Record<InstitutionalStatus, string> = {
+  MEMBRE: 'Membre',
+  RESPONSABLE: 'Responsable',
+  TRESORIER: 'Trésorier',
+  SECRETAIRE_GENERAL: 'Secrétaire général',
+  PRESIDENT: 'Président',
+  AUTRE: 'Autre',
+};
+
+/**
+ * Référence institutionnelle unifiée (membres inscrits ET contributeurs externes).
+ * Strictement indépendante des rôles techniques RBAC (administrator, member, spiritual_responsible...).
+ */
+export interface FinanceContributorReference {
+  id: string;
+  member_id: string | null;
+  external_contributor_id: string | null;
+  seq_number: number;
+  contributor_reference: string;
+  institutional_status: InstitutionalStatus;
+  created_at: string;
+  updated_at: string;
+  updated_by?: string | null;
+}
+
+export interface FinanceExternalContributor {
+  id: string;
+  contributor_code: string;
+  last_name: string;
+  first_name: string;
+  full_name_normalized: string;
+  phone: string | null;
+  notes: string | null;
+  is_active: boolean;
+  created_by: string;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface FinanceDuesPayment {
   id: string;
   receipt_number: string;
   idempotency_key: string;
-  member_id: string;
+  member_id: string | null;
+  external_contributor_id?: string | null;
   total_amount_fcfa: number;
   payment_date: string; // YYYY-MM-DD
   payment_method: DuesPaymentMethod;
   recipient_number?: string | null;
   transaction_reference: string | null;
-  proof_path?: string | null;
   observation: string | null;
   reconciliation_status?: ReconciliationStatus;
   verified_by?: string | null;
@@ -196,7 +255,8 @@ export interface FinanceDuesPayment {
 export interface FinanceDuesAllocation {
   id: string;
   payment_id: string;
-  member_id: string;
+  member_id: string | null;
+  external_contributor_id?: string | null;
   period_year: number;
   period_month: number; // 1..12
   amount_fcfa: number;
@@ -247,13 +307,13 @@ export interface FinanceEventContribution {
   idempotency_key: string;
   finance_event_id: string;
   member_id: string | null;
+  external_contributor_id?: string | null;
   contributor_name: string;
   amount_fcfa: number;
   contribution_date: string;
   payment_method: DuesPaymentMethod;
   recipient_number?: string | null;
   transaction_reference: string | null;
-  proof_path?: string | null;
   observation: string | null;
   reconciliation_status?: ReconciliationStatus;
   verified_by?: string | null;
@@ -277,7 +337,6 @@ export interface FinanceExpense {
   expense_date: string;
   beneficiary: string | null;
   description: string;
-  receipt_path: string | null;
   finance_event_id: string | null;
   status: DuesRecordStatus;
   recorded_by: string;
@@ -306,7 +365,14 @@ export interface DuesAllocationInput {
 }
 
 export interface MemberMonthlyDuesRow {
+  payerType: FinancePayerType;
+  payerKey: string;
   memberId: string;
+  externalContributorId?: string | null;
+  contributorCode?: string | null;
+  contributorReference?: string | null;
+  institutionalStatus?: InstitutionalStatus | null;
+  phone?: string | null;
   memberNumber: number | null;
   memberName: string;
   memberEmail: string;
@@ -329,7 +395,13 @@ export interface MemberMonthlyDuesRow {
 }
 
 export interface MemberArrearsRow {
+  payerType: FinancePayerType;
+  payerKey: string;
   memberId: string;
+  externalContributorId?: string | null;
+  contributorCode?: string | null;
+  contributorReference?: string | null;
+  institutionalStatus?: InstitutionalStatus | null;
   memberNumber: number | null;
   memberName: string;
   memberEmail: string;
@@ -347,6 +419,8 @@ export interface MonthlyDashboardMetrics {
   year: number;
   month: number;
   totalMembers: number;
+  registeredMembersCount: number;
+  externalContributorsCount: number;
   paidCount: number;
   paidOnTimeCount: number;
   paidLateCount: number;
@@ -355,6 +429,8 @@ export interface MonthlyDashboardMetrics {
   lateMembersCount: number;
   expectedDuesFcfa: number;
   collectedDuesFcfa: number;
+  monthRegisteredCollectedFcfa: number;
+  monthExternalCollectedFcfa: number;
   remainingDuesFcfa: number;
   monthExpensesFcfa: number;
   monthEventContributionsFcfa: number;
@@ -366,6 +442,8 @@ export interface MonthlyDashboardMetrics {
   totalAirtelMoneyAllTimeFcfa: number;
   totalMoovMoneyAllTimeFcfa: number;
   totalDuesCollectedAllTimeFcfa: number;
+  registeredDuesAllTimeFcfa: number;
+  externalDuesAllTimeFcfa: number;
   totalEventContributionsAllTimeFcfa: number;
   totalExpensesAllTimeFcfa: number;
   treasuryBalanceFcfa: number;
@@ -398,6 +476,8 @@ export interface FinanceWorkspaceBundle {
   migrationPending: boolean;
   settings: FinanceSettings;
   members: FinanceMemberRef[];
+  externalContributors: FinanceExternalContributor[];
+  contributorReferences: FinanceContributorReference[];
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   closings: FinanceMonthlyClosing[];

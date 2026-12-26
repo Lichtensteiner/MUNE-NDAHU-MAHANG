@@ -6,7 +6,6 @@ import {
   CalendarDays,
   CheckCircle2,
   Clock,
-  Download,
   Edit3,
   Eye,
   FileSpreadsheet,
@@ -14,6 +13,7 @@ import {
   History,
   Loader2,
   Lock,
+  Phone,
   Plus,
   Receipt,
   RefreshCw,
@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Trash2,
   Unlock,
+  UserPlus,
   Users,
   Wallet,
   X,
@@ -31,13 +32,12 @@ import {
   closeFinanceMonth,
   correctDuesPayment,
   correctFinanceExpense,
-  createFinanceReceiptSignedUrl,
+  createExternalContributor,
   fetchFinanceWorkspaceBundle,
   recordEventContribution,
   recordFinanceExpense,
   reopenFinanceMonth,
   saveFinanceEvent,
-  uploadFinanceReceipt,
   verifyDuesPayment,
   verifyEventContribution,
   voidDuesPayment,
@@ -48,6 +48,8 @@ import {
   DUES_STATUS_META,
   EXPENSE_CATEGORY_LABELS,
   FINANCE_EVENT_STATUS_LABELS,
+  INSTITUTIONAL_STATUS_LABELS,
+  INSTITUTIONAL_STATUS_LIST,
   MONTH_LABELS_FR,
   OFFICIAL_AIRTEL_MONEY_NUMBER,
   OFFICIAL_MOOV_MONEY_NUMBER,
@@ -60,9 +62,12 @@ import {
   type FinanceEvent,
   type FinanceEventStatus,
   type FinanceExpense,
+  type FinanceExternalContributor,
   type FinanceMemberRef,
+  type FinancePayerType,
   type FinanceReportType,
   type FinanceWorkspaceBundle,
+  type InstitutionalStatus,
   type MonthlyDuesStatus,
   type ReconciliationStatus,
 } from '../../types/finance';
@@ -70,14 +75,18 @@ import {
   DEFAULT_FINANCE_SETTINGS,
   buildAnnualFinanceSeries,
   buildArrearsList,
+  buildContributorReferenceMaps,
   buildEventFinanceSummaries,
   buildMonthlyDuesRows,
   computeClosingComparison,
+  computeContributorNamePrefix,
   computeMonthlyDashboardMetrics,
+  findSimilarExternalContributors,
   formatFcfa,
   formatPeriodLabel,
   generateIdempotencyKey,
   getCurrentGabonYearMonth,
+  getExternalContributorDisplayName,
   getGabonTodayIso,
   getMemberDisplayName,
   getRecipientNumberForMethod,
@@ -96,6 +105,7 @@ import {
   MonthlyDuesBarChart,
   TreasuryBalanceLineChart,
 } from './FinanceCharts';
+import { ExternalContributorSheetModal } from './ExternalContributorSheetModal';
 import { MemberFinanceSheetModal } from './MemberFinanceSheetModal';
 import { OfficialPaymentChannelsCard } from './OfficialPaymentChannelsCard';
 import { PaymentRecordModal } from './PaymentRecordModal';
@@ -104,6 +114,7 @@ type FinanceTab =
   | 'dashboard'
   | 'reconciliation'
   | 'dues'
+  | 'externals'
   | 'arrears'
   | 'closings'
   | 'expenses'
@@ -131,6 +142,8 @@ const EMPTY_BUNDLE: FinanceWorkspaceBundle = {
   migrationPending: false,
   settings: DEFAULT_FINANCE_SETTINGS,
   members: [],
+  externalContributors: [],
+  contributorReferences: [],
   payments: [],
   allocations: [],
   closings: [],
@@ -157,15 +170,21 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
 
   // Filtres cotisations
   const [duesSearch, setDuesSearch] = useState('');
+  const [duesCategoryFilter, setDuesCategoryFilter] = useState<'all' | FinancePayerType>('all');
   const [duesStatusFilter, setDuesStatusFilter] = useState<'all' | MonthlyDuesStatus>('all');
   const [duesDateFilter, setDuesDateFilter] = useState('');
   const [duesPage, setDuesPage] = useState(1);
+
+  // Filtres contributeurs externes
+  const [extSearch, setExtSearch] = useState('');
+  const [extStatusFilter, setExtStatusFilter] = useState<'active' | 'all' | 'inactive'>('active');
 
   // Filtres dépenses
   const [expenseCategoryFilter, setExpenseCategoryFilter] = useState<'all' | ExpenseCategory>('all');
   const [expensePage, setExpensePage] = useState(1);
 
   // Filtres rapprochement
+  const [reconSearch, setReconSearch] = useState('');
   const [reconStatusFilter, setReconStatusFilter] = useState<'all' | ReconciliationStatus>('pending_verification');
   const [reconChannelFilter, setReconChannelFilter] = useState<'all' | DuesPaymentMethod>('all');
 
@@ -175,10 +194,23 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
   // Modales
   const [paymentModalState, setPaymentModalState] = useState<{
     open: boolean;
+    payerType?: FinancePayerType;
     memberId?: string;
+    externalContributorId?: string;
     periods?: { year: number; month: number }[];
   }>({ open: false });
   const [sheetMember, setSheetMember] = useState<FinanceMemberRef | null>(null);
+  const [sheetExternal, setSheetExternal] = useState<FinanceExternalContributor | null>(null);
+
+  // Modale création contributeur externe
+  const [extModalOpen, setExtModalOpen] = useState(false);
+  const [newExtLastName, setNewExtLastName] = useState('');
+  const [newExtFirstName, setNewExtFirstName] = useState('');
+  const [newExtPhone, setNewExtPhone] = useState('');
+  const [newExtNotes, setNewExtNotes] = useState('');
+  const [newExtStatus, setNewExtStatus] = useState<InstitutionalStatus>('MEMBRE');
+  const [newExtConfirmDistinct, setNewExtConfirmDistinct] = useState(false);
+  const [extModalError, setExtModalError] = useState<string | null>(null);
 
   // Formulaire dépense
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
@@ -190,7 +222,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
   const [expBeneficiary, setExpBeneficiary] = useState('');
   const [expDescription, setExpDescription] = useState('');
   const [expEventId, setExpEventId] = useState('');
-  const [expFile, setExpFile] = useState<File | null>(null);
   const [expReason, setExpReason] = useState('');
   const expIdempRef = useRef(generateIdempotencyKey('dep'));
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -208,13 +239,13 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
   // Formulaire contribution événement
   const [contribEvent, setContribEvent] = useState<FinanceEvent | null>(null);
   const [cMemberId, setCMemberId] = useState('');
+  const [cExternalId, setCExternalId] = useState('');
   const [cName, setCName] = useState('');
   const [cAmount, setCAmount] = useState('');
   const [cDate, setCDate] = useState(getGabonTodayIso());
   const [cMethod, setCMethod] = useState<DuesPaymentMethod>('airtel_money');
   const [cRef, setCRef] = useState('');
   const [cObs, setCObs] = useState('');
-  const [cProofFile, setCProofFile] = useState<File | null>(null);
   const [cMarkVerified, setCMarkVerified] = useState(false);
   const cIdempRef = useRef(generateIdempotencyKey('evt'));
 
@@ -263,23 +294,88 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
     return map;
   }, [bundle.members]);
 
+  const externalMap = useMemo(() => {
+    const map = new Map<string, FinanceExternalContributor>();
+    for (const ext of bundle.externalContributors) map.set(ext.id, ext);
+    return map;
+  }, [bundle.externalContributors]);
+
+  const refMaps = useMemo(
+    () => buildContributorReferenceMaps(bundle.contributorReferences),
+    [bundle.contributorReferences]
+  );
+
+  const getPaymentPayerInfo = useCallback(
+    (p: Pick<FinanceDuesPayment, 'member_id' | 'external_contributor_id'>): {
+      name: string;
+      categoryLabel: string;
+      isExternal: boolean;
+      code?: string;
+      contributorReference?: string;
+      institutionalStatus?: InstitutionalStatus;
+    } => {
+      if (p.external_contributor_id) {
+        const ext = externalMap.get(p.external_contributor_id);
+        const ref = refMaps.byExternalId.get(p.external_contributor_id);
+        return {
+          name: ext ? getExternalContributorDisplayName(ext) : 'Contributeur externe',
+          categoryLabel: 'Contributeur externe',
+          isExternal: true,
+          code: ext?.contributor_code,
+          contributorReference: ref?.contributor_reference,
+          institutionalStatus: ref?.institutional_status,
+        };
+      }
+      const ref = p.member_id ? refMaps.byMemberId.get(p.member_id) : undefined;
+      return {
+        name: (p.member_id && memberNameMap.get(p.member_id)) || 'Membre',
+        categoryLabel: 'Membre inscrit',
+        isExternal: false,
+        contributorReference: ref?.contributor_reference,
+        institutionalStatus: ref?.institutional_status,
+      };
+    },
+    [externalMap, memberNameMap, refMaps]
+  );
+
+  const modalSimilarExternals = useMemo(() => {
+    if (!extModalOpen || (!newExtLastName.trim() && !newExtFirstName.trim())) return [];
+    return findSimilarExternalContributors(
+      newExtFirstName,
+      newExtLastName,
+      bundle.externalContributors
+    );
+  }, [extModalOpen, newExtFirstName, newExtLastName, bundle.externalContributors]);
+
   const monthlyRows = useMemo(
     () =>
       buildMonthlyDuesRows({
         members: bundle.members,
+        externalContributors: bundle.externalContributors,
+        contributorReferences: bundle.contributorReferences,
         payments: bundle.payments,
         allocations: bundle.allocations,
         year: selectedYear,
         month: selectedMonth,
         settings: bundle.settings,
       }),
-    [bundle.members, bundle.payments, bundle.allocations, selectedYear, selectedMonth, bundle.settings]
+    [
+      bundle.members,
+      bundle.externalContributors,
+      bundle.contributorReferences,
+      bundle.payments,
+      bundle.allocations,
+      selectedYear,
+      selectedMonth,
+      bundle.settings,
+    ]
   );
 
   const metrics = useMemo(
     () =>
       computeMonthlyDashboardMetrics({
         members: bundle.members,
+        externalContributors: bundle.externalContributors,
         payments: bundle.payments,
         allocations: bundle.allocations,
         expenses: bundle.expenses,
@@ -295,6 +391,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
     () =>
       buildAnnualFinanceSeries({
         members: bundle.members,
+        externalContributors: bundle.externalContributors,
         payments: bundle.payments,
         allocations: bundle.allocations,
         expenses: bundle.expenses,
@@ -309,12 +406,22 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
     () =>
       buildArrearsList({
         members: bundle.members,
+        externalContributors: bundle.externalContributors,
+        contributorReferences: bundle.contributorReferences,
         payments: bundle.payments,
         allocations: bundle.allocations,
         year: selectedYear,
         settings: bundle.settings,
       }),
-    [bundle.members, bundle.payments, bundle.allocations, selectedYear, bundle.settings]
+    [
+      bundle.members,
+      bundle.externalContributors,
+      bundle.contributorReferences,
+      bundle.payments,
+      bundle.allocations,
+      selectedYear,
+      bundle.settings,
+    ]
   );
 
   const eventSummaries = useMemo(
@@ -338,22 +445,93 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
   const filteredDuesRows = useMemo(() => {
     const q = duesSearch.trim().toLowerCase();
     return monthlyRows.filter((row) => {
+      if (duesCategoryFilter !== 'all' && row.payerType !== duesCategoryFilter) return false;
       if (duesStatusFilter !== 'all' && row.status !== duesStatusFilter) return false;
       if (duesDateFilter && row.lastPaymentDate !== duesDateFilter) return false;
       if (q) {
         const num = row.memberNumber ? String(row.memberNumber) : '';
+        const statusText = row.institutionalStatus
+          ? INSTITUTIONAL_STATUS_LABELS[row.institutionalStatus].toLowerCase()
+          : '';
         const match =
           row.memberName.toLowerCase().includes(q) ||
           row.memberEmail.toLowerCase().includes(q) ||
+          (row.contributorReference ?? '').toLowerCase().includes(q) ||
+          (row.contributorCode ?? '').toLowerCase().includes(q) ||
+          statusText.includes(q) ||
+          (row.phone ?? '').toLowerCase().includes(q) ||
           num.includes(q);
         if (!match) return false;
       }
       return true;
     });
-  }, [monthlyRows, duesSearch, duesStatusFilter, duesDateFilter]);
+  }, [monthlyRows, duesCategoryFilter, duesSearch, duesStatusFilter, duesDateFilter]);
 
   const duesTotalPages = Math.max(1, Math.ceil(filteredDuesRows.length / PAGE_SIZE));
   const pagedDuesRows = filteredDuesRows.slice((duesPage - 1) * PAGE_SIZE, duesPage * PAGE_SIZE);
+
+  // Statistiques par contributeur externe pour la rubrique dédiée
+  const externalSummaries = useMemo(() => {
+    const q = extSearch.trim().toLowerCase();
+    const verifiedPaymentIds = new Set(
+      bundle.payments.filter(isVerifiedFinanceRecord).map((p) => p.id)
+    );
+    const duesPerMonth = bundle.settings.monthly_dues_fcfa;
+    const dueMonthsCount = Array.from({ length: 12 }, (_, i) => i + 1).filter((m) =>
+      isPeriodPastDeadline(selectedYear, m, getGabonTodayIso(), bundle.settings.payment_deadline_day)
+    ).length;
+
+    return bundle.externalContributors
+      .filter((ext) => {
+        if (extStatusFilter === 'active' && ext.is_active === false) return false;
+        if (extStatusFilter === 'inactive' && ext.is_active !== false) return false;
+        if (q) {
+          const full = getExternalContributorDisplayName(ext).toLowerCase();
+          const ref = refMaps.byExternalId.get(ext.id);
+          const statusText = ref
+            ? INSTITUTIONAL_STATUS_LABELS[ref.institutional_status].toLowerCase()
+            : '';
+          return (
+            full.includes(q) ||
+            (ref?.contributor_reference ?? '').toLowerCase().includes(q) ||
+            statusText.includes(q) ||
+            ext.contributor_code.toLowerCase().includes(q) ||
+            (ext.phone ?? '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .map((ext) => {
+        const ref = refMaps.byExternalId.get(ext.id) ?? null;
+        const yearPaidFcfa = bundle.allocations
+          .filter(
+            (a) =>
+              a.status === 'recorded' &&
+              a.external_contributor_id === ext.id &&
+              a.period_year === selectedYear &&
+              verifiedPaymentIds.has(a.payment_id)
+          )
+          .reduce((s, a) => s + Math.round(a.amount_fcfa), 0);
+        const allTimePaidFcfa = bundle.payments
+          .filter((p) => isVerifiedFinanceRecord(p) && p.external_contributor_id === ext.id)
+          .reduce((s, p) => s + Math.round(p.total_amount_fcfa), 0);
+        const expectedToDateFcfa = dueMonthsCount * duesPerMonth;
+        const remainingToDateFcfa = Math.max(0, expectedToDateFcfa - yearPaidFcfa);
+        const eventPaidFcfa = bundle.eventContributions
+          .filter(
+            (c) => isVerifiedFinanceRecord(c) && c.external_contributor_id === ext.id
+          )
+          .reduce((s, c) => s + Math.round(c.amount_fcfa), 0);
+        return {
+          ext,
+          ref,
+          yearPaidFcfa,
+          allTimePaidFcfa,
+          remainingToDateFcfa,
+          eventPaidFcfa,
+        };
+      });
+  }, [bundle, extSearch, extStatusFilter, selectedYear, refMaps]);
 
   const filteredExpenses = useMemo(() => {
     return bundle.expenses.filter((exp) => {
@@ -374,54 +552,83 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
 
   // Liste unifiée des opérations à rapprocher / vérifier (cotisations + contributions exceptionnelles)
   const reconciliationItems = useMemo(() => {
+    const q = reconSearch.trim().toLowerCase();
     const duesItems = bundle.payments
       .filter((p) => p.status === 'recorded')
-      .map((p) => ({
-        id: p.id,
-        kind: 'dues' as const,
-        reference: p.receipt_number,
-        partyName: memberNameMap.get(p.member_id) ?? 'Membre',
-        date: p.payment_date,
-        amountFcfa: p.total_amount_fcfa,
-        method: p.payment_method,
-        recipientNumber:
-          p.recipient_number ?? getRecipientNumberForMethod(p.payment_method, bundle.settings),
-        transactionRef: p.transaction_reference,
-        proofPath: p.proof_path ?? null,
-        observation: p.observation,
-        reconciliationStatus: (p.reconciliation_status ?? 'pending_verification') as ReconciliationStatus,
-        reconciliationNote: p.reconciliation_note ?? null,
-        verifiedAt: p.verified_at ?? null,
-      }));
+      .map((p) => {
+        const payer = getPaymentPayerInfo(p);
+        return {
+          id: p.id,
+          kind: 'dues' as const,
+          reference: p.receipt_number,
+          partyName: payer.name,
+          partyCategory: payer.categoryLabel,
+          contributorReference: payer.contributorReference ?? payer.code ?? null,
+          institutionalStatus: payer.institutionalStatus ?? null,
+          isExternal: payer.isExternal,
+          date: p.payment_date,
+          amountFcfa: p.total_amount_fcfa,
+          method: p.payment_method,
+          recipientNumber:
+            p.recipient_number ?? getRecipientNumberForMethod(p.payment_method, bundle.settings),
+          transactionRef: p.transaction_reference,
+          observation: p.observation,
+          reconciliationStatus: (p.reconciliation_status ?? 'pending_verification') as ReconciliationStatus,
+          reconciliationNote: p.reconciliation_note ?? null,
+          verifiedAt: p.verified_at ?? null,
+        };
+      });
 
     const contribItems = bundle.eventContributions
       .filter((c) => c.status === 'recorded')
-      .map((c) => ({
-        id: c.id,
-        kind: 'event' as const,
-        reference: c.reference_number,
-        partyName: c.contributor_name,
-        date: c.contribution_date,
-        amountFcfa: c.amount_fcfa,
-        method: c.payment_method,
-        recipientNumber:
-          c.recipient_number ?? getRecipientNumberForMethod(c.payment_method, bundle.settings),
-        transactionRef: c.transaction_reference,
-        proofPath: c.proof_path ?? null,
-        observation: c.observation,
-        reconciliationStatus: (c.reconciliation_status ?? 'pending_verification') as ReconciliationStatus,
-        reconciliationNote: c.reconciliation_note ?? null,
-        verifiedAt: c.verified_at ?? null,
-      }));
+      .map((c) => {
+        const ref = c.external_contributor_id
+          ? refMaps.byExternalId.get(c.external_contributor_id)
+          : c.member_id
+          ? refMaps.byMemberId.get(c.member_id)
+          : undefined;
+        return {
+          id: c.id,
+          kind: 'event' as const,
+          reference: c.reference_number,
+          partyName: c.contributor_name,
+          partyCategory: c.external_contributor_id
+            ? 'Contributeur externe'
+            : c.member_id
+            ? 'Membre inscrit'
+            : 'Contribution libre',
+          contributorReference: ref?.contributor_reference ?? null,
+          institutionalStatus: ref?.institutional_status ?? null,
+          isExternal: Boolean(c.external_contributor_id),
+          date: c.contribution_date,
+          amountFcfa: c.amount_fcfa,
+          method: c.payment_method,
+          recipientNumber:
+            c.recipient_number ?? getRecipientNumberForMethod(c.payment_method, bundle.settings),
+          transactionRef: c.transaction_reference,
+          observation: c.observation,
+          reconciliationStatus: (c.reconciliation_status ?? 'pending_verification') as ReconciliationStatus,
+          reconciliationNote: c.reconciliation_note ?? null,
+          verifiedAt: c.verified_at ?? null,
+        };
+      });
 
     return [...duesItems, ...contribItems]
       .filter((item) => {
         if (reconStatusFilter !== 'all' && item.reconciliationStatus !== reconStatusFilter) return false;
         if (reconChannelFilter !== 'all' && item.method !== reconChannelFilter) return false;
+        if (q) {
+          const hit =
+            item.partyName.toLowerCase().includes(q) ||
+            (item.contributorReference ?? '').toLowerCase().includes(q) ||
+            item.reference.toLowerCase().includes(q) ||
+            (item.transactionRef ?? '').toLowerCase().includes(q);
+          if (!hit) return false;
+        }
         return true;
       })
       .sort((a, b) => b.date.localeCompare(a.date));
-  }, [bundle.payments, bundle.eventContributions, bundle.settings, memberNameMap, reconStatusFilter, reconChannelFilter]);
+  }, [bundle.payments, bundle.eventContributions, bundle.settings, getPaymentPayerInfo, refMaps, reconStatusFilter, reconChannelFilter, reconSearch]);
 
   const airtelNum = bundle.settings.airtel_money_number || OFFICIAL_AIRTEL_MONEY_NUMBER;
   const moovNum = bundle.settings.moov_money_number || OFFICIAL_MOOV_MONEY_NUMBER;
@@ -441,25 +648,31 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
             title: 'Compte rendu mensuel de trésorerie',
             periodLabel,
             generatedAtLabel,
-            headers: ['N°', 'Membre', 'Attendu (FCFA)', 'Vérifié (FCFA)', 'À vérifier (FCFA)', 'Reste (FCFA)', 'Statut'],
+            headers: ['Référence', 'Nom & prénom', 'Statut inst.', 'Catégorie', 'Attendu (FCFA)', 'Vérifié (FCFA)', 'Reste (FCFA)', 'État'],
             rows: monthlyRows.map((r, i) => [
-              r.memberNumber ?? i + 1,
+              r.contributorReference ??
+                (r.payerType === 'external_contributor'
+                  ? r.contributorCode ?? `EXT-${i + 1}`
+                  : r.memberNumber ? String(r.memberNumber).padStart(3, '0') : i + 1),
               r.memberName,
+              r.institutionalStatus ? INSTITUTIONAL_STATUS_LABELS[r.institutionalStatus] : '—',
+              r.payerType === 'external_contributor' ? 'Contributeur externe' : 'Membre inscrit',
               r.expectedFcfa,
               r.paidFcfa,
-              r.pendingVerificationFcfa,
               r.remainingFcfa,
               DUES_STATUS_META[r.status].label,
             ]),
             totals: [
               { label: `Total Airtel Money (${airtelNum})`, value: formatFcfa(metrics.monthAirtelMoneyFcfa) },
               { label: `Total Moov Money (${moovNum})`, value: formatFcfa(metrics.monthMoovMoneyFcfa) },
-              { label: 'Total encaissé (vérifié)', value: formatFcfa(metrics.collectedDuesFcfa) },
+              { label: 'Membres inscrits (vérifié)', value: formatFcfa(metrics.monthRegisteredCollectedFcfa) },
+              { label: 'Contributeurs externes (vérifié)', value: formatFcfa(metrics.monthExternalCollectedFcfa) },
+              { label: 'Total général encaissé (vérifié)', value: formatFcfa(metrics.collectedDuesFcfa) },
               { label: 'Total attendu', value: formatFcfa(metrics.expectedDuesFcfa) },
               { label: 'Reste à percevoir', value: formatFcfa(metrics.remainingDuesFcfa) },
               {
-                label: 'Effectif',
-                value: `${metrics.paidCount} payés · ${metrics.lateMembersCount} en retard · ${metrics.partialCount} partiels · ${metrics.unpaidCount} non payés`,
+                label: 'Effectif combiné',
+                value: `${metrics.paidCount} payés · ${metrics.lateMembersCount} en retard · ${metrics.partialCount} partiels · ${metrics.unpaidCount} non payés (${metrics.registeredMembersCount} inscrits, ${metrics.externalContributorsCount} externes)`,
               },
             ],
           };
@@ -468,19 +681,25 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
             title: 'Rapport mensuel des cotisations',
             periodLabel,
             generatedAtLabel,
-            headers: ['N°', 'Membre', 'Attendu (FCFA)', 'Versé (FCFA)', 'Reste (FCFA)', 'Dernier versement', 'Statut'],
+            headers: ['Référence', 'Nom & prénom', 'Statut inst.', 'Catégorie', 'Attendu (FCFA)', 'Versé (FCFA)', 'Reste (FCFA)', 'Statut'],
             rows: monthlyRows.map((r, i) => [
-              r.memberNumber ?? i + 1,
+              r.contributorReference ??
+                (r.payerType === 'external_contributor'
+                  ? r.contributorCode ?? `EXT-${i + 1}`
+                  : r.memberNumber ? String(r.memberNumber).padStart(3, '0') : i + 1),
               r.memberName,
+              r.institutionalStatus ? INSTITUTIONAL_STATUS_LABELS[r.institutionalStatus] : '—',
+              r.payerType === 'external_contributor' ? 'Contributeur externe' : 'Membre inscrit',
               r.expectedFcfa,
               r.paidFcfa,
               r.remainingFcfa,
-              r.lastPaymentDate ?? '—',
               DUES_STATUS_META[r.status].label,
             ]),
             totals: [
+              { label: 'Membres inscrits (encaissé)', value: formatFcfa(metrics.monthRegisteredCollectedFcfa) },
+              { label: 'Contributeurs externes (encaissé)', value: formatFcfa(metrics.monthExternalCollectedFcfa) },
               { label: 'Total attendu', value: formatFcfa(metrics.expectedDuesFcfa) },
-              { label: 'Total encaissé', value: formatFcfa(metrics.collectedDuesFcfa) },
+              { label: 'Total général encaissé', value: formatFcfa(metrics.collectedDuesFcfa) },
               { label: 'Total restant à percevoir', value: formatFcfa(metrics.remainingDuesFcfa) },
             ],
           };
@@ -500,27 +719,37 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
               pt.cumulativeBalanceFcfa,
             ]),
             totals: [
-              { label: 'Cotisations encaissées (année)', value: formatFcfa(annualSeries.reduce((s, p) => s + p.collectedDuesFcfa, 0)) },
+              { label: 'Cotisations membres inscrits (cumul)', value: formatFcfa(metrics.registeredDuesAllTimeFcfa) },
+              { label: 'Cotisations contributeurs externes (cumul)', value: formatFcfa(metrics.externalDuesAllTimeFcfa) },
+              { label: 'Cotisations encaissées (année, combiné)', value: formatFcfa(annualSeries.reduce((s, p) => s + p.collectedDuesFcfa, 0)) },
               { label: 'Dépenses (année)', value: formatFcfa(annualSeries.reduce((s, p) => s + p.expensesFcfa, 0)) },
               { label: 'Solde actuel global', value: formatFcfa(metrics.treasuryBalanceFcfa) },
+            ],
+            notes: [
+              `Références contributeurs suivies sur l'exercice : ${bundle.contributorReferences.length} (format unique immuable NOM-001-STATUT).`,
             ],
           };
         case 'up_to_date_members': {
           const rows = monthlyRows.filter((r) => r.status === 'paid_on_time' || r.status === 'paid_late');
           return {
-            title: 'État des membres à jour',
+            title: 'État des membres et contributeurs à jour',
             periodLabel,
             generatedAtLabel,
-            headers: ['N°', 'Membre', 'Versé (FCFA)', 'Dernier versement', 'Statut'],
+            headers: ['Référence', 'Nom & prénom', 'Statut inst.', 'Catégorie', 'Versé (FCFA)', 'Dernier versement', 'Statut'],
             rows: rows.map((r, i) => [
-              r.memberNumber ?? i + 1,
+              r.contributorReference ??
+                (r.payerType === 'external_contributor'
+                  ? r.contributorCode ?? `EXT-${i + 1}`
+                  : r.memberNumber ? String(r.memberNumber).padStart(3, '0') : i + 1),
               r.memberName,
+              r.institutionalStatus ? INSTITUTIONAL_STATUS_LABELS[r.institutionalStatus] : '—',
+              r.payerType === 'external_contributor' ? 'Contributeur externe' : 'Membre inscrit',
               r.paidFcfa,
               r.lastPaymentDate ?? '—',
               DUES_STATUS_META[r.status].label,
             ]),
             totals: [
-              { label: 'Membres à jour', value: `${rows.length} / ${monthlyRows.length}` },
+              { label: 'À jour (combiné)', value: `${rows.length} / ${monthlyRows.length}` },
               { label: 'Montant encaissé', value: formatFcfa(rows.reduce((s, r) => s + r.paidFcfa, 0)) },
             ],
           };
@@ -530,54 +759,74 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
             title: 'État des retards et impayés',
             periodLabel,
             generatedAtLabel,
-            headers: ['Membre', 'Mois en retard', 'Attendu (FCFA)', 'Déjà payé (FCFA)', 'Reste dû (FCFA)', 'Plus ancien', 'Ancienneté (j)'],
+            headers: ['Référence', 'Nom & prénom', 'Statut inst.', 'Catégorie', 'Mois retard', 'Reste dû (FCFA)', 'Plus ancien', 'Ancienneté (j)'],
             rows: arrearsList.map((a) => [
+              a.contributorReference ?? a.contributorCode ?? (a.memberNumber ? String(a.memberNumber).padStart(3, '0') : '—'),
               a.memberName,
+              a.institutionalStatus ? INSTITUTIONAL_STATUS_LABELS[a.institutionalStatus] : '—',
+              a.payerType === 'external_contributor' ? 'Contributeur externe' : 'Membre inscrit',
               a.overdueMonthCount,
-              a.totalExpectedFcfa,
-              a.totalPaidFcfa,
               a.totalRemainingFcfa,
               a.oldestPeriodLabel,
               a.oldestAgeDays,
             ]),
             totals: [
-              { label: 'Nombre de membres en retard', value: String(arrearsList.length) },
-              { label: 'Total restant dû', value: formatFcfa(arrearsList.reduce((s, a) => s + a.totalRemainingFcfa, 0)) },
+              { label: 'Membres inscrits en retard', value: String(arrearsList.filter((a) => a.payerType === 'registered_member').length) },
+              { label: 'Contributeurs externes en retard', value: String(arrearsList.filter((a) => a.payerType === 'external_contributor').length) },
+              { label: 'Total restant dû (combiné)', value: formatFcfa(arrearsList.reduce((s, a) => s + a.totalRemainingFcfa, 0)) },
             ],
           };
         case 'income_report': {
           const pPrefix = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
           const duesRows = bundle.payments
             .filter((p) => isVerifiedFinanceRecord(p) && p.payment_date.startsWith(pPrefix))
-            .map((p) => [
-              p.receipt_number,
-              'Cotisation mensuelle',
-              memberNameMap.get(p.member_id) ?? 'Membre',
-              p.payment_date,
-              PAYMENT_METHOD_LABELS[p.payment_method],
-              p.total_amount_fcfa,
-            ]);
+            .map((p) => {
+              const payer = getPaymentPayerInfo(p);
+              return [
+                p.receipt_number,
+                payer.contributorReference ?? payer.code ?? '—',
+                payer.name,
+                payer.institutionalStatus ? INSTITUTIONAL_STATUS_LABELS[payer.institutionalStatus] : '—',
+                payer.categoryLabel,
+                p.payment_date,
+                PAYMENT_METHOD_LABELS[p.payment_method],
+                p.total_amount_fcfa,
+              ];
+            });
           const evRows = bundle.eventContributions
             .filter((c) => isVerifiedFinanceRecord(c) && c.contribution_date.startsWith(pPrefix))
-            .map((c) => [
-              c.reference_number,
-              'Contribution exceptionnelle',
-              c.contributor_name,
-              c.contribution_date,
-              PAYMENT_METHOD_LABELS[c.payment_method],
-              c.amount_fcfa,
-            ]);
+            .map((c) => {
+              const ref = c.external_contributor_id
+                ? refMaps.byExternalId.get(c.external_contributor_id)
+                : c.member_id
+                ? refMaps.byMemberId.get(c.member_id)
+                : undefined;
+              return [
+                c.reference_number,
+                ref?.contributor_reference ?? '—',
+                c.contributor_name,
+                ref ? INSTITUTIONAL_STATUS_LABELS[ref.institutional_status] : '—',
+                c.external_contributor_id
+                  ? 'Contributeur externe'
+                  : c.member_id
+                  ? 'Membre inscrit'
+                  : 'Contribution libre',
+                c.contribution_date,
+                PAYMENT_METHOD_LABELS[c.payment_method],
+                c.amount_fcfa,
+              ];
+            });
           const allRows = [...duesRows, ...evRows];
           return {
             title: 'Rapport des recettes vérifiées',
             periodLabel,
             generatedAtLabel,
-            headers: ['Référence', 'Type', 'Membre / Contributeur', 'Date', 'Canal', 'Montant (FCFA)'],
+            headers: ['Reçu', 'Réf. contrib.', 'Nom & prénom', 'Statut inst.', 'Catégorie', 'Date', 'Canal', 'Montant (FCFA)'],
             rows: allRows,
             totals: [
               { label: `Airtel Money (${airtelNum})`, value: formatFcfa(metrics.monthAirtelMoneyFcfa) },
               { label: `Moov Money (${moovNum})`, value: formatFcfa(metrics.monthMoovMoneyFcfa) },
-              { label: 'Total recettes vérifiées du mois', value: formatFcfa(allRows.reduce((s, r) => s + Number(r[5]), 0)) },
+              { label: 'Total recettes vérifiées du mois', value: formatFcfa(allRows.reduce((s, r) => s + Number(r[7]), 0)) },
             ],
           };
         }
@@ -632,19 +881,23 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
             rows: [
               [`Total encaissé via Airtel Money (${airtelNum})`, metrics.totalAirtelMoneyAllTimeFcfa],
               [`Total encaissé via Moov Money (${moovNum})`, metrics.totalMoovMoneyAllTimeFcfa],
-              ['Total cotisations mensuelles ordinaires (vérifiées)', metrics.totalDuesCollectedAllTimeFcfa],
+              ['Cotisations membres inscrits (vérifiées)', metrics.registeredDuesAllTimeFcfa],
+              ['Cotisations contributeurs externes (vérifiées)', metrics.externalDuesAllTimeFcfa],
+              ['Total cotisations mensuelles ordinaires (combiné)', metrics.totalDuesCollectedAllTimeFcfa],
               ['Total contributions exceptionnelles (vérifiées, séparées)', metrics.totalEventContributionsAllTimeFcfa],
               ['Total général des recettes vérifiées', metrics.totalDuesCollectedAllTimeFcfa + metrics.totalEventContributionsAllTimeFcfa],
               ['Total des dépenses enregistrées (cumulé)', metrics.totalExpensesAllTimeFcfa],
               ['Solde comptable disponible', metrics.treasuryBalanceFcfa],
             ],
             totals: [
+              { label: 'Cotisations membres inscrits', value: formatFcfa(metrics.registeredDuesAllTimeFcfa) },
+              { label: 'Cotisations contributeurs externes', value: formatFcfa(metrics.externalDuesAllTimeFcfa) },
               { label: 'Solde comptable disponible', value: formatFcfa(metrics.treasuryBalanceFcfa) },
             ],
           };
       }
     },
-    [selectedYear, selectedMonth, monthlyRows, metrics, annualSeries, arrearsList, bundle, memberNameMap, eventSummaries, airtelNum, moovNum]
+    [selectedYear, selectedMonth, monthlyRows, metrics, annualSeries, arrearsList, bundle, getPaymentPayerInfo, refMaps, eventSummaries, airtelNum, moovNum]
   );
 
   const previewTable = useMemo(() => buildReportTable(selectedReport), [buildReportTable, selectedReport]);
@@ -672,10 +925,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
         if (!Number.isFinite(parsed) || parsed <= 0) {
           throw new Error('Montant entier positif requis en FCFA.');
         }
-        let receiptPath: string | null = null;
-        if (expFile) {
-          receiptPath = await uploadFinanceReceipt(expFile);
-        }
         const res = await recordFinanceExpense({
           idempotencyKey: expIdempRef.current,
           title: expTitle,
@@ -684,7 +933,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
           expenseDate: expDate,
           beneficiary: expBeneficiary,
           description: expDescription,
-          receiptPath,
           financeEventId: expEventId || null,
         });
         setFeedback({
@@ -696,7 +944,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
       }
       setExpenseModalOpen(false);
       setExpEditTarget(null);
-      setExpFile(null);
       setExpReason('');
       expIdempRef.current = generateIdempotencyKey('dep');
       await loadAll();
@@ -733,6 +980,49 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
     }
   };
 
+  const handleCreateExternalContributor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canWrite) return;
+    setExtModalError(null);
+    if (!newExtLastName.trim() || !newExtFirstName.trim()) {
+      setExtModalError('Le nom et le prénom sont obligatoires.');
+      return;
+    }
+    if (modalSimilarExternals.length > 0 && !newExtConfirmDistinct) {
+      setExtModalError(
+        'Un profil similaire existe déjà. Confirmez explicitement qu’il s’agit d’une personne distincte ou consultez la fiche existante.'
+      );
+      return;
+    }
+    setBusyKey('create_external');
+    try {
+      const res = await createExternalContributor({
+        lastName: newExtLastName.trim(),
+        firstName: newExtFirstName.trim(),
+        phone: newExtPhone.trim(),
+        notes: newExtNotes.trim(),
+        confirmDistinct: newExtConfirmDistinct,
+        institutionalStatus: newExtStatus,
+      });
+      setExtModalOpen(false);
+      setNewExtLastName('');
+      setNewExtFirstName('');
+      setNewExtPhone('');
+      setNewExtNotes('');
+      setNewExtStatus('MEMBRE');
+      setNewExtConfirmDistinct(false);
+      setFeedback({
+        type: 'ok',
+        text: `Contributeur externe enregistré (${res.contributorReference || res.contributorCode}) sans création de compte Auth ni rôle.`,
+      });
+      await loadAll();
+    } catch (err) {
+      setExtModalError(err instanceof Error ? err.message : 'Création impossible.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleRecordContribution = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canWrite || !contribEvent) return;
@@ -740,30 +1030,33 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
     try {
       const parsed = Number.parseInt(cAmount.replace(/\s+/g, ''), 10);
       if (!Number.isFinite(parsed) || parsed <= 0) throw new Error('Montant entier positif requis.');
-      let proofPath: string | null = null;
-      if (cProofFile) {
-        proofPath = await uploadFinanceReceipt(cProofFile);
-      }
+      const chosenExt = cExternalId ? externalMap.get(cExternalId) : undefined;
+      const resolvedName =
+        cName.trim() ||
+        (chosenExt ? getExternalContributorDisplayName(chosenExt) : '') ||
+        memberNameMap.get(cMemberId) ||
+        'Contributeur';
       const res = await recordEventContribution({
         idempotencyKey: cIdempRef.current,
         financeEventId: contribEvent.id,
-        memberId: cMemberId || null,
-        contributorName: cName || memberNameMap.get(cMemberId) || 'Contributeur',
+        memberId: cExternalId ? null : cMemberId || null,
+        externalContributorId: cExternalId || null,
+        contributorName: resolvedName,
         amountFcfa: parsed,
         contributionDate: cDate,
         paymentMethod: cMethod,
         recipientNumber: getRecipientNumberForMethod(cMethod, bundle.settings),
         transactionReference: cRef,
-        proofPath,
         observation: cObs,
         markVerified: cMarkVerified,
       });
       setContribEvent(null);
+      setCMemberId('');
+      setCExternalId('');
       setCAmount('');
       setCName('');
       setCRef('');
       setCObs('');
-      setCProofFile(null);
       setCMarkVerified(false);
       cIdempRef.current = generateIdempotencyKey('evt');
       setFeedback({
@@ -837,25 +1130,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
     }
   };
 
-  const openReceipt = async (path: string) => {
-    const url = await createFinanceReceiptSignedUrl(path);
-    if (!url) {
-      setFeedback({ type: 'err', text: 'Impossible de générer le lien du justificatif.' });
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = path.split('/').pop() || 'justificatif';
-    a.rel = 'noopener noreferrer';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
   const tabItems: { id: FinanceTab; label: string; icon: React.ReactNode; count?: number }[] = [
     { id: 'dashboard', label: 'Tableau de bord', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'reconciliation', label: 'Rapprochement', icon: <ShieldCheck className="w-4 h-4" />, count: metrics.pendingVerificationCount || undefined },
     { id: 'dues', label: 'Cotisations mensuelles', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'externals', label: 'Contributeurs externes', icon: <Users className="w-4 h-4" />, count: metrics.externalContributorsCount || undefined },
     { id: 'arrears', label: 'Retards et impayés', icon: <AlertTriangle className="w-4 h-4" />, count: arrearsList.length || undefined },
     { id: 'closings', label: 'Clôture mensuelle', icon: <Lock className="w-4 h-4" /> },
     { id: 'expenses', label: 'Dépenses', icon: <Receipt className="w-4 h-4" /> },
@@ -1065,7 +1344,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                 {formatFcfa(metrics.collectedDuesFcfa)}
               </p>
               <p className="text-[10px] text-[var(--ws-text-muted)] mt-1">
-                Attendu : {formatFcfa(metrics.expectedDuesFcfa)} · Reste : {formatFcfa(metrics.remainingDuesFcfa)}
+                Inscrits : {formatFcfa(metrics.monthRegisteredCollectedFcfa)} · Externes : {formatFcfa(metrics.monthExternalCollectedFcfa)}
               </p>
             </div>
             <div className="p-4 rounded-xl bg-[var(--ws-surface)] border border-[var(--ws-border)]">
@@ -1087,12 +1366,12 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
               </p>
             </div>
             <div className="p-4 rounded-xl bg-[var(--ws-surface)] border border-[var(--ws-border)]">
-              <p className="text-[11px] text-[var(--ws-text-subtle)]">Situation des membres ({formatPeriodLabel(selectedYear, selectedMonth)})</p>
+              <p className="text-[11px] text-[var(--ws-text-subtle)]">Situation combinée ({formatPeriodLabel(selectedYear, selectedMonth)})</p>
               <p className="font-serif text-2xl font-semibold text-[var(--ws-text)] mt-1">
                 {metrics.paidCount} / {metrics.totalMembers}
               </p>
               <p className="text-[10px] text-[var(--ws-text-muted)] mt-1">
-                {metrics.lateMembersCount} en retard · {metrics.partialCount} partiels · {metrics.unpaidCount} non payés
+                {metrics.registeredMembersCount} inscrits · {metrics.externalContributorsCount} externes · {metrics.lateMembersCount} en retard
               </p>
             </div>
           </div>
@@ -1110,7 +1389,17 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
       {tab === 'reconciliation' && (
         <div className="space-y-4">
           <div className="bg-[var(--ws-surface)] border border-[var(--ws-border)] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-[var(--ws-text-subtle)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={reconSearch}
+                  onChange={(e) => setReconSearch(e.target.value)}
+                  placeholder="Rechercher par nom, prénom ou référence…"
+                  className="w-full pl-9 pr-3 py-2 rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] text-xs"
+                />
+              </div>
               <select
                 aria-label="Filtrer par statut de vérification"
                 value={reconStatusFilter}
@@ -1147,12 +1436,11 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
               <table className="w-full text-xs tabular-nums">
                 <thead className="bg-[var(--ws-surface-muted)] text-[var(--ws-text-muted)]">
                   <tr>
-                    <th className="text-left px-4 py-3 font-semibold">Réf. / Type</th>
-                    <th className="text-left px-4 py-3 font-semibold">Membre / Contributeur</th>
+                    <th className="text-left px-4 py-3 font-semibold">Reçu / Type</th>
+                    <th className="text-left px-4 py-3 font-semibold">Contributeur &amp; référence</th>
                     <th className="text-left px-4 py-3 font-semibold">Date réelle</th>
                     <th className="text-right px-4 py-3 font-semibold">Montant</th>
                     <th className="text-left px-4 py-3 font-semibold">Canal / Réf. transaction</th>
-                    <th className="text-left px-4 py-3 font-semibold">Preuve</th>
                     <th className="text-left px-4 py-3 font-semibold">Statut</th>
                     {canWrite && <th className="text-right px-4 py-3 font-semibold">Rapprochement</th>}
                   </tr>
@@ -1168,7 +1456,20 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                             {item.kind === 'dues' ? 'Cotisation mensuelle' : 'Contribution exceptionnelle'}
                           </span>
                         </td>
-                        <td className="px-4 py-3 font-medium">{item.partyName}</td>
+                        <td className="px-4 py-3">
+                          <span className="font-medium block">{item.partyName}</span>
+                          <span className={`text-[10px] block ${item.isExternal ? 'text-[#7A5E1D] dark:text-[#E7CA7C]' : 'text-[var(--ws-text-subtle)]'}`}>
+                            {item.contributorReference && (
+                              <span className="font-mono font-semibold text-[#1B4332] dark:text-[#E2C374] mr-1">
+                                {item.contributorReference}
+                              </span>
+                            )}
+                            {item.institutionalStatus
+                              ? `${INSTITUTIONAL_STATUS_LABELS[item.institutionalStatus]} · `
+                              : ''}
+                            {item.partyCategory}
+                          </span>
+                        </td>
                         <td className="px-4 py-3 whitespace-nowrap">{item.date}</td>
                         <td className="px-4 py-3 text-right font-semibold">{formatFcfa(item.amountFcfa)}</td>
                         <td className="px-4 py-3">
@@ -1180,20 +1481,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                             <span className="text-[10px] font-mono text-[var(--ws-text-subtle)]">
                               Réf : {item.transactionRef}
                             </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          {item.proofPath ? (
-                            <button
-                              type="button"
-                              onClick={() => void openReceipt(item.proofPath!)}
-                              className="inline-flex items-center gap-1 text-[#1B4332] dark:text-[#6EE7B7] hover:underline cursor-pointer"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              Voir
-                            </button>
-                          ) : (
-                            <span className="text-[var(--ws-text-subtle)]">—</span>
                           )}
                         </td>
                         <td className="px-4 py-3">
@@ -1265,7 +1552,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                   })}
                   {reconciliationItems.length === 0 && (
                     <tr>
-                      <td colSpan={canWrite ? 8 : 7} className="px-4 py-10 text-center text-[var(--ws-text-subtle)]">
+                      <td colSpan={canWrite ? 7 : 6} className="px-4 py-10 text-center text-[var(--ws-text-subtle)]">
                         Aucune opération correspondant aux filtres de rapprochement.
                       </td>
                     </tr>
@@ -1287,10 +1574,21 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                 type="search"
                 value={duesSearch}
                 onChange={(e) => { setDuesSearch(e.target.value); setDuesPage(1); }}
-                placeholder="Rechercher par nom, e-mail ou numéro…"
+                placeholder="Rechercher par nom, prénom, référence (ex. MEM-001-MEMBRE), téléphone, e-mail…"
                 className="w-full pl-9 pr-3 py-2 rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] text-xs"
               />
             </div>
+
+            <select
+              aria-label="Filtrer par catégorie"
+              value={duesCategoryFilter}
+              onChange={(e) => { setDuesCategoryFilter(e.target.value as 'all' | FinancePayerType); setDuesPage(1); }}
+              className="rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2 text-xs"
+            >
+              <option value="all">Membres inscrits &amp; externes</option>
+              <option value="registered_member">Membres inscrits uniquement</option>
+              <option value="external_contributor">Contributeurs externes uniquement</option>
+            </select>
 
             <select
               aria-label="Filtrer par statut"
@@ -1327,8 +1625,8 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
               <table className="w-full text-xs">
                 <thead className="bg-[var(--ws-surface-muted)] text-[var(--ws-text-muted)]">
                   <tr>
-                    <th className="text-left px-4 py-3 font-semibold">N°</th>
-                    <th className="text-left px-4 py-3 font-semibold">Membre</th>
+                    <th className="text-left px-4 py-3 font-semibold">Réf.</th>
+                    <th className="text-left px-4 py-3 font-semibold">Personne &amp; catégorie</th>
                     <th className="text-left px-4 py-3 font-semibold">Mois</th>
                     <th className="text-right px-4 py-3 font-semibold">Attendu</th>
                     <th className="text-right px-4 py-3 font-semibold">Versé</th>
@@ -1342,23 +1640,41 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                   {pagedDuesRows.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="px-4 py-10 text-center text-[var(--ws-text-subtle)]">
-                        Aucun membre ne correspond aux critères sélectionnés.
+                        Aucune personne ne correspond aux critères sélectionnés.
                       </td>
                     </tr>
                   ) : (
                     pagedDuesRows.map((row, idx) => {
                       const meta = DUES_STATUS_META[row.status];
-                      const memberRef = bundle.members.find((m) => m.id === row.memberId) ?? null;
+                      const isExternal = row.payerType === 'external_contributor';
+                      const memberRef = !isExternal
+                        ? bundle.members.find((m) => m.id === row.memberId) ?? null
+                        : null;
+                      const extRef = isExternal && row.externalContributorId
+                        ? externalMap.get(row.externalContributorId) ?? null
+                        : null;
                       return (
-                        <tr key={row.memberId} className="hover:bg-[var(--ws-surface-muted)]/40">
-                          <td className="px-4 py-3 text-[var(--ws-text-subtle)]">
-                            {row.memberNumber ? String(row.memberNumber).padStart(3, '0') : (duesPage - 1) * PAGE_SIZE + idx + 1}
+                        <tr key={row.payerKey} className="hover:bg-[var(--ws-surface-muted)]/40">
+                          <td className="px-4 py-3 font-mono text-[11px] whitespace-nowrap">
+                            <span className={row.contributorReference ? 'font-semibold text-[#1B4332] dark:text-[#E2C374]' : 'text-[var(--ws-text-subtle)]'}>
+                              {row.contributorReference ??
+                                (isExternal
+                                  ? row.contributorCode ?? 'EXT'
+                                  : row.memberNumber
+                                  ? String(row.memberNumber).padStart(3, '0')
+                                  : (duesPage - 1) * PAGE_SIZE + idx + 1)}
+                            </span>
                           </td>
                           <td className="px-4 py-3">
                             <p className="font-medium text-[var(--ws-text)]">{row.memberName}</p>
-                            {row.memberEmail && (
-                              <p className="text-[11px] text-[var(--ws-text-subtle)]">{row.memberEmail}</p>
-                            )}
+                            <p className={`text-[10px] ${isExternal ? 'text-[#7A5E1D] dark:text-[#E7CA7C] font-medium' : 'text-[var(--ws-text-subtle)]'}`}>
+                              {row.institutionalStatus
+                                ? `${INSTITUTIONAL_STATUS_LABELS[row.institutionalStatus]} · `
+                                : ''}
+                              {isExternal
+                                ? `Contributeur externe${row.phone ? ` · ${row.phone}` : ''}`
+                                : `Membre inscrit${row.memberEmail ? ` · ${row.memberEmail}` : ''}`}
+                            </p>
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">{formatPeriodLabel(row.year, row.month)}</td>
                           <td className="px-4 py-3 text-right">{formatFcfa(row.expectedFcfa)}</td>
@@ -1390,13 +1706,26 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                                   Fiche
                                 </button>
                               )}
+                              {extRef && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSheetExternal(extRef)}
+                                  title="Consulter la fiche du contributeur externe"
+                                  className="px-2.5 py-1.5 rounded-lg border border-[var(--ws-border)] hover:bg-[var(--ws-surface-muted)] cursor-pointer whitespace-nowrap"
+                                >
+                                  <Eye className="w-3.5 h-3.5 inline mr-1" />
+                                  Fiche
+                                </button>
+                              )}
                               {canWrite && row.remainingFcfa > 0 && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setPaymentModalState({
                                       open: true,
-                                      memberId: row.memberId,
+                                      payerType: row.payerType,
+                                      memberId: isExternal ? undefined : row.memberId,
+                                      externalContributorId: isExternal ? row.externalContributorId ?? undefined : undefined,
                                       periods: [{ year: row.year, month: row.month }],
                                     })
                                   }
@@ -1418,7 +1747,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
             {duesTotalPages > 1 && (
               <div className="flex items-center justify-between px-4 py-3 border-t border-[var(--ws-border)] text-xs">
                 <span className="text-[var(--ws-text-subtle)] tabular-nums">
-                  Page {duesPage} / {duesTotalPages} · {filteredDuesRows.length} membre(s)
+                  Page {duesPage} / {duesTotalPages} · {filteredDuesRows.length} ligne(s)
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -1454,7 +1783,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                 <thead className="bg-[var(--ws-surface-muted)] text-[var(--ws-text-muted)]">
                   <tr>
                     <th className="text-left px-4 py-2.5 font-semibold">Reçu</th>
-                    <th className="text-left px-4 py-2.5 font-semibold">Membre</th>
+                    <th className="text-left px-4 py-2.5 font-semibold">Personne &amp; catégorie</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Date réelle</th>
                     <th className="text-right px-4 py-2.5 font-semibold">Montant</th>
                     <th className="text-left px-4 py-2.5 font-semibold">Mode / Réf.</th>
@@ -1463,25 +1792,30 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--ws-border)] tabular-nums">
-                  {bundle.payments.slice(0, 20).map((p) => (
+                  {bundle.payments.slice(0, 20).map((p) => {
+                    const payer = getPaymentPayerInfo(p);
+                    return (
                     <tr key={p.id} className={p.status === 'voided' ? 'opacity-55' : ''}>
                       <td className="px-4 py-2.5 font-mono text-[11px]">{p.receipt_number}</td>
-                      <td className="px-4 py-2.5">{memberNameMap.get(p.member_id) ?? 'Membre'}</td>
+                      <td className="px-4 py-2.5">
+                        <span className="block font-medium">{payer.name}</span>
+                        <span className={`text-[10px] block ${payer.isExternal ? 'text-[#7A5E1D] dark:text-[#E7CA7C]' : 'text-[var(--ws-text-subtle)]'}`}>
+                          {(payer.contributorReference || payer.code) && (
+                            <span className="font-mono font-semibold text-[#1B4332] dark:text-[#E2C374] mr-1">
+                              {payer.contributorReference ?? payer.code}
+                            </span>
+                          )}
+                          {payer.institutionalStatus
+                            ? `${INSTITUTIONAL_STATUS_LABELS[payer.institutionalStatus]} · `
+                            : ''}
+                          {payer.categoryLabel}
+                        </span>
+                      </td>
                       <td className="px-4 py-2.5">{p.payment_date}</td>
                       <td className="px-4 py-2.5 text-right font-semibold">{formatFcfa(p.total_amount_fcfa)}</td>
                       <td className="px-4 py-2.5">
                         {PAYMENT_METHOD_LABELS[p.payment_method]}
                         {p.transaction_reference ? ` · ${p.transaction_reference}` : ''}
-                        {p.proof_path && (
-                          <button
-                            type="button"
-                            onClick={() => void openReceipt(p.proof_path!)}
-                            className="ml-2 inline-flex items-center gap-0.5 text-[10px] text-[#1B4332] dark:text-[#6EE7B7] hover:underline cursor-pointer"
-                          >
-                            <Download className="w-3 h-3" />
-                            Preuve
-                          </button>
-                        )}
                       </td>
                       <td className="px-4 py-2.5">
                         {p.status === 'voided' ? (
@@ -1537,13 +1871,176 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                         </td>
                       )}
                     </tr>
-                  ))}
+                  );})}
                   {bundle.payments.length === 0 && (
                     <tr>
                       <td colSpan={canWrite ? 7 : 6} className="px-4 py-8 text-center text-[var(--ws-text-subtle)]">
                         Aucun versement enregistré pour le moment.
                       </td>
                     </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2b. CONTRIBUTEURS EXTERNES */}
+      {tab === 'externals' && (
+        <div className="space-y-4">
+          <div className="bg-[var(--ws-surface)] border border-[var(--ws-border)] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-[var(--ws-text-subtle)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={extSearch}
+                  onChange={(e) => setExtSearch(e.target.value)}
+                  placeholder="Rechercher par nom, prénom, référence contributeur ou téléphone…"
+                  className="w-full pl-9 pr-3 py-2 rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] text-xs"
+                />
+              </div>
+              <select
+                aria-label="Filtrer par statut contributeur externe"
+                value={extStatusFilter}
+                onChange={(e) => setExtStatusFilter(e.target.value as 'active' | 'all' | 'inactive')}
+                className="rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2 text-xs"
+              >
+                <option value="active">Actifs uniquement</option>
+                <option value="all">Tous (actifs &amp; inactifs)</option>
+                <option value="inactive">Inactifs uniquement</option>
+              </select>
+            </div>
+            {canWrite && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNewExtLastName('');
+                  setNewExtFirstName('');
+                  setNewExtPhone('');
+                  setNewExtNotes('');
+                  setNewExtStatus('MEMBRE');
+                  setNewExtConfirmDistinct(false);
+                  setExtModalError(null);
+                  setExtModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-[#1B4332] text-[#F8F6F0] hover:bg-[#143326] cursor-pointer whitespace-nowrap"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                Nouveau contributeur externe
+              </button>
+            )}
+          </div>
+
+          <div className="bg-[var(--ws-surface)] border border-[var(--ws-border)] rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[var(--ws-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <p className="text-[var(--ws-text-muted)]">
+                Personnes non inscrites sur la plateforme suivies dans la trésorerie (aucun compte Auth, aucun rôle, aucun accès à l’espace membre).
+              </p>
+              <span className="font-semibold text-[#1B4332] dark:text-[#E2C374] tabular-nums">
+                {externalSummaries.length} fiche(s)
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs tabular-nums">
+                <thead className="bg-[var(--ws-surface-muted)] text-[var(--ws-text-muted)]">
+                  <tr>
+                    <th className="text-left px-4 py-3 font-semibold">Référence</th>
+                    <th className="text-left px-4 py-3 font-semibold">Nom &amp; prénom</th>
+                    <th className="text-left px-4 py-3 font-semibold">Téléphone</th>
+                    <th className="text-right px-4 py-3 font-semibold">Cotisé ({selectedYear})</th>
+                    <th className="text-right px-4 py-3 font-semibold">Reste à date ({selectedYear})</th>
+                    <th className="text-right px-4 py-3 font-semibold">Cumul total</th>
+                    <th className="text-left px-4 py-3 font-semibold">Statut</th>
+                    <th className="text-right px-4 py-3 font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--ws-border)]">
+                  {externalSummaries.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-10 text-center text-[var(--ws-text-subtle)]">
+                        Aucun contributeur externe enregistré pour le moment.
+                      </td>
+                    </tr>
+                  ) : (
+                    externalSummaries.map(({ ext, ref, yearPaidFcfa, allTimePaidFcfa, remainingToDateFcfa, eventPaidFcfa }) => (
+                      <tr key={ext.id} className="hover:bg-[var(--ws-surface-muted)]/40">
+                        <td className="px-4 py-3 font-mono text-[11px] whitespace-nowrap">
+                          <span className={ref ? 'font-semibold text-[#1B4332] dark:text-[#E2C374]' : 'text-[var(--ws-text-subtle)]'}>
+                            {ref ? ref.contributor_reference : ext.contributor_code}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[var(--ws-text)]">
+                            {getExternalContributorDisplayName(ext)}
+                          </p>
+                          <p className="text-[10px] text-[#7A5E1D] dark:text-[#E7CA7C]">
+                            {ref ? `${INSTITUTIONAL_STATUS_LABELS[ref.institutional_status]} · ` : ''}
+                            Contributeur externe
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {ext.phone ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="w-3 h-3 text-[var(--ws-text-subtle)]" />
+                              {ext.phone}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium text-[#1B4332] dark:text-[#6EE7B7]">
+                          {formatFcfa(yearPaidFcfa)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium text-[#8B261D] dark:text-[#FCA5A5]">
+                          {remainingToDateFcfa > 0 ? formatFcfa(remainingToDateFcfa) : 'À jour'}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <span className="block font-semibold">{formatFcfa(allTimePaidFcfa)}</span>
+                          {eventPaidFcfa > 0 && (
+                            <span className="text-[10px] text-[#A68438]">
+                              + {formatFcfa(eventPaidFcfa)} evt.
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {ext.is_active === false ? (
+                            <span className="text-[var(--ws-text-subtle)]">Inactif</span>
+                          ) : (
+                            <span className="text-[#1B4332] dark:text-[#6EE7B7] font-medium">Actif</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSheetExternal(ext)}
+                              className="px-2.5 py-1.5 rounded-lg border border-[var(--ws-border)] hover:bg-[var(--ws-surface-muted)] cursor-pointer whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5 inline mr-1" />
+                              Fiche
+                            </button>
+                            {canWrite && ext.is_active !== false && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPaymentModalState({
+                                    open: true,
+                                    payerType: 'external_contributor',
+                                    externalContributorId: ext.id,
+                                    periods: [{ year: selectedYear, month: selectedMonth }],
+                                  })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg bg-[#1B4332] text-[#F8F6F0] hover:bg-[#143326] cursor-pointer whitespace-nowrap"
+                              >
+                                Encaisser
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>
@@ -1561,7 +2058,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                 Retards et impayés — {selectedYear}
               </h2>
               <p className="text-xs text-[var(--ws-text-subtle)]">
-                Membres disposant d’au moins une cotisation non soldée après le {bundle.settings.payment_deadline_day} du mois. Les régularisations restent autorisées à tout moment.
+                Membres inscrits et contributeurs externes disposant d’au moins une cotisation non soldée après le {bundle.settings.payment_deadline_day} du mois. Les régularisations restent autorisées à tout moment.
               </p>
             </div>
             <span className="text-xs font-semibold text-[#8B261D] dark:text-[#FCA5A5] tabular-nums">
@@ -1573,7 +2070,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
             <table className="w-full text-xs">
               <thead className="bg-[var(--ws-surface-muted)] text-[var(--ws-text-muted)]">
                 <tr>
-                  <th className="text-left px-4 py-3 font-semibold">Membre</th>
+                  <th className="text-left px-4 py-3 font-semibold">Personne &amp; catégorie</th>
                   <th className="text-center px-4 py-3 font-semibold">Mois en retard</th>
                   <th className="text-right px-4 py-3 font-semibold">Total attendu</th>
                   <th className="text-right px-4 py-3 font-semibold">Déjà payé</th>
@@ -1591,9 +2088,24 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                     </td>
                   </tr>
                 ) : (
-                  arrearsList.map((row) => (
-                    <tr key={row.memberId} className="hover:bg-[var(--ws-surface-muted)]/40">
-                      <td className="px-4 py-3 font-medium text-[var(--ws-text)]">{row.memberName}</td>
+                  arrearsList.map((row) => {
+                    const isExternal = row.payerType === 'external_contributor';
+                    return (
+                    <tr key={row.payerKey} className="hover:bg-[var(--ws-surface-muted)]/40">
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-[var(--ws-text)]">{row.memberName}</p>
+                        <p className={`text-[10px] ${isExternal ? 'text-[#7A5E1D] dark:text-[#E7CA7C]' : 'text-[var(--ws-text-subtle)]'}`}>
+                          {(row.contributorReference || row.contributorCode) && (
+                            <span className="font-mono font-semibold text-[#1B4332] dark:text-[#E2C374] mr-1">
+                              {row.contributorReference ?? row.contributorCode}
+                            </span>
+                          )}
+                          {row.institutionalStatus
+                            ? `${INSTITUTIONAL_STATUS_LABELS[row.institutionalStatus]} · `
+                            : ''}
+                          {isExternal ? 'Contributeur externe' : 'Membre inscrit'}
+                        </p>
+                      </td>
                       <td className="px-4 py-3 text-center font-semibold text-[#8B261D] dark:text-[#FCA5A5]">
                         {row.overdueMonthCount}
                       </td>
@@ -1613,7 +2125,9 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                             onClick={() =>
                               setPaymentModalState({
                                 open: true,
-                                memberId: row.memberId,
+                                payerType: row.payerType,
+                                memberId: isExternal ? undefined : row.memberId,
+                                externalContributorId: isExternal ? row.externalContributorId ?? undefined : undefined,
                                 periods: row.overdueMonths.map((o) => ({ year: o.year, month: o.month })),
                               })
                             }
@@ -1624,7 +2138,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                         )}
                       </td>
                     </tr>
-                  ))
+                  );})
                 )}
               </tbody>
             </table>
@@ -1811,7 +2325,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                   setExpBeneficiary('');
                   setExpDescription('');
                   setExpEventId('');
-                  setExpFile(null);
                   setExpReason('');
                   expIdempRef.current = generateIdempotencyKey('dep');
                   setExpenseModalOpen(true);
@@ -1835,7 +2348,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                     <th className="text-left px-4 py-3 font-semibold">Bénéficiaire</th>
                     <th className="text-left px-4 py-3 font-semibold">Date</th>
                     <th className="text-right px-4 py-3 font-semibold">Montant</th>
-                    <th className="text-left px-4 py-3 font-semibold">Justificatif</th>
                     {canWrite && <th className="text-right px-4 py-3 font-semibold">Actions</th>}
                   </tr>
                 </thead>
@@ -1853,18 +2365,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                       <td className="px-4 py-3">{exp.beneficiary ?? '—'}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{exp.expense_date}</td>
                       <td className="px-4 py-3 text-right font-semibold">{formatFcfa(exp.amount_fcfa)}</td>
-                      <td className="px-4 py-3">
-                        {exp.receipt_path ? (
-                          <button
-                            type="button"
-                            onClick={() => void openReceipt(exp.receipt_path!)}
-                            className="inline-flex items-center gap-1 text-[#1B4332] dark:text-[#6EE7B7] hover:underline cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Voir
-                          </button>
-                        ) : '—'}
-                      </td>
                       {canWrite && (
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           {exp.status === 'recorded' && (
@@ -1913,7 +2413,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                   ))}
                   {pagedExpenses.length === 0 && (
                     <tr>
-                      <td colSpan={canWrite ? 8 : 7} className="px-4 py-10 text-center text-[var(--ws-text-subtle)]">
+                      <td colSpan={canWrite ? 7 : 6} className="px-4 py-10 text-center text-[var(--ws-text-subtle)]">
                         Aucune dépense enregistrée.
                       </td>
                     </tr>
@@ -2022,13 +2522,13 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                       onClick={() => {
                         setContribEvent(sum.event);
                         setCMemberId('');
+                        setCExternalId('');
                         setCName('');
                         setCAmount('');
                         setCDate(getGabonTodayIso());
                         setCMethod('airtel_money');
                         setCRef('');
                         setCObs('');
-                        setCProofFile(null);
                         setCMarkVerified(false);
                         cIdempRef.current = generateIdempotencyKey('evt');
                       }}
@@ -2177,6 +2677,13 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                 ))}
               </div>
             )}
+            {previewTable.notes && previewTable.notes.length > 0 && (
+              <div className="px-5 py-3 border-t border-[var(--ws-border)] text-[11px] text-[var(--ws-text-subtle)] space-y-0.5">
+                {previewTable.notes.map((n, i) => (
+                  <p key={i}>{n}</p>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -2223,12 +2730,16 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
       {paymentModalState.open && canWrite && (
         <PaymentRecordModal
           members={bundle.members}
+          externalContributors={bundle.externalContributors}
+          contributorReferences={bundle.contributorReferences}
           payments={bundle.payments}
           allocations={bundle.allocations}
           events={bundle.events}
           settings={bundle.settings}
           defaultYear={selectedYear}
+          initialPayerType={paymentModalState.payerType}
           initialMemberId={paymentModalState.memberId}
+          initialExternalContributorId={paymentModalState.externalContributorId}
           initialPeriods={paymentModalState.periods}
           onClose={() => setPaymentModalState({ open: false })}
           onSuccess={async (msg) => {
@@ -2241,12 +2752,172 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
       {sheetMember && (
         <MemberFinanceSheetModal
           member={sheetMember}
+          contributorReference={refMaps.byMemberId.get(sheetMember.id) ?? null}
           payments={bundle.payments}
           allocations={bundle.allocations}
           year={selectedYear}
           settings={bundle.settings}
+          canWrite={canWrite}
+          onStatusUpdated={async (msg) => {
+            setFeedback({ type: 'ok', text: msg });
+            await loadAll();
+          }}
           onClose={() => setSheetMember(null)}
         />
+      )}
+
+      {sheetExternal && (
+        <ExternalContributorSheetModal
+          externalContributor={externalMap.get(sheetExternal.id) ?? sheetExternal}
+          contributorReference={refMaps.byExternalId.get(sheetExternal.id) ?? null}
+          payments={bundle.payments}
+          allocations={bundle.allocations}
+          events={bundle.events}
+          eventContributions={bundle.eventContributions}
+          year={selectedYear}
+          settings={bundle.settings}
+          canWrite={canWrite}
+          onClose={() => setSheetExternal(null)}
+          onUpdated={async (msg) => {
+            setFeedback({ type: 'ok', text: msg });
+            await loadAll();
+          }}
+          onRecordPayment={() => {
+            const targetId = sheetExternal.id;
+            setSheetExternal(null);
+            setPaymentModalState({
+              open: true,
+              payerType: 'external_contributor',
+              externalContributorId: targetId,
+              periods: [{ year: selectedYear, month: selectedMonth }],
+            });
+          }}
+        />
+      )}
+
+      {extModalOpen && canWrite && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-lg bg-[#FFFFFF] dark:bg-[#1A1F25] border border-[#DFDAD0] dark:border-[#2E3640] rounded-xl shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-[#DFDAD0] dark:border-[#2E3640] bg-[#F8F6F0] dark:bg-[#15191E]">
+              <div>
+                <h2 className="font-serif text-xl font-semibold">Nouveau contributeur externe</h2>
+                <p className="text-[11px] text-[#5C4033] dark:text-[#B8C0CA]">
+                  Aucun compte Supabase Auth ni rôle membre ne sera créé.
+                </p>
+              </div>
+              <button type="button" onClick={() => setExtModalOpen(false)} className="cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+            <form onSubmit={handleCreateExternalContributor} className="p-5 space-y-3.5 text-xs">
+              {extModalError && (
+                <div role="alert" className="flex items-start gap-2 p-3 rounded-lg bg-[#FCE8E6] dark:bg-[#3A1614] border border-[#DC2626]/30 text-[#8B261D] dark:text-[#FCA5A5]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{extModalError}</span>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-medium">Nom *</span>
+                  <input
+                    required
+                    maxLength={100}
+                    value={newExtLastName}
+                    onChange={(e) => { setNewExtLastName(e.target.value); setNewExtConfirmDistinct(false); }}
+                    className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium">Prénom *</span>
+                  <input
+                    required
+                    maxLength={100}
+                    value={newExtFirstName}
+                    onChange={(e) => { setNewExtFirstName(e.target.value); setNewExtConfirmDistinct(false); }}
+                    className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2"
+                  />
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="font-medium">Téléphone (facultatif)</span>
+                <input
+                  type="tel"
+                  maxLength={40}
+                  value={newExtPhone}
+                  onChange={(e) => setNewExtPhone(e.target.value)}
+                  placeholder="ex. 077000000"
+                  className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-medium">Statut institutionnel *</span>
+                <select
+                  value={newExtStatus}
+                  onChange={(e) => setNewExtStatus(e.target.value as InstitutionalStatus)}
+                  className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2"
+                >
+                  {INSTITUTIONAL_STATUS_LIST.map((st) => (
+                    <option key={st} value={st}>
+                      {INSTITUTIONAL_STATUS_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+                <span className="block text-[11px] text-[var(--ws-text-subtle)]">
+                  Référence unique attribuée automatiquement (stable) :{' '}
+                  <strong className="font-mono text-[#1B4332] dark:text-[#E2C374]">
+                    {newExtLastName.trim()
+                      ? `${computeContributorNamePrefix(newExtLastName)}-XXX-${newExtStatus}`
+                      : `XXX-XXX-${newExtStatus}`}
+                  </strong>
+                </span>
+              </label>
+              <label className="block space-y-1">
+                <span className="font-medium">Note administrative (facultatif)</span>
+                <input
+                  maxLength={400}
+                  value={newExtNotes}
+                  onChange={(e) => setNewExtNotes(e.target.value)}
+                  placeholder="Repère pour le trésorier"
+                  className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2"
+                />
+              </label>
+              {modalSimilarExternals.length > 0 && (
+                <div className="p-3 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] dark:bg-[#3A2A08] space-y-2 text-[#7A4D00] dark:text-[#F2CC60]">
+                  <p className="font-semibold">
+                    Homonymie / nom similaire détecté ({modalSimilarExternals.length})
+                  </p>
+                  <ul className="space-y-1 text-[11px] text-[#111411] dark:text-[#F8F6F0]">
+                    {modalSimilarExternals.map((m) => (
+                      <li key={m.id}>
+                        <strong>{getExternalContributorDisplayName(m)}</strong> ({refMaps.byExternalId.get(m.id)?.contributor_reference ?? m.contributor_code}){m.phone ? ` · ${m.phone}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="flex items-start gap-2 pt-1 cursor-pointer text-[#111411] dark:text-[#F8F6F0]">
+                    <input
+                      type="checkbox"
+                      checked={newExtConfirmDistinct}
+                      onChange={(e) => setNewExtConfirmDistinct(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span className="text-[11px]">
+                      Je confirme qu’il s’agit d’une personne distincte (aucune fusion automatique).
+                    </span>
+                  </label>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setExtModalOpen(false)} className="px-4 py-2 rounded-lg border border-[var(--ws-border)] cursor-pointer">Annuler</button>
+                <button
+                  type="submit"
+                  disabled={busyKey === 'create_external' || (modalSimilarExternals.length > 0 && !newExtConfirmDistinct)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B4332] text-[#F8F6F0] disabled:opacity-50 cursor-pointer"
+                >
+                  {busyKey === 'create_external' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Créer la fiche externe
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {expenseModalOpen && canWrite && (
@@ -2302,12 +2973,7 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                 <span className="font-medium">Description</span>
                 <textarea rows={2} value={expDescription} onChange={(e) => setExpDescription(e.target.value)} className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2" />
               </label>
-              {!expEditTarget ? (
-                <label className="block space-y-1">
-                  <span className="font-medium">Pièce justificative (PDF / image, max 10 Mo)</span>
-                  <input type="file" accept=".pdf,image/jpeg,image/png,image/webp" onChange={(e) => setExpFile(e.target.files?.[0] ?? null)} className="w-full text-xs" />
-                </label>
-              ) : (
+              {expEditTarget && (
                 <label className="block space-y-1">
                   <span className="font-medium">Motif de la correction (min. 10 caractères) *</span>
                   <input required minLength={10} value={expReason} onChange={(e) => setExpReason(e.target.value)} className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2" />
@@ -2386,12 +3052,55 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
             </div>
             <form onSubmit={handleRecordContribution} className="p-5 space-y-3.5 text-xs">
               <label className="block space-y-1">
-                <span className="font-medium">Membre (facultatif)</span>
-                <select value={cMemberId} onChange={(e) => { setCMemberId(e.target.value); const nm = memberNameMap.get(e.target.value); if (nm) setCName(nm); }} className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2">
-                  <option value="">Contributeur externe ou libre</option>
-                  {bundle.members.filter((m) => m.account_status !== 'archived').map((m) => (
-                    <option key={m.id} value={m.id}>{getMemberDisplayName(m)}</option>
-                  ))}
+                <span className="font-medium">Membre inscrit (Option A, facultatif)</span>
+                <select
+                  value={cMemberId}
+                  onChange={(e) => {
+                    setCMemberId(e.target.value);
+                    if (e.target.value) {
+                      setCExternalId('');
+                      const nm = memberNameMap.get(e.target.value);
+                      if (nm) setCName(nm);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2"
+                >
+                  <option value="">Aucun membre inscrit sélectionné</option>
+                  {bundle.members.filter((m) => m.account_status !== 'archived').map((m) => {
+                    const ref = refMaps.byMemberId.get(m.id);
+                    return (
+                      <option key={m.id} value={m.id}>
+                        {getMemberDisplayName(m)}
+                        {ref ? ` · ${ref.contributor_reference} (${INSTITUTIONAL_STATUS_LABELS[ref.institutional_status]})` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="font-medium">Contributeur externe enregistré (Option B, facultatif)</span>
+                <select
+                  value={cExternalId}
+                  onChange={(e) => {
+                    setCExternalId(e.target.value);
+                    if (e.target.value) {
+                      setCMemberId('');
+                      const ext = externalMap.get(e.target.value);
+                      if (ext) setCName(getExternalContributorDisplayName(ext));
+                    }
+                  }}
+                  className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2"
+                >
+                  <option value="">Aucun contributeur externe sélectionné</option>
+                  {bundle.externalContributors.filter((x) => x.is_active !== false).map((ext) => {
+                    const ref = refMaps.byExternalId.get(ext.id);
+                    return (
+                      <option key={ext.id} value={ext.id}>
+                        {getExternalContributorDisplayName(ext)} · {ref ? ref.contributor_reference : ext.contributor_code}
+                        {ref ? ` (${INSTITUTIONAL_STATUS_LABELS[ref.institutional_status]})` : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
               <label className="block space-y-1">
@@ -2422,10 +3131,6 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
                   <input value={cRef} onChange={(e) => setCRef(e.target.value)} className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2" />
                 </label>
               </div>
-              <label className="block space-y-1">
-                <span className="font-medium">Capture / justificatif (PDF ou image, facultatif)</span>
-                <input type="file" accept=".pdf,image/jpeg,image/png,image/webp" onChange={(e) => setCProofFile(e.target.files?.[0] ?? null)} className="w-full text-[11px]" />
-              </label>
               <label className="block space-y-1">
                 <span className="font-medium">Observation</span>
                 <input value={cObs} onChange={(e) => setCObs(e.target.value)} className="w-full rounded-lg border border-[var(--ws-border)] bg-[var(--ws-surface)] px-3 py-2" />

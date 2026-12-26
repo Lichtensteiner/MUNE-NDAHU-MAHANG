@@ -4,8 +4,10 @@ import { useAuth } from '../../contexts/AuthContext';
 import { fetchMyMemberFinanceData } from '../../services/financeService';
 import {
   DUES_STATUS_META,
+  INSTITUTIONAL_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   RECONCILIATION_STATUS_META,
+  type FinanceContributorReference,
   type FinanceDuesAllocation,
   type FinanceDuesPayment,
   type FinanceMemberRef,
@@ -28,6 +30,7 @@ export const MemberDuesPanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [migrationPending, setMigrationPending] = useState(false);
   const [settings, setSettings] = useState<FinanceSettings>(DEFAULT_FINANCE_SETTINGS);
+  const [contributorReference, setContributorReference] = useState<FinanceContributorReference | null>(null);
   const [payments, setPayments] = useState<FinanceDuesPayment[]>([]);
   const [allocations, setAllocations] = useState<FinanceDuesAllocation[]>([]);
   const [showSheet, setShowSheet] = useState(false);
@@ -39,6 +42,7 @@ export const MemberDuesPanel: React.FC = () => {
       const res = await fetchMyMemberFinanceData(user.id);
       setMigrationPending(res.migrationPending);
       setSettings(res.settings);
+      setContributorReference(res.contributorReference);
       setPayments(res.payments);
       setAllocations(res.allocations);
     } finally {
@@ -65,12 +69,13 @@ export const MemberDuesPanel: React.FC = () => {
     if (!selfMember) return null;
     return buildMemberAnnualSheet({
       member: selfMember,
+      contributorReference,
       payments,
       allocations,
       year: selectedYear,
       settings,
     });
-  }, [selfMember, payments, allocations, selectedYear, settings]);
+  }, [selfMember, contributorReference, payments, allocations, selectedYear, settings]);
 
   if (!user || !selfMember) return null;
 
@@ -87,6 +92,22 @@ export const MemberDuesPanel: React.FC = () => {
           <p className="text-xs text-[var(--ws-text-muted)] mt-1">
             Cotisation mensuelle : <strong className="tabular-nums">{formatFcfa(settings.monthly_dues_fcfa)}</strong> · Période normale du {settings.payment_window_start_day} au {settings.payment_deadline_day} de chaque mois.
           </p>
+          {contributorReference && (
+            <p className="text-xs text-[var(--ws-text-subtle)] mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>
+                Référence contributeur :{' '}
+                <strong className="font-mono text-[#1B4332] dark:text-[#E2C374]">
+                  {contributorReference.contributor_reference}
+                </strong>
+              </span>
+              <span>
+                · Statut :{' '}
+                <strong className="text-[var(--ws-text)]">
+                  {INSTITUTIONAL_STATUS_LABELS[contributorReference.institutional_status]}
+                </strong>
+              </span>
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -257,6 +278,7 @@ export const MemberDuesPanel: React.FC = () => {
       {showSheet && (
         <MemberFinanceSheetModal
           member={selfMember}
+          contributorReference={contributorReference}
           payments={payments}
           allocations={allocations}
           year={selectedYear}

@@ -10,14 +10,17 @@ import {
   type DuesAllocationInput,
   type DuesPaymentMethod,
   type EventFinanceSummary,
+  type FinanceContributorReference,
   type FinanceDuesAllocation,
   type FinanceDuesPayment,
   type FinanceEvent,
   type FinanceEventContribution,
   type FinanceExpense,
+  type FinanceExternalContributor,
   type FinanceMemberRef,
   type FinanceMonthlyClosing,
   type FinanceSettings,
+  type InstitutionalStatus,
   type MemberArrearsRow,
   type MemberMonthlyDuesRow,
   type MonthlyDashboardMetrics,
@@ -184,6 +187,12 @@ export function getActiveMembersForFinance(members: FinanceMemberRef[]): Finance
   return members.filter((m) => m.account_status !== 'archived');
 }
 
+export function getActiveExternalContributors(
+  externalContributors: FinanceExternalContributor[]
+): FinanceExternalContributor[] {
+  return externalContributors.filter((c) => c.is_active !== false);
+}
+
 export function getMemberDisplayName(member: FinanceMemberRef): string {
   const clean = (member.full_name ?? '').trim();
   if (clean) return clean;
@@ -191,11 +200,149 @@ export function getMemberDisplayName(member: FinanceMemberRef): string {
   return 'Membre';
 }
 
+export function getExternalContributorDisplayName(
+  ext: Pick<FinanceExternalContributor, 'first_name' | 'last_name'>
+): string {
+  return `${ext.first_name ?? ''} ${ext.last_name ?? ''}`.trim() || 'Contributeur externe';
+}
+
+export function getPayerKeyForRecord(record: {
+  member_id?: string | null;
+  external_contributor_id?: string | null;
+}): string | null {
+  if (record.member_id) return `member:${record.member_id}`;
+  if (record.external_contributor_id) return `external:${record.external_contributor_id}`;
+  return null;
+}
+
+export function normalizePersonName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 /**
- * Construit le tableau complet des cotisations mensuelles pour une période (mois/année).
+ * Calcule les 3 premières lettres majuscules (sans accents ni ponctuation) du nom.
+ * Complète avec 'X' si le nom comporte moins de 3 lettres.
+ */
+export function computeContributorNamePrefix(lastName: string): string {
+  const clean = (lastName ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '');
+  if (!clean) return 'XXX';
+  return clean.slice(0, 3).padEnd(3, 'X');
+}
+
+/**
+ * Extrait le nom de famille depuis un nom complet (dernier mot) ou l'e-mail si absent.
+ */
+export function extractLastNameForPrefix(fullName?: string | null, fallbackEmail?: string | null): string {
+  let clean = (fullName ?? '').trim().replace(/\s+/g, ' ');
+  if (!clean && fallbackEmail) {
+    clean = fallbackEmail.trim().split('@')[0] ?? '';
+  }
+  const parts = clean.split(' ').filter(Boolean);
+  const lastWord = parts.length > 0 ? parts[parts.length - 1] : '';
+  return computeContributorNamePrefix(lastWord);
+}
+
+/**
+ * Formate la référence unique institutionnelle :
+ * ex. computeContributorNamePrefix('Memiaghe') + 1 + 'MEMBRE' => 'MEM-001-MEMBRE'
+ */
+export function formatContributorReference(
+  lastNameOrPrefix: string,
+  seqNumber: number,
+  institutionalStatus: InstitutionalStatus = 'MEMBRE'
+): string {
+  const prefix = computeContributorNamePrefix(lastNameOrPrefix);
+  const safeSeq = Math.max(1, Math.floor(Number.isFinite(seqNumber) ? seqNumber : 1));
+  const padded = String(safeSeq).padStart(Math.max(3, String(safeSeq).length), '0');
+  return `${prefix}-${padded}-${institutionalStatus}`;
+}
+
+export interface ContributorReferenceMaps {
+  byMemberId: Map<string, FinanceContributorReference>;
+  byExternalId: Map<string, FinanceContributorReference>;
+  byId: Map<string, FinanceContributorReference>;
+}
+
+export function buildContributorReferenceMaps(
+  refs: FinanceContributorReference[] = []
+): ContributorReferenceMaps {
+  const byMemberId = new Map<string, FinanceContributorReference>();
+  const byExternalId = new Map<string, FinanceContributorReference>();
+  const byId = new Map<string, FinanceContributorReference>();
+  for (const r of refs) {
+    byId.set(r.id, r);
+    if (r.member_id) byMemberId.set(r.member_id, r);
+    if (r.external_contributor_id) byExternalId.set(r.external_contributor_id, r);
+  }
+  return { byMemberId, byExternalId, byId };
+}
+
+export function resolveContributorReference(
+  maps: ContributorReferenceMaps,
+  target: { memberId?: string | null; externalContributorId?: string | null }
+): FinanceContributorReference | null {
+  if (target.memberId) return maps.byMemberId.get(target.memberId) ?? null;
+  if (target.externalContributorId) return maps.byExternalId.get(target.externalContributorId) ?? null;
+  return null;
+}
+
+/**
+ * Détecte les homonymies ou ressemblances fortes avant création d'un contributeur externe.
+ * Ne fusionne jamais automatiquement : renvoie simplement les profils existants à vérifier.
+ */
+export function findSimilarExternalContributors(
+  firstName: string,
+  lastName: string,
+  existing: FinanceExternalContributor[]
+): FinanceExternalContributor[] {
+  const normFirst = normalizePersonName(firstName);
+  const normLast = normalizePersonName(lastName);
+  if (!normFirst && !normLast) return [];
+
+  const targetFull = normalizePersonName(`${firstName} ${lastName}`);
+  const targetRev = normalizePersonName(`${lastName} ${firstName}`);
+  const targetTokens = new Set(`${normFirst} ${normLast}`.split(' ').filter((t) => t.length >= 2));
+
+  return existing.filter((ext) => {
+    const extFull = normalizePersonName(`${ext.first_name} ${ext.last_name}`);
+    const extRev = normalizePersonName(`${ext.last_name} ${ext.first_name}`);
+    if (extFull === targetFull || extFull === targetRev || extRev === targetFull) {
+      return true;
+    }
+    if (normLast.length >= 3 && normalizePersonName(ext.last_name) === normLast) {
+      const extFirst = normalizePersonName(ext.first_name);
+      if (!normFirst || extFirst.startsWith(normFirst.slice(0, 3)) || normFirst.startsWith(extFirst.slice(0, 3))) {
+        return true;
+      }
+    }
+    if (targetTokens.size >= 2) {
+      const extTokens = new Set(extFull.split(' ').filter((t) => t.length >= 2));
+      let overlap = 0;
+      for (const tok of targetTokens) {
+        if (extTokens.has(tok)) overlap += 1;
+      }
+      if (overlap >= 2) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Construit le tableau complet des cotisations mensuelles (membres inscrits + contributeurs externes).
  */
 export function buildMonthlyDuesRows(params: {
   members: FinanceMemberRef[];
+  externalContributors?: FinanceExternalContributor[];
+  contributorReferences?: FinanceContributorReference[];
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   year: number;
@@ -205,6 +352,8 @@ export function buildMonthlyDuesRows(params: {
 }): MemberMonthlyDuesRow[] {
   const {
     members,
+    externalContributors = [],
+    contributorReferences = [],
     payments,
     allocations,
     year,
@@ -212,6 +361,8 @@ export function buildMonthlyDuesRows(params: {
     settings = DEFAULT_FINANCE_SETTINGS,
     referenceDateIso = getGabonTodayIso(),
   } = params;
+
+  const refMaps = buildContributorReferenceMaps(contributorReferences);
 
   const expectedFcfa = settings.monthly_dues_fcfa;
   const deadlineDay = settings.payment_deadline_day;
@@ -225,7 +376,7 @@ export function buildMonthlyDuesRows(params: {
     }
   }
 
-  const byMember = new Map<
+  const byPayer = new Map<
     string,
     (FinanceDuesAllocation & {
       paymentDate: string;
@@ -233,17 +384,20 @@ export function buildMonthlyDuesRows(params: {
       paymentMethod: FinanceDuesPayment['payment_method'];
     })[]
   >();
-  const pendingByMember = new Map<string, number>();
+  const pendingByPayer = new Map<string, number>();
 
   for (const alloc of allocations) {
     if (alloc.status !== 'recorded') continue;
     if (alloc.period_year !== year || alloc.period_month !== month) continue;
 
+    const payerKey = getPayerKeyForRecord(alloc);
+    if (!payerKey) continue;
+
     const pendingParent = pendingPaymentMap.get(alloc.payment_id);
     if (pendingParent) {
-      pendingByMember.set(
-        alloc.member_id,
-        (pendingByMember.get(alloc.member_id) ?? 0) + Math.round(alloc.amount_fcfa)
+      pendingByPayer.set(
+        payerKey,
+        (pendingByPayer.get(payerKey) ?? 0) + Math.round(alloc.amount_fcfa)
       );
       continue;
     }
@@ -251,65 +405,108 @@ export function buildMonthlyDuesRows(params: {
     const parent = verifiedPaymentMap.get(alloc.payment_id);
     if (!parent) continue;
 
-    const list = byMember.get(alloc.member_id) ?? [];
+    const list = byPayer.get(payerKey) ?? [];
     list.push({
       ...alloc,
       paymentDate: parent.payment_date,
       receiptNumber: parent.receipt_number,
       paymentMethod: parent.payment_method,
     });
-    byMember.set(alloc.member_id, list);
+    byPayer.set(payerKey, list);
   }
 
   const pastDeadline = isPeriodPastDeadline(year, month, referenceDateIso, deadlineDay);
 
-  return getActiveMembersForFinance(members)
-    .map((member) => {
-      const memAllocs = (byMember.get(member.id) ?? []).sort((a, b) =>
-        b.paymentDate.localeCompare(a.paymentDate)
-      );
-      const paidFcfa = memAllocs.reduce((sum, a) => sum + Math.round(a.amount_fcfa), 0);
-      const pendingVerificationFcfa = pendingByMember.get(member.id) ?? 0;
-      const remainingFcfa = Math.max(0, expectedFcfa - paidFcfa);
-      const lastPaymentDate = memAllocs.length > 0 ? memAllocs[0].paymentDate : null;
-      const hasLateAllocation = memAllocs.some(
-        (a) => a.is_late || isPaymentAfterDeadline(a.paymentDate, year, month, deadlineDay)
-      );
-      const hasPostClosingRegularization = memAllocs.some((a) => a.is_post_closing_regularization);
+  const buildRow = (opts: {
+    payerType: MemberMonthlyDuesRow['payerType'];
+    payerKey: string;
+    memberId: string;
+    externalContributorId?: string | null;
+    contributorCode?: string | null;
+    contributorReference?: string | null;
+    institutionalStatus?: InstitutionalStatus | null;
+    phone?: string | null;
+    memberNumber: number | null;
+    memberName: string;
+    memberEmail: string;
+  }): MemberMonthlyDuesRow => {
+    const memAllocs = (byPayer.get(opts.payerKey) ?? []).sort((a, b) =>
+      b.paymentDate.localeCompare(a.paymentDate)
+    );
+    const paidFcfa = memAllocs.reduce((sum, a) => sum + Math.round(a.amount_fcfa), 0);
+    const pendingVerificationFcfa = pendingByPayer.get(opts.payerKey) ?? 0;
+    const remainingFcfa = Math.max(0, expectedFcfa - paidFcfa);
+    const lastPaymentDate = memAllocs.length > 0 ? memAllocs[0].paymentDate : null;
+    const hasLateAllocation = memAllocs.some(
+      (a) => a.is_late || isPaymentAfterDeadline(a.paymentDate, year, month, deadlineDay)
+    );
+    const hasPostClosingRegularization = memAllocs.some((a) => a.is_post_closing_regularization);
 
-      const status = resolveMonthlyDuesStatus({
-        paidFcfa,
-        expectedFcfa,
-        year,
-        month,
-        hasLateAllocation,
-        referenceDateIso,
-        deadlineDay,
-      });
-
-      return {
-        memberId: member.id,
-        memberNumber: member.member_number,
-        memberName: getMemberDisplayName(member),
-        memberEmail: member.email ?? '',
-        year,
-        month,
-        expectedFcfa,
-        paidFcfa,
-        remainingFcfa,
-        lastPaymentDate,
-        status,
-        isLateNow: pastDeadline && remainingFcfa > 0,
-        hasLatePayment: hasLateAllocation,
-        hasPostClosingRegularization,
-        pendingVerificationFcfa,
-        allocations: memAllocs,
-      };
-    })
-    .sort((a, b) => {
-      if (a.memberNumber && b.memberNumber) return a.memberNumber - b.memberNumber;
-      return a.memberName.localeCompare(b.memberName, 'fr');
+    const status = resolveMonthlyDuesStatus({
+      paidFcfa,
+      expectedFcfa,
+      year,
+      month,
+      hasLateAllocation,
+      referenceDateIso,
+      deadlineDay,
     });
+
+    return {
+      ...opts,
+      year,
+      month,
+      expectedFcfa,
+      paidFcfa,
+      remainingFcfa,
+      lastPaymentDate,
+      status,
+      isLateNow: pastDeadline && remainingFcfa > 0,
+      hasLatePayment: hasLateAllocation,
+      hasPostClosingRegularization,
+      pendingVerificationFcfa,
+      allocations: memAllocs,
+    };
+  };
+
+  const memberRows = getActiveMembersForFinance(members).map((member) => {
+    const ref = refMaps.byMemberId.get(member.id) ?? null;
+    return buildRow({
+      payerType: 'registered_member',
+      payerKey: `member:${member.id}`,
+      memberId: member.id,
+      contributorReference: ref?.contributor_reference ?? null,
+      institutionalStatus: ref?.institutional_status ?? null,
+      memberNumber: member.member_number,
+      memberName: getMemberDisplayName(member),
+      memberEmail: member.email ?? '',
+    });
+  });
+
+  const externalRows = getActiveExternalContributors(externalContributors).map((ext) => {
+    const ref = refMaps.byExternalId.get(ext.id) ?? null;
+    return buildRow({
+      payerType: 'external_contributor',
+      payerKey: `external:${ext.id}`,
+      memberId: ext.id,
+      externalContributorId: ext.id,
+      contributorCode: ext.contributor_code,
+      contributorReference: ref?.contributor_reference ?? null,
+      institutionalStatus: ref?.institutional_status ?? null,
+      phone: ext.phone,
+      memberNumber: null,
+      memberName: getExternalContributorDisplayName(ext),
+      memberEmail: '',
+    });
+  });
+
+  return [...memberRows, ...externalRows].sort((a, b) => {
+    if (a.payerType !== b.payerType) {
+      return a.payerType === 'registered_member' ? -1 : 1;
+    }
+    if (a.memberNumber && b.memberNumber) return a.memberNumber - b.memberNumber;
+    return a.memberName.localeCompare(b.memberName, 'fr');
+  });
 }
 
 /**
@@ -318,6 +515,7 @@ export function buildMonthlyDuesRows(params: {
  */
 export function computeMonthlyDashboardMetrics(params: {
   members: FinanceMemberRef[];
+  externalContributors?: FinanceExternalContributor[];
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   expenses: FinanceExpense[];
@@ -329,6 +527,7 @@ export function computeMonthlyDashboardMetrics(params: {
 }): MonthlyDashboardMetrics {
   const {
     members,
+    externalContributors = [],
     payments,
     allocations,
     expenses,
@@ -341,6 +540,7 @@ export function computeMonthlyDashboardMetrics(params: {
 
   const rows = buildMonthlyDuesRows({
     members,
+    externalContributors,
     payments,
     allocations,
     year,
@@ -348,6 +548,9 @@ export function computeMonthlyDashboardMetrics(params: {
     settings,
     referenceDateIso,
   });
+
+  const registeredRows = rows.filter((r) => r.payerType === 'registered_member');
+  const externalRows = rows.filter((r) => r.payerType === 'external_contributor');
 
   const paidOnTimeCount = rows.filter((r) => r.status === 'paid_on_time').length;
   const paidLateCount = rows.filter((r) => r.status === 'paid_late').length;
@@ -359,6 +562,8 @@ export function computeMonthlyDashboardMetrics(params: {
 
   const expectedDuesFcfa = rows.reduce((s, r) => s + r.expectedFcfa, 0);
   const collectedDuesFcfa = rows.reduce((s, r) => s + r.paidFcfa, 0);
+  const monthRegisteredCollectedFcfa = registeredRows.reduce((s, r) => s + r.paidFcfa, 0);
+  const monthExternalCollectedFcfa = externalRows.reduce((s, r) => s + r.paidFcfa, 0);
   const remainingDuesFcfa = Math.max(0, expectedDuesFcfa - collectedDuesFcfa);
 
   const periodPrefix = `${year}-${String(month).padStart(2, '0')}`;
@@ -433,6 +638,12 @@ export function computeMonthlyDashboardMetrics(params: {
     (s, p) => s + Math.round(p.total_amount_fcfa),
     0
   );
+  const registeredDuesAllTimeFcfa = verifiedPayments
+    .filter((p) => Boolean(p.member_id))
+    .reduce((s, p) => s + Math.round(p.total_amount_fcfa), 0);
+  const externalDuesAllTimeFcfa = verifiedPayments
+    .filter((p) => Boolean(p.external_contributor_id))
+    .reduce((s, p) => s + Math.round(p.total_amount_fcfa), 0);
 
   const totalEventContributionsAllTimeFcfa = verifiedContribs.reduce(
     (s, c) => s + Math.round(c.amount_fcfa),
@@ -450,6 +661,8 @@ export function computeMonthlyDashboardMetrics(params: {
     year,
     month,
     totalMembers: rows.length,
+    registeredMembersCount: registeredRows.length,
+    externalContributorsCount: externalRows.length,
     paidCount: paidOnTimeCount + paidLateCount,
     paidOnTimeCount,
     paidLateCount,
@@ -458,6 +671,8 @@ export function computeMonthlyDashboardMetrics(params: {
     lateMembersCount,
     expectedDuesFcfa,
     collectedDuesFcfa,
+    monthRegisteredCollectedFcfa,
+    monthExternalCollectedFcfa,
     remainingDuesFcfa,
     monthExpensesFcfa,
     monthEventContributionsFcfa,
@@ -469,6 +684,8 @@ export function computeMonthlyDashboardMetrics(params: {
     totalAirtelMoneyAllTimeFcfa,
     totalMoovMoneyAllTimeFcfa,
     totalDuesCollectedAllTimeFcfa,
+    registeredDuesAllTimeFcfa,
+    externalDuesAllTimeFcfa,
     totalEventContributionsAllTimeFcfa,
     totalExpensesAllTimeFcfa,
     treasuryBalanceFcfa,
@@ -480,6 +697,7 @@ export function computeMonthlyDashboardMetrics(params: {
  */
 export function buildAnnualFinanceSeries(params: {
   members: FinanceMemberRef[];
+  externalContributors?: FinanceExternalContributor[];
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   expenses: FinanceExpense[];
@@ -490,6 +708,7 @@ export function buildAnnualFinanceSeries(params: {
 }): AnnualFinancePoint[] {
   const {
     members,
+    externalContributors = [],
     payments,
     allocations,
     expenses,
@@ -499,7 +718,9 @@ export function buildAnnualFinanceSeries(params: {
     referenceDateIso = getGabonTodayIso(),
   } = params;
 
-  const activeCount = getActiveMembersForFinance(members).length;
+  const activeCount =
+    getActiveMembersForFinance(members).length +
+    getActiveExternalContributors(externalContributors).length;
   const expectedFcfa = activeCount * settings.monthly_dues_fcfa;
 
   // Solde d'ouverture avant le 1er janvier de l'année choisie (strictement vérifié)
@@ -521,6 +742,7 @@ export function buildAnnualFinanceSeries(params: {
     const prefix = `${year}-${String(m).padStart(2, '0')}`;
     const rows = buildMonthlyDuesRows({
       members,
+      externalContributors,
       payments,
       allocations,
       year,
@@ -564,11 +786,13 @@ export function buildAnnualFinanceSeries(params: {
 }
 
 /**
- * Identifie automatiquement tous les membres en retard sur les mois passés (après le 10)
- * de l'année en cours jusqu'au mois de référence.
+ * Identifie automatiquement tous les membres inscrits ET contributeurs externes en retard
+ * sur les mois passés (après le 10) de l'année en cours.
  */
 export function buildArrearsList(params: {
   members: FinanceMemberRef[];
+  externalContributors?: FinanceExternalContributor[];
+  contributorReferences?: FinanceContributorReference[];
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   year: number;
@@ -577,6 +801,8 @@ export function buildArrearsList(params: {
 }): MemberArrearsRow[] {
   const {
     members,
+    externalContributors = [],
+    contributorReferences = [],
     payments,
     allocations,
     year,
@@ -584,6 +810,7 @@ export function buildArrearsList(params: {
     referenceDateIso = getGabonTodayIso(),
   } = params;
 
+  const refMaps = buildContributorReferenceMaps(contributorReferences);
   const deadlineDay = settings.payment_deadline_day;
   const dueMonths: number[] = [];
   for (let m = 1; m <= 12; m++) {
@@ -592,15 +819,56 @@ export function buildArrearsList(params: {
     }
   }
 
-  const activeMembers = getActiveMembersForFinance(members);
   const paymentMap = new Map<string, FinanceDuesPayment>();
   for (const p of payments) {
     if (isVerifiedFinanceRecord(p)) paymentMap.set(p.id, p);
   }
 
+  const payers: {
+    payerType: MemberArrearsRow['payerType'];
+    payerKey: string;
+    memberId: string;
+    externalContributorId?: string | null;
+    contributorCode?: string | null;
+    contributorReference?: string | null;
+    institutionalStatus?: InstitutionalStatus | null;
+    memberNumber: number | null;
+    memberName: string;
+    memberEmail: string;
+  }[] = [
+    ...getActiveMembersForFinance(members).map((member) => {
+      const ref = refMaps.byMemberId.get(member.id) ?? null;
+      return {
+        payerType: 'registered_member' as const,
+        payerKey: `member:${member.id}`,
+        memberId: member.id,
+        contributorReference: ref?.contributor_reference ?? null,
+        institutionalStatus: ref?.institutional_status ?? null,
+        memberNumber: member.member_number,
+        memberName: getMemberDisplayName(member),
+        memberEmail: member.email ?? '',
+      };
+    }),
+    ...getActiveExternalContributors(externalContributors).map((ext) => {
+      const ref = refMaps.byExternalId.get(ext.id) ?? null;
+      return {
+        payerType: 'external_contributor' as const,
+        payerKey: `external:${ext.id}`,
+        memberId: ext.id,
+        externalContributorId: ext.id,
+        contributorCode: ext.contributor_code,
+        contributorReference: ref?.contributor_reference ?? null,
+        institutionalStatus: ref?.institutional_status ?? null,
+        memberNumber: null,
+        memberName: getExternalContributorDisplayName(ext),
+        memberEmail: '',
+      };
+    }),
+  ];
+
   const results: MemberArrearsRow[] = [];
 
-  for (const member of activeMembers) {
+  for (const payer of payers) {
     const overdueMonths: MemberArrearsRow['overdueMonths'] = [];
     let totalExpectedFcfa = 0;
     let totalPaidFcfa = 0;
@@ -611,7 +879,7 @@ export function buildArrearsList(params: {
         .filter(
           (a) =>
             a.status === 'recorded' &&
-            a.member_id === member.id &&
+            getPayerKeyForRecord(a) === payer.payerKey &&
             a.period_year === year &&
             a.period_month === m &&
             paymentMap.has(a.payment_id)
@@ -641,16 +909,22 @@ export function buildArrearsList(params: {
       const regularizationCount = allocations.filter(
         (a) =>
           a.status === 'recorded' &&
-          a.member_id === member.id &&
+          getPayerKeyForRecord(a) === payer.payerKey &&
           paymentMap.has(a.payment_id) &&
           (a.is_late || a.is_post_closing_regularization)
       ).length;
 
       results.push({
-        memberId: member.id,
-        memberNumber: member.member_number,
-        memberName: getMemberDisplayName(member),
-        memberEmail: member.email ?? '',
+        payerType: payer.payerType,
+        payerKey: payer.payerKey,
+        memberId: payer.memberId,
+        externalContributorId: payer.externalContributorId,
+        contributorCode: payer.contributorCode,
+        contributorReference: payer.contributorReference,
+        institutionalStatus: payer.institutionalStatus,
+        memberNumber: payer.memberNumber,
+        memberName: payer.memberName,
+        memberEmail: payer.memberEmail,
         overdueMonths,
         overdueMonthCount: overdueMonths.length,
         totalExpectedFcfa,
@@ -781,10 +1055,12 @@ export function computeClosingComparison(params: {
 }
 
 /**
- * Génère une fiche annuelle complète pour un seul membre (12 mois).
+ * Génère une fiche annuelle complète pour un membre inscrit OU un contributeur externe (12 mois).
  */
 export function buildMemberAnnualSheet(params: {
-  member: FinanceMemberRef;
+  member?: FinanceMemberRef | null;
+  externalContributor?: FinanceExternalContributor | null;
+  contributorReference?: FinanceContributorReference | null;
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   year: number;
@@ -800,6 +1076,8 @@ export function buildMemberAnnualSheet(params: {
 } {
   const {
     member,
+    externalContributor,
+    contributorReference,
     payments,
     allocations,
     year,
@@ -810,7 +1088,9 @@ export function buildMemberAnnualSheet(params: {
   const rows: MemberMonthlyDuesRow[] = [];
   for (let m = 1; m <= 12; m++) {
     const [row] = buildMonthlyDuesRows({
-      members: [member],
+      members: member ? [member] : [],
+      externalContributors: externalContributor ? [externalContributor] : [],
+      contributorReferences: contributorReference ? [contributorReference] : [],
       payments,
       allocations,
       year,

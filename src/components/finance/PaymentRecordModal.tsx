@@ -1,41 +1,66 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, Paperclip, ShieldCheck, X } from 'lucide-react';
 import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  ShieldCheck,
+  UserCheck,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import {
+  INSTITUTIONAL_STATUS_LABELS,
+  INSTITUTIONAL_STATUS_LIST,
   MONTH_LABELS_FR,
   PAYMENT_METHOD_LABELS,
   type DuesPaymentMethod,
+  type FinanceContributorReference,
   type FinanceDuesAllocation,
   type FinanceDuesPayment,
   type FinanceEvent,
+  type FinanceExternalContributor,
   type FinanceMemberRef,
+  type FinancePayerType,
   type FinanceSettings,
+  type InstitutionalStatus,
 } from '../../types/finance';
 import {
+  buildContributorReferenceMaps,
+  computeContributorNamePrefix,
   distributePaymentAcrossPeriods,
+  findSimilarExternalContributors,
   formatFcfa,
   formatPeriodShort,
   generateIdempotencyKey,
+  getActiveExternalContributors,
+  getExternalContributorDisplayName,
   getGabonTodayIso,
   getMemberDisplayName,
   getRecipientNumberForMethod,
   isPaymentAfterDeadline,
 } from '../../utils/financeCalculations';
 import {
+  createExternalContributor,
   recordDuesPayment,
   recordEventContribution,
-  uploadFinanceReceipt,
 } from '../../services/financeService';
 
 type OperationType = 'dues' | 'event';
+type ExternalMode = 'existing' | 'new';
 
 interface PaymentRecordModalProps {
   members: FinanceMemberRef[];
+  externalContributors?: FinanceExternalContributor[];
+  contributorReferences?: FinanceContributorReference[];
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   events?: FinanceEvent[];
   settings: FinanceSettings;
   defaultYear: number;
+  initialPayerType?: FinancePayerType;
   initialMemberId?: string;
+  initialExternalContributorId?: string;
   initialPeriods?: { year: number; month: number }[];
   onClose: () => void;
   onSuccess: (message: string) => Promise<void> | void;
@@ -45,16 +70,25 @@ const SELECTABLE_METHODS: DuesPaymentMethod[] = ['airtel_money', 'moov_money', '
 
 export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
   members,
+  externalContributors = [],
+  contributorReferences = [],
   payments,
   allocations,
   events = [],
   settings,
   defaultYear,
+  initialPayerType,
   initialMemberId,
+  initialExternalContributorId,
   initialPeriods,
   onClose,
   onSuccess,
 }) => {
+  const refMaps = useMemo(
+    () => buildContributorReferenceMaps(contributorReferences),
+    [contributorReferences]
+  );
+
   const activeMembers = useMemo(
     () =>
       members
@@ -63,10 +97,37 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
     [members]
   );
 
+  const activeExternals = useMemo(
+    () =>
+      getActiveExternalContributors(externalContributors).sort((a, b) =>
+        getExternalContributorDisplayName(a).localeCompare(
+          getExternalContributorDisplayName(b),
+          'fr'
+        )
+      ),
+    [externalContributors]
+  );
+
   const [operationType, setOperationType] = useState<OperationType>('dues');
+  const [payerType, setPayerType] = useState<FinancePayerType>(
+    initialPayerType ?? (initialExternalContributorId ? 'external_contributor' : 'registered_member')
+  );
   const [memberId, setMemberId] = useState<string>(
     initialMemberId || activeMembers[0]?.id || ''
   );
+
+  const [externalMode, setExternalMode] = useState<ExternalMode>(() =>
+    initialExternalContributorId || activeExternals.length > 0 ? 'existing' : 'new'
+  );
+  const [externalContributorId, setExternalContributorId] = useState<string>(
+    initialExternalContributorId || activeExternals[0]?.id || ''
+  );
+  const [newLastName, setNewLastName] = useState('');
+  const [newFirstName, setNewFirstName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newInstitutionalStatus, setNewInstitutionalStatus] = useState<InstitutionalStatus>('MEMBRE');
+  const [confirmDistinct, setConfirmDistinct] = useState(false);
+
   const [contributorName, setContributorName] = useState<string>('');
   const [selectedEventId, setSelectedEventId] = useState<string>(events[0]?.id || '');
 
@@ -86,7 +147,6 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
   const [paymentMethod, setPaymentMethod] = useState<DuesPaymentMethod>('airtel_money');
   const [transactionReference, setTransactionReference] = useState('');
   const [observation, setObservation] = useState('');
-  const [proofFile, setProofFile] = useState<File | null>(null);
   // Jamais coché par défaut : une saisie reste "en attente de vérification" tant que non contrôlée sur le relevé réel.
   const [markVerified, setMarkVerified] = useState<boolean>(false);
 
@@ -101,6 +161,13 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
 
   const recipientNumber = getRecipientNumberForMethod(paymentMethod, settings);
 
+  // Détection d'homonymies avant création d'un nouveau contributeur externe (jamais de fusion automatique).
+  const similarExternals = useMemo(() => {
+    if (payerType !== 'external_contributor' || externalMode !== 'new') return [];
+    if (!newLastName.trim() && !newFirstName.trim()) return [];
+    return findSimilarExternalContributors(newFirstName, newLastName, externalContributors);
+  }, [payerType, externalMode, newFirstName, newLastName, externalContributors]);
+
   // On bloque uniquement les paiements actifs non rejetés (évite les doubles saisies sur une période en attente)
   const nonRejectedPaymentIds = useMemo(() => {
     const set = new Set<string>();
@@ -114,15 +181,24 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
 
   const paidByPeriod = useMemo(() => {
     const map = new Map<string, number>();
-    if (!memberId) return map;
+    const activeRegisteredId = payerType === 'registered_member' ? memberId : '';
+    const activeExternalId =
+      payerType === 'external_contributor' && externalMode === 'existing'
+        ? externalContributorId
+        : '';
+
+    if (!activeRegisteredId && !activeExternalId) return map;
+
     for (const a of allocations) {
-      if (a.status !== 'recorded' || a.member_id !== memberId) continue;
+      if (a.status !== 'recorded') continue;
       if (!nonRejectedPaymentIds.has(a.payment_id)) continue;
+      if (activeRegisteredId && a.member_id !== activeRegisteredId) continue;
+      if (activeExternalId && a.external_contributor_id !== activeExternalId) continue;
       const key = `${a.period_year}-${String(a.period_month).padStart(2, '0')}`;
       map.set(key, (map.get(key) ?? 0) + Math.round(a.amount_fcfa));
     }
     return map;
-  }, [allocations, nonRejectedPaymentIds, memberId]);
+  }, [allocations, nonRejectedPaymentIds, payerType, memberId, externalMode, externalContributorId]);
 
   const selectedPeriods = useMemo(() => {
     return [...selectedKeys]
@@ -157,9 +233,32 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
     setOperationType(next);
     setError(null);
     idempotencyKeyRef.current = generateIdempotencyKey(next === 'dues' ? 'cot' : 'evt');
-    if (next === 'event' && memberId) {
-      const m = activeMembers.find((item) => item.id === memberId);
-      if (m && !contributorName) setContributorName(getMemberDisplayName(m));
+    if (next === 'event') {
+      if (payerType === 'registered_member' && memberId) {
+        const m = activeMembers.find((item) => item.id === memberId);
+        if (m) setContributorName(getMemberDisplayName(m));
+      } else if (payerType === 'external_contributor' && externalMode === 'existing' && externalContributorId) {
+        const ext = activeExternals.find((item) => item.id === externalContributorId);
+        if (ext) setContributorName(getExternalContributorDisplayName(ext));
+      }
+    }
+  };
+
+  const switchPayerType = (next: FinancePayerType) => {
+    setPayerType(next);
+    setError(null);
+    setConfirmDistinct(false);
+    idempotencyKeyRef.current = generateIdempotencyKey(operationType === 'dues' ? 'cot' : 'evt');
+    if (operationType === 'event') {
+      if (next === 'registered_member') {
+        const m = activeMembers.find((item) => item.id === memberId);
+        setContributorName(m ? getMemberDisplayName(m) : '');
+      } else if (externalMode === 'existing') {
+        const ext = activeExternals.find((item) => item.id === externalContributorId);
+        setContributorName(ext ? getExternalContributorDisplayName(ext) : '');
+      } else {
+        setContributorName(`${newFirstName} ${newLastName}`.trim());
+      }
     }
   };
 
@@ -207,11 +306,30 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
       return;
     }
 
-    if (operationType === 'dues') {
-      if (!memberId) {
-        setError('Veuillez sélectionner un membre.');
+    if (payerType === 'registered_member') {
+      if (operationType === 'dues' && !memberId) {
+        setError('Veuillez sélectionner un membre inscrit.');
         return;
       }
+    } else if (externalMode === 'existing') {
+      if (!externalContributorId) {
+        setError('Veuillez sélectionner un contributeur externe ou créer une nouvelle fiche.');
+        return;
+      }
+    } else {
+      if (!newLastName.trim() || !newFirstName.trim()) {
+        setError('Veuillez saisir le nom et le prénom du contributeur externe.');
+        return;
+      }
+      if (similarExternals.length > 0 && !confirmDistinct) {
+        setError(
+          'Un nom similaire existe déjà : sélectionnez la fiche existante ou confirmez explicitement qu’il s’agit d’une personne distincte.'
+        );
+        return;
+      }
+    }
+
+    if (operationType === 'dues') {
       if (selectedPeriods.length === 0) {
         setError('Sélectionnez au moins un mois à régler.');
         return;
@@ -227,32 +345,49 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
         setError('Sélectionnez un événement financier pour cette contribution exceptionnelle.');
         return;
       }
-      const chosenMember = activeMembers.find((m) => m.id === memberId);
-      const finalName = contributorName.trim() || (chosenMember ? getMemberDisplayName(chosenMember) : '');
-      if (!finalName) {
-        setError('Veuillez indiquer le nom du membre ou du contributeur.');
-        return;
-      }
     }
 
     inFlightRef.current = true;
     setSubmitting(true);
     try {
-      let proofPath: string | null = null;
-      if (proofFile) {
-        proofPath = await uploadFinanceReceipt(proofFile);
+      let resolvedMemberId: string | null = null;
+      let resolvedExternalId: string | null = null;
+      let resolvedLabel = '';
+      let createdExtCode: string | null = null;
+
+      if (payerType === 'registered_member') {
+        resolvedMemberId = memberId || null;
+        const chosenMember = activeMembers.find((m) => m.id === memberId);
+        resolvedLabel = chosenMember ? getMemberDisplayName(chosenMember) : contributorName.trim();
+      } else if (externalMode === 'existing') {
+        resolvedExternalId = externalContributorId;
+        const chosenExt = activeExternals.find((x) => x.id === externalContributorId);
+        resolvedLabel = chosenExt ? getExternalContributorDisplayName(chosenExt) : 'Contributeur externe';
+      } else {
+        const created = await createExternalContributor({
+          lastName: newLastName.trim(),
+          firstName: newFirstName.trim(),
+          phone: newPhone.trim(),
+          confirmDistinct,
+          institutionalStatus: newInstitutionalStatus,
+        });
+        resolvedExternalId = created.id;
+        createdExtCode = created.contributorReference || created.contributorCode;
+        resolvedLabel = `${newFirstName.trim()} ${newLastName.trim()}`.trim();
       }
+
+      const extTag = createdExtCode ? ` (fiche externe ${createdExtCode} créée)` : '';
 
       if (operationType === 'dues') {
         const result = await recordDuesPayment({
           idempotencyKey: idempotencyKeyRef.current,
-          memberId,
+          memberId: resolvedMemberId,
+          externalContributorId: resolvedExternalId,
           totalAmountFcfa: amountFcfa,
           paymentDate,
           paymentMethod,
           recipientNumber,
           transactionReference,
-          proofPath,
           observation,
           allocations: distribution.allocations,
           markVerified,
@@ -265,24 +400,27 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
         const notice = result.duplicate
           ? `Ce versement avait déjà été enregistré (reçu ${result.receiptNumber}).`
           : result.recordedAfterClosing
-          ? `Régularisation post-clôture ${result.receiptNumber} — ${statusSuffix}`
-          : `Versement ${result.receiptNumber} (${formatFcfa(amountFcfa)}) ${statusSuffix}`;
+          ? `Régularisation post-clôture ${result.receiptNumber}${extTag} — ${statusSuffix}`
+          : `Versement ${result.receiptNumber} (${formatFcfa(amountFcfa)})${extTag} ${statusSuffix}`;
 
         await onSuccess(notice);
       } else {
-        const chosenMember = activeMembers.find((m) => m.id === memberId);
-        const finalName = contributorName.trim() || (chosenMember ? getMemberDisplayName(chosenMember) : 'Contributeur');
+        const finalName =
+          (payerType === 'external_contributor' ? resolvedLabel : contributorName.trim()) ||
+          resolvedLabel ||
+          'Contributeur';
+
         const result = await recordEventContribution({
           idempotencyKey: idempotencyKeyRef.current,
           financeEventId: selectedEventId,
-          memberId: memberId || null,
+          memberId: resolvedMemberId,
+          externalContributorId: resolvedExternalId,
           contributorName: finalName,
           amountFcfa,
           contributionDate: paymentDate,
           paymentMethod,
           recipientNumber,
           transactionReference,
-          proofPath,
           observation,
           markVerified,
         });
@@ -294,7 +432,7 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
         await onSuccess(
           result.duplicate
             ? `Cette contribution existait déjà (${result.referenceNumber}).`
-            : `Contribution exceptionnelle ${result.referenceNumber} (${formatFcfa(amountFcfa)}) ${statusSuffix}`
+            : `Contribution exceptionnelle ${result.referenceNumber} (${formatFcfa(amountFcfa)})${extTag} ${statusSuffix}`
         );
       }
       onClose();
@@ -306,12 +444,23 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
     }
   };
 
+  const payerValid =
+    payerType === 'registered_member'
+      ? operationType === 'dues'
+        ? Boolean(memberId)
+        : Boolean(contributorName.trim() || memberId)
+      : externalMode === 'existing'
+      ? Boolean(externalContributorId)
+      : Boolean(newLastName.trim() && newFirstName.trim()) &&
+        (similarExternals.length === 0 || confirmDistinct);
+
   const canSubmit =
     !submitting &&
     amountFcfa > 0 &&
+    payerValid &&
     (operationType === 'dues'
-      ? distribution.allocations.length > 0 && distribution.unallocatedFcfa === 0 && Boolean(memberId)
-      : Boolean(selectedEventId) && Boolean(contributorName.trim() || memberId));
+      ? distribution.allocations.length > 0 && distribution.unallocatedFcfa === 0
+      : Boolean(selectedEventId));
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center overflow-y-auto p-3 sm:p-6">
@@ -322,7 +471,7 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
               Espace de saisie du trésorier
             </h2>
             <p className="text-[11px] text-[#5C4033] dark:text-[#B8C0CA]">
-              Enregistrement manuel des versements reçus sur Airtel Money / Moov Money ou en espèces
+              Enregistrement manuel pour un membre inscrit ou un contributeur externe (sans création de compte)
             </p>
           </div>
           <button
@@ -380,41 +529,325 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
             </div>
           </div>
 
-          {/* Sélection membre / événement & date réelle */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="space-y-1.5 block">
-              <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
-                {operationType === 'dues' ? 'Membre concerné *' : 'Membre (facultatif)'}
-              </span>
-              <select
-                value={memberId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setMemberId(nextId);
-                  if (operationType === 'dues') {
-                    setSelectedKeys([]);
-                    setAmountInput('');
-                  } else {
-                    const found = activeMembers.find((m) => m.id === nextId);
-                    if (found) setContributorName(getMemberDisplayName(found));
-                  }
-                  idempotencyKeyRef.current = generateIdempotencyKey(operationType === 'dues' ? 'cot' : 'evt');
-                }}
-                required={operationType === 'dues'}
-                className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs text-[#1D2228] dark:text-[#EEF1F4] focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+          {/* Deux modes d'enregistrement : Option A / Option B */}
+          <div className="space-y-2.5 p-4 rounded-xl bg-[#FAF8F2] dark:bg-[#15191E] border border-[#DFDAD0] dark:border-[#2E3640]">
+            <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4] block">
+              Personne concernée *
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => switchPayerType('registered_member')}
+                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer flex items-start gap-2.5 ${
+                  payerType === 'registered_member'
+                    ? 'border-[#1B4332] bg-[#E6F4EC] dark:bg-[#132C20] text-[#111411] dark:text-[#F8F6F0]'
+                    : 'border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] text-[#49525E] dark:text-[#B8C0CA] hover:border-[#A68438]'
+                }`}
               >
-                <option value="">
-                  {operationType === 'dues' ? 'Sélectionner un membre…' : 'Contributeur externe ou libre'}
-                </option>
-                {activeMembers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {getMemberDisplayName(m)}
-                    {m.member_number ? ` (N° ${String(m.member_number).padStart(3, '0')})` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <UserCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#1B4332] dark:text-[#6EE7B7]" />
+                <div>
+                  <div className="font-semibold">Option A : Membre inscrit</div>
+                  <div className="text-[10px] text-[#687380] dark:text-[#8C96A3] mt-0.5">
+                    Compte existant sur la plateforme
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchPayerType('external_contributor')}
+                className={`p-3 rounded-lg border text-left transition-colors cursor-pointer flex items-start gap-2.5 ${
+                  payerType === 'external_contributor'
+                    ? 'border-[#A68438] bg-[#F8F1DC] dark:bg-[#2F2612] text-[#111411] dark:text-[#F8F6F0]'
+                    : 'border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] text-[#49525E] dark:text-[#B8C0CA] hover:border-[#A68438]'
+                }`}
+              >
+                <UserPlus className="w-4 h-4 shrink-0 mt-0.5 text-[#A68438] dark:text-[#E2C374]" />
+                <div>
+                  <div className="font-semibold">Option B : Contributeur externe</div>
+                  <div className="text-[10px] text-[#687380] dark:text-[#8C96A3] mt-0.5">
+                    Non inscrit · Aucun compte créé
+                  </div>
+                </div>
+              </button>
+            </div>
 
+            {payerType === 'registered_member' ? (
+              <label className="space-y-1.5 block pt-1">
+                <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
+                  {operationType === 'dues' ? 'Membre inscrit *' : 'Membre inscrit (facultatif)'}
+                </span>
+                <select
+                  value={memberId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setMemberId(nextId);
+                    if (operationType === 'dues') {
+                      setSelectedKeys([]);
+                      setAmountInput('');
+                    } else {
+                      const found = activeMembers.find((m) => m.id === nextId);
+                      if (found) setContributorName(getMemberDisplayName(found));
+                    }
+                    idempotencyKeyRef.current = generateIdempotencyKey(operationType === 'dues' ? 'cot' : 'evt');
+                  }}
+                  required={operationType === 'dues'}
+                  className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs text-[#1D2228] dark:text-[#EEF1F4] focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                >
+                  <option value="">
+                    {operationType === 'dues' ? 'Sélectionner un membre…' : 'Nom libre ci-dessous'}
+                  </option>
+                  {activeMembers.map((m) => {
+                    const ref = refMaps.byMemberId.get(m.id);
+                    const tag = ref
+                      ? ` · ${ref.contributor_reference} (${INSTITUTIONAL_STATUS_LABELS[ref.institutional_status]})`
+                      : m.member_number
+                      ? ` (N° ${String(m.member_number).padStart(3, '0')})`
+                      : '';
+                    return (
+                      <option key={m.id} value={m.id}>
+                        {getMemberDisplayName(m)}
+                        {tag}
+                      </option>
+                    );
+                  })}
+                </select>
+                {memberId && refMaps.byMemberId.get(memberId) && (
+                  <span className="text-[11px] text-[#5C4033] dark:text-[#B8C0CA] block">
+                    Référence :{' '}
+                    <strong className="font-mono text-[#1B4332] dark:text-[#E2C374]">
+                      {refMaps.byMemberId.get(memberId)!.contributor_reference}
+                    </strong>{' '}
+                    · Statut :{' '}
+                    <strong>
+                      {INSTITUTIONAL_STATUS_LABELS[refMaps.byMemberId.get(memberId)!.institutional_status]}
+                    </strong>
+                  </span>
+                )}
+              </label>
+            ) : (
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExternalMode('existing');
+                      setConfirmDistinct(false);
+                      setError(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                      externalMode === 'existing'
+                        ? 'border-[#1B4332] bg-[#1B4332] text-[#F8F6F0]'
+                        : 'border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] text-[#49525E] dark:text-[#B8C0CA]'
+                    }`}
+                  >
+                    Déjà enregistré ({activeExternals.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExternalMode('new');
+                      setSelectedKeys([]);
+                      setConfirmDistinct(false);
+                      setError(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer ${
+                      externalMode === 'new'
+                        ? 'border-[#1B4332] bg-[#1B4332] text-[#F8F6F0]'
+                        : 'border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] text-[#49525E] dark:text-[#B8C0CA]'
+                    }`}
+                  >
+                    + Nouveau contributeur externe
+                  </button>
+                </div>
+
+                {externalMode === 'existing' ? (
+                  <label className="space-y-1.5 block">
+                    <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
+                      Contributeur externe existant *
+                    </span>
+                    <select
+                      value={externalContributorId}
+                      onChange={(e) => {
+                        setExternalContributorId(e.target.value);
+                        if (operationType === 'dues') {
+                          setSelectedKeys([]);
+                          setAmountInput('');
+                        }
+                        idempotencyKeyRef.current = generateIdempotencyKey(
+                          operationType === 'dues' ? 'cot' : 'evt'
+                        );
+                      }}
+                      required
+                      className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                    >
+                      <option value="">Sélectionner un contributeur externe…</option>
+                      {activeExternals.map((ext) => {
+                        const ref = refMaps.byExternalId.get(ext.id);
+                        return (
+                          <option key={ext.id} value={ext.id}>
+                            {getExternalContributorDisplayName(ext)} ·{' '}
+                            {ref ? ref.contributor_reference : ext.contributor_code}
+                            {ref ? ` (${INSTITUTIONAL_STATUS_LABELS[ref.institutional_status]})` : ''}
+                            {ext.phone ? ` (${ext.phone})` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {externalContributorId && refMaps.byExternalId.get(externalContributorId) && (
+                      <span className="text-[11px] text-[#5C4033] dark:text-[#B8C0CA] block">
+                        Référence :{' '}
+                        <strong className="font-mono text-[#1B4332] dark:text-[#E2C374]">
+                          {refMaps.byExternalId.get(externalContributorId)!.contributor_reference}
+                        </strong>{' '}
+                        · Statut :{' '}
+                        <strong>
+                          {
+                            INSTITUTIONAL_STATUS_LABELS[
+                              refMaps.byExternalId.get(externalContributorId)!.institutional_status
+                            ]
+                          }
+                        </strong>
+                      </span>
+                    )}
+                  </label>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <label className="space-y-1 block">
+                        <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Nom *</span>
+                        <input
+                          type="text"
+                          required
+                          maxLength={100}
+                          value={newLastName}
+                          onChange={(e) => {
+                            setNewLastName(e.target.value);
+                            setConfirmDistinct(false);
+                          }}
+                          placeholder="ex. NDONG"
+                          className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                        />
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Prénom *</span>
+                        <input
+                          type="text"
+                          required
+                          maxLength={100}
+                          value={newFirstName}
+                          onChange={(e) => {
+                            setNewFirstName(e.target.value);
+                            setConfirmDistinct(false);
+                          }}
+                          placeholder="ex. Jean-Paul"
+                          className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                        />
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
+                          Téléphone (facultatif)
+                        </span>
+                        <input
+                          type="tel"
+                          maxLength={40}
+                          value={newPhone}
+                          onChange={(e) => setNewPhone(e.target.value)}
+                          placeholder="ex. 077000000"
+                          className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                      <label className="space-y-1 block">
+                        <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
+                          Statut institutionnel *
+                        </span>
+                        <select
+                          value={newInstitutionalStatus}
+                          onChange={(e) =>
+                            setNewInstitutionalStatus(e.target.value as InstitutionalStatus)
+                          }
+                          className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                        >
+                          {INSTITUTIONAL_STATUS_LIST.map((st) => (
+                            <option key={st} value={st}>
+                              {INSTITUTIONAL_STATUS_LABELS[st]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <p className="text-[11px] text-[#5C4033] dark:text-[#B8C0CA] pb-2">
+                        Format de référence attribué automatiquement :{' '}
+                        <strong className="font-mono text-[#1B4332] dark:text-[#E2C374]">
+                          {newLastName.trim()
+                            ? `${computeContributorNamePrefix(newLastName)}-XXX-${newInstitutionalStatus}`
+                            : `XXX-XXX-${newInstitutionalStatus}`}
+                        </strong>
+                      </p>
+                    </div>
+
+                    {similarExternals.length > 0 && (
+                      <div className="p-3.5 rounded-lg border border-[#D97706]/50 bg-[#FEF3C7] dark:bg-[#3A2A08] space-y-2.5 text-[#7A4D00] dark:text-[#F2CC60]">
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <p className="font-semibold">
+                              Doublon potentiel détecté ({similarExternals.length} fiche(s) similaire(s))
+                            </p>
+                            <p className="text-[11px]">
+                              Aucune fusion automatique n’est effectuée. Sélectionnez une fiche existante si c’est la même personne, ou confirmez qu’il s’agit d’un homonyme distinct.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          {similarExternals.map((match) => (
+                            <div
+                              key={match.id}
+                              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#FFFFFF]/80 dark:bg-[#1A1F25] text-[#111411] dark:text-[#F8F6F0]"
+                            >
+                              <span>
+                                <strong>{getExternalContributorDisplayName(match)}</strong>{' '}
+                                <span className="font-mono text-[10px] text-[#687380]">
+                                  {refMaps.byExternalId.get(match.id)?.contributor_reference ?? match.contributor_code}
+                                </span>
+                                {match.phone ? ` · ${match.phone}` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExternalMode('existing');
+                                  setExternalContributorId(match.id);
+                                  setConfirmDistinct(false);
+                                  setError(null);
+                                }}
+                                className="text-[11px] font-semibold text-[#1B4332] dark:text-[#6EE7B7] hover:underline cursor-pointer"
+                              >
+                                Utiliser cette fiche
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <label className="flex items-start gap-2 pt-1 cursor-pointer text-[#111411] dark:text-[#F8F6F0]">
+                          <input
+                            type="checkbox"
+                            checked={confirmDistinct}
+                            onChange={(e) => setConfirmDistinct(e.target.checked)}
+                            className="mt-0.5 rounded border-[#A68438] text-[#1B4332] focus:ring-[#1B4332]"
+                          />
+                          <span className="text-[11px] font-medium">
+                            Je confirme qu’il s’agit d’une personne distincte et je souhaite créer une nouvelle fiche « Contributeur externe ».
+                          </span>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Date réelle de réception */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="space-y-1.5 block">
               <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Date réelle de réception *</span>
               <input
@@ -428,6 +861,13 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
                 className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs text-[#1D2228] dark:text-[#EEF1F4] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
               />
             </label>
+            <div className="flex items-end pb-1">
+              <p className="text-[11px] text-[#687380] dark:text-[#8C96A3]">
+                {payerType === 'external_contributor'
+                  ? 'Identifié clairement comme « Contributeur externe » dans le suivi et les rapports, sans compte Auth ni rôle.'
+                  : 'Lié automatiquement au profil membre inscrit sélectionné.'}
+              </p>
+            </div>
           </div>
 
           {operationType === 'event' ? (
@@ -449,17 +889,19 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
                 </select>
               </label>
 
-              <label className="space-y-1.5 block">
-                <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Nom du contributeur *</span>
-                <input
-                  type="text"
-                  required
-                  value={contributorName}
-                  onChange={(e) => setContributorName(e.target.value)}
-                  placeholder="Nom complet"
-                  className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
-                />
-              </label>
+              {payerType === 'registered_member' && (
+                <label className="space-y-1.5 block">
+                  <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">Nom affiché sur le reçu *</span>
+                  <input
+                    type="text"
+                    required
+                    value={contributorName}
+                    onChange={(e) => setContributorName(e.target.value)}
+                    placeholder="Nom complet"
+                    className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+                  />
+                </label>
+              )}
             </div>
           ) : (
             /* Sélection des mois concernés */
@@ -577,35 +1019,20 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
             </label>
           </div>
 
-          {/* Référence & justificatif */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="space-y-1.5 block">
-              <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
-                Référence de transaction (facultatif)
-              </span>
-              <input
-                type="text"
-                maxLength={120}
-                value={transactionReference}
-                onChange={(e) => setTransactionReference(e.target.value)}
-                placeholder={paymentMethod === 'moov_money' ? 'ex. MM-84210' : 'ex. AM-90412'}
-                className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
-              />
-            </label>
-
-            <label className="space-y-1.5 block">
-              <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4] inline-flex items-center gap-1.5">
-                <Paperclip className="w-3.5 h-3.5" />
-                Capture / justificatif (facultatif)
-              </span>
-              <input
-                type="file"
-                accept=".pdf,image/jpeg,image/png,image/webp"
-                onChange={(e) => setProofFile(e.target.files?.[0] ?? null)}
-                className="w-full text-[11px] rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-2.5 py-2 file:mr-2 file:rounded file:border-0 file:bg-[#F8F6F0] file:px-2 file:py-1 file:text-[11px] file:font-medium file:text-[#1B4332]"
-              />
-            </label>
-          </div>
+          {/* Référence de transaction (texte facultatif) */}
+          <label className="space-y-1.5 block">
+            <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
+              Référence de transaction (facultatif)
+            </span>
+            <input
+              type="text"
+              maxLength={120}
+              value={transactionReference}
+              onChange={(e) => setTransactionReference(e.target.value)}
+              placeholder={paymentMethod === 'moov_money' ? 'ex. MM-84210' : 'ex. AM-90412'}
+              className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1B4332]"
+            />
+          </label>
 
           <label className="space-y-1.5 block">
             <span className="font-medium text-[#1D2228] dark:text-[#EEF1F4]">
@@ -698,3 +1125,4 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
     </div>
   );
 };
+

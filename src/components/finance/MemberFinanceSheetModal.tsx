@@ -1,13 +1,18 @@
-import React from 'react';
-import { Printer, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlertCircle, Loader2, Pencil, Printer, X } from 'lucide-react';
 import {
   DUES_STATUS_META,
+  INSTITUTIONAL_STATUS_LABELS,
+  INSTITUTIONAL_STATUS_LIST,
   PAYMENT_METHOD_LABELS,
+  type FinanceContributorReference,
   type FinanceDuesAllocation,
   type FinanceDuesPayment,
   type FinanceMemberRef,
   type FinanceSettings,
+  type InstitutionalStatus,
 } from '../../types/finance';
+import { updateContributorInstitutionalStatus } from '../../services/financeService';
 import {
   buildMemberAnnualSheet,
   formatFcfa,
@@ -18,23 +23,30 @@ import { formatMemberNumber } from '../../utils/formatters';
 
 interface MemberFinanceSheetModalProps {
   member: FinanceMemberRef;
+  contributorReference?: FinanceContributorReference | null;
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
   year: number;
   settings: FinanceSettings;
+  canWrite?: boolean;
+  onStatusUpdated?: (message: string) => Promise<void> | void;
   onClose: () => void;
 }
 
 export const MemberFinanceSheetModal: React.FC<MemberFinanceSheetModalProps> = ({
   member,
+  contributorReference = null,
   payments,
   allocations,
   year,
   settings,
+  canWrite = false,
+  onStatusUpdated,
   onClose,
 }) => {
   const sheet = buildMemberAnnualSheet({
     member,
+    contributorReference,
     payments,
     allocations,
     year,
@@ -45,8 +57,45 @@ export const MemberFinanceSheetModal: React.FC<MemberFinanceSheetModalProps> = (
     .filter((p) => p.member_id === member.id)
     .sort((a, b) => b.payment_date.localeCompare(a.payment_date));
 
+  const [editingStatus, setEditingStatus] = useState(false);
+  const [nextStatus, setNextStatus] = useState<InstitutionalStatus>(
+    contributorReference?.institutional_status ?? 'MEMBRE'
+  );
+  const [statusReason, setStatusReason] = useState('');
+  const [savingStatus, setSavingStatus] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleUpdateStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contributorReference || !canWrite) return;
+    setStatusError(null);
+    if (statusReason.trim().length < 10) {
+      setStatusError('Indiquez un motif détaillé (au moins 10 caractères) pour la traçabilité.');
+      return;
+    }
+    setSavingStatus(true);
+    try {
+      const res = await updateContributorInstitutionalStatus({
+        referenceId: contributorReference.id,
+        institutionalStatus: nextStatus,
+        reason: statusReason.trim(),
+      });
+      setEditingStatus(false);
+      setStatusReason('');
+      if (onStatusUpdated) {
+        await onStatusUpdated(
+          `Statut institutionnel mis à jour (${INSTITUTIONAL_STATUS_LABELS[res.institutionalStatus]}). La référence ${res.contributorReference} reste inchangée.`
+        );
+      }
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Impossible de mettre à jour le statut.');
+    } finally {
+      setSavingStatus(false);
+    }
   };
 
   return (
@@ -58,6 +107,20 @@ export const MemberFinanceSheetModal: React.FC<MemberFinanceSheetModalProps> = (
             Fiche financière individuelle · Exercice {year}
           </p>
           <div className="flex items-center gap-2">
+            {canWrite && contributorReference && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNextStatus(contributorReference.institutional_status);
+                  setEditingStatus((v) => !v);
+                  setStatusError(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] text-[#49525E] dark:text-[#B8C0CA] hover:bg-[#EFECE4] dark:hover:bg-[#252B33] cursor-pointer whitespace-nowrap"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                {editingStatus ? 'Fermer statut' : 'Statut institutionnel'}
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePrint}
@@ -77,6 +140,77 @@ export const MemberFinanceSheetModal: React.FC<MemberFinanceSheetModalProps> = (
           </div>
         </div>
 
+        {/* Formulaire de mise à jour auditée du statut institutionnel (admin uniquement) */}
+        {canWrite && contributorReference && editingStatus && (
+          <form
+            onSubmit={handleUpdateStatus}
+            className="print:hidden p-5 border-b border-[#DFDAD0] dark:border-[#2E3640] bg-[#FAF8F2] dark:bg-[#15191E] space-y-3 text-xs"
+          >
+            <p className="font-serif text-base font-semibold text-[#111411] dark:text-[#F8F6F0]">
+              Modifier le statut institutionnel (la référence reste stable)
+            </p>
+            <p className="text-[11px] text-[#5C4033] dark:text-[#B8C0CA]">
+              Ce statut est purement institutionnel et ne modifie jamais les droits techniques d’accès. La référence{' '}
+              <strong className="font-mono">{contributorReference.contributor_reference}</strong> reste définitivement inchangée.
+            </p>
+            {statusError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 p-3 rounded-lg bg-[#FCE8E6] dark:bg-[#3A1614] border border-[#DC2626]/30 text-[#8B261D] dark:text-[#FCA5A5]"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{statusError}</span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1 block">
+                <span className="font-medium">Nouveau statut institutionnel *</span>
+                <select
+                  value={nextStatus}
+                  onChange={(e) => setNextStatus(e.target.value as InstitutionalStatus)}
+                  className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2 text-xs"
+                >
+                  {INSTITUTIONAL_STATUS_LIST.map((st) => (
+                    <option key={st} value={st}>
+                      {INSTITUTIONAL_STATUS_LABELS[st]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1 block">
+                <span className="font-medium">Motif (≥ 10 caractères) *</span>
+                <input
+                  type="text"
+                  required
+                  minLength={10}
+                  maxLength={300}
+                  value={statusReason}
+                  onChange={(e) => setStatusReason(e.target.value)}
+                  placeholder="ex. Nomination comme trésorier lors de l'assemblée"
+                  className="w-full rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] bg-[#FFFFFF] dark:bg-[#121519] px-3 py-2 text-xs"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingStatus(false)}
+                className="px-3.5 py-2 rounded-lg border border-[#D2D8E0] dark:border-[#2E3640] cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                disabled={savingStatus}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1B4332] text-[#F8F6F0] hover:bg-[#143326] disabled:opacity-50 cursor-pointer"
+              >
+                {savingStatus && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Mettre à jour le statut
+              </button>
+            </div>
+          </form>
+        )}
+
         {/* Contenu officiel imprimable */}
         <div className="p-6 sm:p-8 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b-2 border-[#1B4332]">
@@ -87,10 +221,22 @@ export const MemberFinanceSheetModal: React.FC<MemberFinanceSheetModalProps> = (
               <h2 className="font-serif text-2xl sm:text-3xl font-semibold mt-1">
                 {getMemberDisplayName(member)}
               </h2>
-              <p className="text-xs text-[#5C4033] dark:text-[#B8C0CA] mt-1">
-                {formatMemberNumber(member.member_number)}
-                {member.email ? ` · ${member.email}` : ''}
-                {` · Cotisation mensuelle : ${formatFcfa(settings.monthly_dues_fcfa)}`}
+              <p className="text-xs text-[#5C4033] dark:text-[#B8C0CA] mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {contributorReference ? (
+                  <>
+                    <span className="font-mono font-semibold text-[#1B4332] dark:text-[#E2C374]">
+                      {contributorReference.contributor_reference}
+                    </span>
+                    <span>
+                      · {INSTITUTIONAL_STATUS_LABELS[contributorReference.institutional_status]}
+                    </span>
+                    <span>· {formatMemberNumber(member.member_number)}</span>
+                  </>
+                ) : (
+                  <span>{formatMemberNumber(member.member_number)}</span>
+                )}
+                {member.email ? <span>· {member.email}</span> : null}
+                <span>{`· Cotisation mensuelle : ${formatFcfa(settings.monthly_dues_fcfa)}`}</span>
               </p>
             </div>
             <div className="text-left sm:text-right text-xs text-[#5C4033] dark:text-[#B8C0CA] tabular-nums">

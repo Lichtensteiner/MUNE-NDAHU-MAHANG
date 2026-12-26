@@ -71,6 +71,7 @@ $$;
 CREATE SEQUENCE IF NOT EXISTS public.finance_dues_receipt_seq START WITH 1 INCREMENT BY 1 NO CYCLE;
 CREATE SEQUENCE IF NOT EXISTS public.finance_expense_ref_seq START WITH 1 INCREMENT BY 1 NO CYCLE;
 CREATE SEQUENCE IF NOT EXISTS public.finance_event_contrib_seq START WITH 1 INCREMENT BY 1 NO CYCLE;
+CREATE SEQUENCE IF NOT EXISTS public.finance_external_contrib_seq START WITH 1 INCREMENT BY 1 NO CYCLE;
 
 -- ------------------------------------------------------------------------------
 -- 3. PARAMÈTRES GÉNÉRAUX DES COTISATIONS (table singleton)
@@ -96,15 +97,43 @@ VALUES (1, 2000, 5, 10, '077022306', '062641120')
 ON CONFLICT (id) DO NOTHING;
 
 -- ------------------------------------------------------------------------------
+-- 3b. CONTRIBUTEURS EXTERNES (non inscrits sur la plateforme)
+--     • Aucun compte auth.users, aucune ligne public.profiles, aucun rôle.
+--     • Suivi financier identique (2 000 FCFA/mois, partiel, multi-mois, retard).
+-- ------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.finance_external_contributors (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  contributor_code text NOT NULL UNIQUE,
+  last_name text NOT NULL CHECK (char_length(trim(last_name)) BETWEEN 1 AND 100),
+  first_name text NOT NULL CHECK (char_length(trim(first_name)) BETWEEN 1 AND 100),
+  full_name_normalized text NOT NULL,
+  phone text CHECK (phone IS NULL OR char_length(trim(phone)) <= 40),
+  notes text CHECK (notes IS NULL OR char_length(notes) <= 1000),
+  is_active boolean NOT NULL DEFAULT true,
+  created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  updated_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_finance_ext_contrib_norm
+  ON public.finance_external_contributors (full_name_normalized);
+CREATE INDEX IF NOT EXISTS idx_finance_ext_contrib_active
+  ON public.finance_external_contributors (is_active) WHERE is_active = true;
+
+-- ------------------------------------------------------------------------------
 -- 4. VERSEMENTS DE COTISATIONS MENSUELLES (entête + répartition par mois)
 --    IMPORTANT : toute opération saisie démarre en 'pending_verification' et
 --    ne compte comme reçue dans la trésorerie qu'après validation explicite.
+--    Contrainte XOR stricte : un versement concerne SOIT un membre inscrit,
+--    SOIT un contributeur externe (jamais les deux, jamais aucun).
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.finance_dues_payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   receipt_number text NOT NULL UNIQUE,
   idempotency_key text NOT NULL UNIQUE CHECK (char_length(trim(idempotency_key)) BETWEEN 8 AND 120),
-  member_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  member_id uuid REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  external_contributor_id uuid REFERENCES public.finance_external_contributors(id) ON DELETE RESTRICT,
   total_amount_fcfa integer NOT NULL CHECK (total_amount_fcfa > 0),
   payment_date date NOT NULL,
   payment_method text NOT NULL CHECK (payment_method IN ('airtel_money', 'moov_money', 'cash', 'other', 'mobile_money')),
@@ -124,18 +153,37 @@ CREATE TABLE IF NOT EXISTS public.finance_dues_payments (
   void_reason text CHECK (void_reason IS NULL OR char_length(void_reason) <= 1000),
   recorded_after_closing boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT chk_finance_payment_single_payer CHECK ((member_id IS NOT NULL) <> (external_contributor_id IS NOT NULL))
 );
 
+-- Mise à niveau idempotente si une version antérieure existe déjà
+ALTER TABLE public.finance_dues_payments ALTER COLUMN member_id DROP NOT NULL;
+ALTER TABLE public.finance_dues_payments
+  ADD COLUMN IF NOT EXISTS external_contributor_id uuid REFERENCES public.finance_external_contributors(id) ON DELETE RESTRICT;
+DO $do$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_finance_payment_single_payer'
+  ) THEN
+    ALTER TABLE public.finance_dues_payments
+      ADD CONSTRAINT chk_finance_payment_single_payer
+      CHECK ((member_id IS NOT NULL) <> (external_contributor_id IS NOT NULL));
+  END IF;
+END $do$;
+
 CREATE INDEX IF NOT EXISTS idx_finance_dues_payments_member
-  ON public.finance_dues_payments (member_id, payment_date DESC);
+  ON public.finance_dues_payments (member_id, payment_date DESC) WHERE member_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_finance_dues_payments_external
+  ON public.finance_dues_payments (external_contributor_id, payment_date DESC) WHERE external_contributor_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_finance_dues_payments_date
   ON public.finance_dues_payments (payment_date DESC) WHERE status = 'recorded';
 
 CREATE TABLE IF NOT EXISTS public.finance_dues_allocations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   payment_id uuid NOT NULL REFERENCES public.finance_dues_payments(id) ON DELETE RESTRICT,
-  member_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  member_id uuid REFERENCES public.profiles(id) ON DELETE RESTRICT,
+  external_contributor_id uuid REFERENCES public.finance_external_contributors(id) ON DELETE RESTRICT,
   period_year integer NOT NULL CHECK (period_year BETWEEN 2020 AND 2100),
   period_month integer NOT NULL CHECK (period_month BETWEEN 1 AND 12),
   amount_fcfa integer NOT NULL CHECK (amount_fcfa > 0),
@@ -143,13 +191,30 @@ CREATE TABLE IF NOT EXISTS public.finance_dues_allocations (
   is_post_closing_regularization boolean NOT NULL DEFAULT false,
   status text NOT NULL DEFAULT 'recorded' CHECK (status IN ('recorded', 'voided')),
   created_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT uq_finance_allocation_payment_period UNIQUE (payment_id, period_year, period_month)
+  CONSTRAINT uq_finance_allocation_payment_period UNIQUE (payment_id, period_year, period_month),
+  CONSTRAINT chk_finance_alloc_single_payer CHECK ((member_id IS NOT NULL) <> (external_contributor_id IS NOT NULL))
 );
+
+ALTER TABLE public.finance_dues_allocations ALTER COLUMN member_id DROP NOT NULL;
+ALTER TABLE public.finance_dues_allocations
+  ADD COLUMN IF NOT EXISTS external_contributor_id uuid REFERENCES public.finance_external_contributors(id) ON DELETE RESTRICT;
+DO $do$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_finance_alloc_single_payer'
+  ) THEN
+    ALTER TABLE public.finance_dues_allocations
+      ADD CONSTRAINT chk_finance_alloc_single_payer
+      CHECK ((member_id IS NOT NULL) <> (external_contributor_id IS NOT NULL));
+  END IF;
+END $do$;
 
 CREATE INDEX IF NOT EXISTS idx_finance_dues_allocations_period
   ON public.finance_dues_allocations (period_year, period_month) WHERE status = 'recorded';
 CREATE INDEX IF NOT EXISTS idx_finance_dues_allocations_member_period
-  ON public.finance_dues_allocations (member_id, period_year, period_month) WHERE status = 'recorded';
+  ON public.finance_dues_allocations (member_id, period_year, period_month) WHERE status = 'recorded' AND member_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_finance_dues_allocations_external_period
+  ON public.finance_dues_allocations (external_contributor_id, period_year, period_month) WHERE status = 'recorded' AND external_contributor_id IS NOT NULL;
 
 -- ------------------------------------------------------------------------------
 -- 5. CLÔTURES MENSUELLES (photographie historique conservée)
@@ -202,6 +267,7 @@ CREATE TABLE IF NOT EXISTS public.finance_event_contributions (
   idempotency_key text NOT NULL UNIQUE CHECK (char_length(trim(idempotency_key)) BETWEEN 8 AND 120),
   finance_event_id uuid NOT NULL REFERENCES public.finance_events(id) ON DELETE RESTRICT,
   member_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+  external_contributor_id uuid REFERENCES public.finance_external_contributors(id) ON DELETE RESTRICT,
   contributor_name text NOT NULL CHECK (char_length(trim(contributor_name)) BETWEEN 2 AND 160),
   amount_fcfa integer NOT NULL CHECK (amount_fcfa > 0),
   contribution_date date NOT NULL,
@@ -221,11 +287,27 @@ CREATE TABLE IF NOT EXISTS public.finance_event_contributions (
   voided_at timestamptz,
   void_reason text CHECK (void_reason IS NULL OR char_length(void_reason) <= 1000),
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT chk_finance_event_contrib_payer CHECK (NOT (member_id IS NOT NULL AND external_contributor_id IS NOT NULL))
 );
+
+ALTER TABLE public.finance_event_contributions
+  ADD COLUMN IF NOT EXISTS external_contributor_id uuid REFERENCES public.finance_external_contributors(id) ON DELETE RESTRICT;
+DO $do$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'chk_finance_event_contrib_payer'
+  ) THEN
+    ALTER TABLE public.finance_event_contributions
+      ADD CONSTRAINT chk_finance_event_contrib_payer
+      CHECK (NOT (member_id IS NOT NULL AND external_contributor_id IS NOT NULL));
+  END IF;
+END $do$;
 
 CREATE INDEX IF NOT EXISTS idx_finance_event_contributions_event
   ON public.finance_event_contributions (finance_event_id, contribution_date DESC);
+CREATE INDEX IF NOT EXISTS idx_finance_event_contrib_external
+  ON public.finance_event_contributions (external_contributor_id) WHERE external_contributor_id IS NOT NULL;
 
 -- ------------------------------------------------------------------------------
 -- 7. DÉPENSES INSTITUTIONNELLES & DE CÉRÉMONIES
@@ -315,6 +397,11 @@ BEGIN
     CREATE TRIGGER trg_finance_closings_updated
       BEFORE UPDATE ON public.finance_monthly_closings
       FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
+
+    DROP TRIGGER IF EXISTS trg_finance_external_contributors_updated ON public.finance_external_contributors;
+    CREATE TRIGGER trg_finance_external_contributors_updated
+      BEFORE UPDATE ON public.finance_external_contributors
+      FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
   END IF;
 END
 $do$;
@@ -369,7 +456,146 @@ $$;
 REVOKE ALL ON FUNCTION public._write_finance_audit(uuid, text, text, text, jsonb, jsonb, text) FROM PUBLIC, anon, authenticated;
 
 -- ------------------------------------------------------------------------------
+-- 10b. RPC : CRÉER / CORRIGER UN CONTRIBUTEUR EXTERNE (avec contrôle doublon)
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.create_finance_external_contributor(
+  _last_name text,
+  _first_name text,
+  _phone text DEFAULT NULL,
+  _notes text DEFAULT NULL,
+  _confirm_distinct boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor uuid := auth.uid();
+  v_last text := trim(COALESCE(_last_name, ''));
+  v_first text := trim(COALESCE(_first_name, ''));
+  v_norm text;
+  v_norm_rev text;
+  v_dup_count integer := 0;
+  v_code text;
+  v_id uuid;
+BEGIN
+  IF v_actor IS NULL OR NOT public.is_finance_admin(v_actor) THEN
+    RAISE EXCEPTION 'Accès refusé : seul un administrateur peut créer un contributeur externe.' USING ERRCODE = '42501';
+  END IF;
+
+  IF char_length(v_last) < 1 OR char_length(v_first) < 1 THEN
+    RAISE EXCEPTION 'Le nom et le prénom du contributeur externe sont obligatoires.';
+  END IF;
+
+  v_norm := lower(regexp_replace(v_first || ' ' || v_last, '\s+', ' ', 'g'));
+  v_norm_rev := lower(regexp_replace(v_last || ' ' || v_first, '\s+', ' ', 'g'));
+
+  SELECT COUNT(*)::integer INTO v_dup_count
+  FROM public.finance_external_contributors
+  WHERE full_name_normalized = v_norm
+     OR full_name_normalized = v_norm_rev;
+
+  IF v_dup_count > 0 AND NOT COALESCE(_confirm_distinct, false) THEN
+    RAISE EXCEPTION 'Doublon potentiel détecté : % contributeur(s) externe(s) portent déjà un nom similaire. Confirmez explicitement qu’il s’agit d’une personne distincte.', v_dup_count;
+  END IF;
+
+  v_code := 'EXT-' || to_char(now() AT TIME ZONE 'Africa/Libreville', 'YYYY') || '-' ||
+            lpad(nextval('public.finance_external_contrib_seq')::text, 5, '0');
+
+  INSERT INTO public.finance_external_contributors (
+    contributor_code, last_name, first_name, full_name_normalized,
+    phone, notes, is_active, created_by
+  )
+  VALUES (
+    v_code, v_last, v_first, v_norm,
+    NULLIF(trim(COALESCE(_phone, '')), ''),
+    NULLIF(trim(COALESCE(_notes, '')), ''),
+    true, v_actor
+  )
+  RETURNING id INTO v_id;
+
+  PERFORM public._write_finance_audit(
+    v_actor, 'finance_external_contributor_created', 'finance_external_contributors', v_id::text,
+    NULL,
+    jsonb_build_object(
+      'contributor_code', v_code,
+      'last_name', v_last,
+      'first_name', v_first,
+      'phone', NULLIF(trim(COALESCE(_phone, '')), ''),
+      'confirmed_distinct_despite_match', (v_dup_count > 0)
+    ),
+    CASE WHEN v_dup_count > 0 THEN 'Création confirmée distincte malgré homonymie détectée' ELSE NULL END
+  );
+
+  RETURN jsonb_build_object('id', v_id, 'contributor_code', v_code);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.update_finance_external_contributor(
+  _id uuid,
+  _last_name text,
+  _first_name text,
+  _phone text,
+  _notes text,
+  _is_active boolean,
+  _reason text
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor uuid := auth.uid();
+  v_old record;
+  v_last text := trim(COALESCE(_last_name, ''));
+  v_first text := trim(COALESCE(_first_name, ''));
+  v_norm text;
+BEGIN
+  IF v_actor IS NULL OR NOT public.is_finance_admin(v_actor) THEN
+    RAISE EXCEPTION 'Accès refusé : seul un administrateur peut modifier un contributeur externe.' USING ERRCODE = '42501';
+  END IF;
+  IF _reason IS NULL OR char_length(trim(_reason)) < 10 THEN
+    RAISE EXCEPTION 'Un motif détaillé (au moins 10 caractères) est obligatoire.';
+  END IF;
+  IF char_length(v_last) < 1 OR char_length(v_first) < 1 THEN
+    RAISE EXCEPTION 'Le nom et le prénom sont obligatoires.';
+  END IF;
+
+  SELECT * INTO v_old FROM public.finance_external_contributors WHERE id = _id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Contributeur externe introuvable.'; END IF;
+
+  v_norm := lower(regexp_replace(v_first || ' ' || v_last, '\s+', ' ', 'g'));
+
+  UPDATE public.finance_external_contributors
+  SET last_name = v_last,
+      first_name = v_first,
+      full_name_normalized = v_norm,
+      phone = NULLIF(trim(COALESCE(_phone, '')), ''),
+      notes = NULLIF(trim(COALESCE(_notes, '')), ''),
+      is_active = COALESCE(_is_active, true),
+      updated_by = v_actor
+  WHERE id = _id;
+
+  PERFORM public._write_finance_audit(
+    v_actor, 'finance_external_contributor_updated', 'finance_external_contributors', _id::text,
+    to_jsonb(v_old),
+    jsonb_build_object(
+      'last_name', v_last,
+      'first_name', v_first,
+      'phone', NULLIF(trim(COALESCE(_phone, '')), ''),
+      'notes', NULLIF(trim(COALESCE(_notes, '')), ''),
+      'is_active', COALESCE(_is_active, true)
+    ),
+    trim(_reason)
+  );
+END;
+$$;
+
+-- ------------------------------------------------------------------------------
 -- 11. RPC ATOMIQUE : ENREGISTRER UN VERSEMENT DE COTISATION (SINGLE / PARTIAL / MULTI-MOIS)
+--     Compatible membre inscrit (_member_id) OU contributeur externe (_external_contributor_id).
 -- ------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.record_finance_dues_payment(
   _idempotency_key text,
@@ -382,7 +608,8 @@ CREATE OR REPLACE FUNCTION public.record_finance_dues_payment(
   _proof_path text,
   _observation text,
   _allocations jsonb,
-  _mark_verified boolean DEFAULT false
+  _mark_verified boolean DEFAULT false,
+  _external_contributor_id uuid DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -428,8 +655,19 @@ BEGIN
     );
   END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = _member_id) THEN
-    RAISE EXCEPTION 'Membre introuvable.';
+  -- Contrainte XOR stricte : un seul type de payeur
+  IF (_member_id IS NULL) = (_external_contributor_id IS NULL) THEN
+    RAISE EXCEPTION 'Indiquez soit un membre inscrit, soit un contributeur externe (pas les deux).';
+  END IF;
+
+  IF _member_id IS NOT NULL THEN
+    IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = _member_id) THEN
+      RAISE EXCEPTION 'Membre inscrit introuvable.';
+    END IF;
+  ELSE
+    IF NOT EXISTS (SELECT 1 FROM public.finance_external_contributors WHERE id = _external_contributor_id) THEN
+      RAISE EXCEPTION 'Contributeur externe introuvable.';
+    END IF;
   END IF;
 
   IF _total_amount_fcfa IS NULL OR _total_amount_fcfa <= 0 THEN
@@ -468,7 +706,10 @@ BEGIN
     SELECT COALESCE(SUM(a.amount_fcfa), 0) INTO v_existing_paid
     FROM public.finance_dues_allocations a
     JOIN public.finance_dues_payments p ON p.id = a.payment_id
-    WHERE a.member_id = _member_id
+    WHERE (
+      (_member_id IS NOT NULL AND a.member_id = _member_id)
+      OR (_external_contributor_id IS NOT NULL AND a.external_contributor_id = _external_contributor_id)
+    )
       AND a.period_year = v_year
       AND a.period_month = v_month
       AND a.status = 'recorded'
@@ -492,13 +733,13 @@ BEGIN
                lpad(nextval('public.finance_dues_receipt_seq')::text, 5, '0');
 
   INSERT INTO public.finance_dues_payments (
-    receipt_number, idempotency_key, member_id, total_amount_fcfa,
+    receipt_number, idempotency_key, member_id, external_contributor_id, total_amount_fcfa,
     payment_date, payment_method, recipient_number, transaction_reference,
     proof_path, observation, reconciliation_status, verified_by, verified_at,
     status, recorded_by
   )
   VALUES (
-    v_receipt, trim(_idempotency_key), _member_id, _total_amount_fcfa,
+    v_receipt, trim(_idempotency_key), _member_id, _external_contributor_id, _total_amount_fcfa,
     _payment_date, _payment_method,
     NULLIF(trim(COALESCE(_recipient_number, '')), ''),
     NULLIF(trim(COALESCE(_transaction_reference, '')), ''),
@@ -529,11 +770,11 @@ BEGIN
     END IF;
 
     INSERT INTO public.finance_dues_allocations (
-      payment_id, member_id, period_year, period_month,
+      payment_id, member_id, external_contributor_id, period_year, period_month,
       amount_fcfa, is_late, is_post_closing_regularization, status
     )
     VALUES (
-      v_payment_id, _member_id, v_year, v_month,
+      v_payment_id, _member_id, _external_contributor_id, v_year, v_month,
       v_amt, v_is_late, v_is_closed, 'recorded'
     );
   END LOOP;
@@ -553,6 +794,7 @@ BEGIN
     jsonb_build_object(
       'receipt_number', v_receipt,
       'member_id', _member_id,
+      'external_contributor_id', _external_contributor_id,
       'total_amount_fcfa', _total_amount_fcfa,
       'payment_date', _payment_date,
       'payment_method', _payment_method,
@@ -727,18 +969,26 @@ BEGIN
     RAISE EXCEPTION 'Cette période est déjà clôturée.';
   END IF;
 
-  WITH active_members AS (
-    SELECT p.id
+  WITH active_payers AS (
+    SELECT p.id AS member_id, NULL::uuid AS external_contributor_id
     FROM public.profiles p
     WHERE p.account_status <> 'archived'
+    UNION ALL
+    SELECT NULL::uuid AS member_id, e.id AS external_contributor_id
+    FROM public.finance_external_contributors e
+    WHERE e.is_active = true
   ),
   member_totals AS (
     SELECT
-      m.id,
+      ap.member_id,
+      ap.external_contributor_id,
       COALESCE(SUM(a.amount_fcfa), 0)::integer AS paid
-    FROM active_members m
+    FROM active_payers ap
     LEFT JOIN public.finance_dues_allocations a
-      ON a.member_id = m.id
+      ON (
+        (ap.member_id IS NOT NULL AND a.member_id = ap.member_id)
+        OR (ap.external_contributor_id IS NOT NULL AND a.external_contributor_id = ap.external_contributor_id)
+      )
       AND a.period_year = _period_year
       AND a.period_month = _period_month
       AND a.status = 'recorded'
@@ -748,7 +998,7 @@ BEGIN
           AND p.status = 'recorded'
           AND p.reconciliation_status = 'verified'
       )
-    GROUP BY m.id
+    GROUP BY ap.member_id, ap.external_contributor_id
   )
   SELECT
     COUNT(*)::integer,
@@ -960,7 +1210,8 @@ CREATE OR REPLACE FUNCTION public.record_finance_event_contribution(
   _transaction_reference text,
   _proof_path text,
   _observation text,
-  _mark_verified boolean DEFAULT false
+  _mark_verified boolean DEFAULT false,
+  _external_contributor_id uuid DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -982,6 +1233,14 @@ BEGIN
   IF _payment_method NOT IN ('airtel_money', 'moov_money', 'cash', 'other', 'mobile_money') THEN
     RAISE EXCEPTION 'Mode de paiement invalide.';
   END IF;
+  IF _member_id IS NOT NULL AND _external_contributor_id IS NOT NULL THEN
+    RAISE EXCEPTION 'Une contribution ne peut être liée simultanément à un membre inscrit et à un contributeur externe.';
+  END IF;
+  IF _external_contributor_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.finance_external_contributors WHERE id = _external_contributor_id
+  ) THEN
+    RAISE EXCEPTION 'Contributeur externe introuvable.';
+  END IF;
 
   SELECT * INTO v_existing FROM public.finance_event_contributions WHERE idempotency_key = trim(_idempotency_key);
   IF FOUND THEN
@@ -992,13 +1251,13 @@ BEGIN
            lpad(nextval('public.finance_event_contrib_seq')::text, 5, '0');
 
   INSERT INTO public.finance_event_contributions (
-    reference_number, idempotency_key, finance_event_id, member_id,
+    reference_number, idempotency_key, finance_event_id, member_id, external_contributor_id,
     contributor_name, amount_fcfa, contribution_date, payment_method,
     recipient_number, transaction_reference, proof_path, observation,
     reconciliation_status, verified_by, verified_at, status, recorded_by
   )
   VALUES (
-    v_ref, trim(_idempotency_key), _finance_event_id, _member_id,
+    v_ref, trim(_idempotency_key), _finance_event_id, _member_id, _external_contributor_id,
     trim(_contributor_name), _amount_fcfa, _contribution_date, _payment_method,
     NULLIF(trim(COALESCE(_recipient_number, '')), ''),
     NULLIF(trim(COALESCE(_transaction_reference, '')), ''),
@@ -1017,6 +1276,8 @@ BEGIN
     jsonb_build_object(
       'reference_number', v_ref,
       'finance_event_id', _finance_event_id,
+      'member_id', _member_id,
+      'external_contributor_id', _external_contributor_id,
       'contributor_name', _contributor_name,
       'amount_fcfa', _amount_fcfa,
       'payment_method', _payment_method,
@@ -1208,7 +1469,9 @@ END;
 $$;
 
 -- Verrouiller les appels RPC aux seuls comptes authentifiés
-REVOKE ALL ON FUNCTION public.record_finance_dues_payment(text, uuid, integer, date, text, text, text, text, text, jsonb, boolean) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.create_finance_external_contributor(text, text, text, text, boolean) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.update_finance_external_contributor(uuid, text, text, text, text, boolean, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.record_finance_dues_payment(text, uuid, integer, date, text, text, text, text, text, jsonb, boolean, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.verify_finance_dues_payment(uuid, text, text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.void_finance_dues_payment(uuid, text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.correct_finance_dues_payment(uuid, date, text, text, text, text) FROM PUBLIC, anon;
@@ -1217,11 +1480,13 @@ REVOKE ALL ON FUNCTION public.reopen_finance_month(uuid, text) FROM PUBLIC, anon
 REVOKE ALL ON FUNCTION public.record_finance_expense(text, text, text, integer, date, text, text, text, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.correct_finance_expense(uuid, text, text, date, text, text, text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.void_finance_expense(uuid, text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.record_finance_event_contribution(text, uuid, uuid, text, integer, date, text, text, text, text, text, boolean) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.record_finance_event_contribution(text, uuid, uuid, text, integer, date, text, text, text, text, text, boolean, uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.verify_finance_event_contribution(uuid, text, text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.void_finance_event_contribution(uuid, text) FROM PUBLIC, anon;
 
-GRANT EXECUTE ON FUNCTION public.record_finance_dues_payment(text, uuid, integer, date, text, text, text, text, text, jsonb, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.create_finance_external_contributor(text, text, text, text, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.update_finance_external_contributor(uuid, text, text, text, text, boolean, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.record_finance_dues_payment(text, uuid, integer, date, text, text, text, text, text, jsonb, boolean, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.verify_finance_dues_payment(uuid, text, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.void_finance_dues_payment(uuid, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.correct_finance_dues_payment(uuid, date, text, text, text, text) TO authenticated;
@@ -1230,18 +1495,19 @@ GRANT EXECUTE ON FUNCTION public.reopen_finance_month(uuid, text) TO authenticat
 GRANT EXECUTE ON FUNCTION public.record_finance_expense(text, text, text, integer, date, text, text, text, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.correct_finance_expense(uuid, text, text, date, text, text, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.void_finance_expense(uuid, text) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.record_finance_event_contribution(text, uuid, uuid, text, integer, date, text, text, text, text, text, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.record_finance_event_contribution(text, uuid, uuid, text, integer, date, text, text, text, text, text, boolean, uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.verify_finance_event_contribution(uuid, text, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.void_finance_event_contribution(uuid, text) TO authenticated;
 
 -- ------------------------------------------------------------------------------
 -- 15. ROW LEVEL SECURITY (RLS) STRICTE
---     - administrator         : lecture + gestion des événements via RLS/RPC
+--     - administrator         : lecture + gestion via RLS/RPC
 --     - spiritual_responsible : LECTURE SEULE globale
---     - member                : LECTURE SEULE de SES propres cotisations
+--     - member                : LECTURE SEULE de SES propres cotisations (jamais les externes)
 --     - patient / editor / anon : AUCUN ACCÈS
 -- ------------------------------------------------------------------------------
 ALTER TABLE public.finance_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.finance_external_contributors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_dues_payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_dues_allocations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_monthly_closings ENABLE ROW LEVEL SECURITY;
@@ -1249,6 +1515,13 @@ ALTER TABLE public.finance_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_event_contributions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.finance_audit_logs ENABLE ROW LEVEL SECURITY;
+
+-- finance_external_contributors (strictement admin et responsable spirituel en lecture ; écriture via RPC admin)
+DROP POLICY IF EXISTS "finance_external_contributors_select" ON public.finance_external_contributors;
+CREATE POLICY "finance_external_contributors_select"
+  ON public.finance_external_contributors FOR SELECT TO authenticated
+  USING (public.can_read_all_finances(auth.uid()));
+REVOKE INSERT, UPDATE, DELETE ON public.finance_external_contributors FROM PUBLIC, anon, authenticated;
 
 -- finance_settings (lecture pour admin, responsable et membres pour connaître le tarif de 2 000 FCFA)
 DROP POLICY IF EXISTS "finance_settings_select_auth" ON public.finance_settings;
