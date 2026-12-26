@@ -21,6 +21,7 @@ import type {
   FinanceSettings,
   FinanceWorkspaceBundle,
   InstitutionalStatus,
+  MemberPersonalEventContribution,
 } from '../types/finance';
 
 const MISSING_SCHEMA_CODES = new Set(['PGRST205', 'PGRST202', '42P01', '42883']);
@@ -192,61 +193,131 @@ export async function fetchFinanceWorkspaceBundle(): Promise<FinanceWorkspaceBun
 }
 
 /**
- * Charge strictement les cotisations personnelles du membre connecté (isolation RLS par member_id = auth.uid()).
+ * Charge strictement les cotisations personnelles et contributions exceptionnelles
+ * du membre authentifié. L'identité est TOUJOURS vérifiée via supabase.auth.getUser()
+ * côté serveur (ne jamais faire confiance à un userId fourni librement par le client).
  */
-export async function fetchMyMemberFinanceData(userId: string): Promise<{
+export async function fetchMyMemberFinanceData(_requestedUserId?: string): Promise<{
+  verifiedUserId: string | null;
   migrationPending: boolean;
+  eventContributionsPending: boolean;
   settings: FinanceSettings;
   contributorReference: FinanceContributorReference | null;
   payments: FinanceDuesPayment[];
   allocations: FinanceDuesAllocation[];
+  eventContributions: MemberPersonalEventContribution[];
 }> {
-  if (!supabase || !userId) {
+  if (!supabase) {
     return {
+      verifiedUserId: null,
       migrationPending: true,
+      eventContributionsPending: false,
       settings: DEFAULT_FINANCE_SETTINGS,
       contributorReference: null,
       payments: [],
       allocations: [],
+      eventContributions: [],
     };
   }
 
-  const [settingsRes, refRes, paymentsRes, allocsRes] = await Promise.all([
+  // Vérification serveur stricte de la session active (isolation anti-usurpation)
+  const { data: authData, error: authErr } = await supabase.auth.getUser();
+  const verifiedUserId = authErr ? null : authData.user?.id ?? null;
+
+  if (!verifiedUserId) {
+    return {
+      verifiedUserId: null,
+      migrationPending: false,
+      eventContributionsPending: false,
+      settings: DEFAULT_FINANCE_SETTINGS,
+      contributorReference: null,
+      payments: [],
+      allocations: [],
+      eventContributions: [],
+    };
+  }
+
+  const [settingsRes, refRes, paymentsRes, allocsRes, eventContribsRes] = await Promise.all([
     supabase.from('finance_settings').select('*').eq('id', 1).maybeSingle(),
     supabase
       .from('finance_contributor_references')
       .select('*')
-      .eq('member_id', userId)
+      .eq('member_id', verifiedUserId)
       .maybeSingle(),
     supabase
       .from('finance_dues_payments')
       .select('*')
-      .eq('member_id', userId)
-      .order('payment_date', { ascending: false }),
+      .eq('member_id', verifiedUserId)
+      .order('payment_date', { ascending: false })
+      .order('created_at', { ascending: false }),
     supabase
       .from('finance_dues_allocations')
       .select('*')
-      .eq('member_id', userId),
+      .eq('member_id', verifiedUserId),
+    supabase
+      .from('finance_event_contributions')
+      .select('*, finance_events ( title, event_date )')
+      .eq('member_id', verifiedUserId)
+      .order('contribution_date', { ascending: false })
+      .order('created_at', { ascending: false }),
   ]);
 
   if (paymentsRes.error && isFinanceMigrationPendingError(paymentsRes.error)) {
     return {
+      verifiedUserId,
       migrationPending: true,
+      eventContributionsPending: false,
       settings: DEFAULT_FINANCE_SETTINGS,
       contributorReference: null,
       payments: [],
       allocations: [],
+      eventContributions: [],
     };
   }
 
+  let eventContributions: MemberPersonalEventContribution[] = [];
+  let eventContributionsPending = false;
+  if (eventContribsRes.error) {
+    if (isFinanceMigrationPendingError(eventContribsRes.error)) {
+      eventContributionsPending = true;
+    } else {
+      // Fallback sans jointure si la politique de lecture scoped sur finance_events n'est pas encore déployée
+      const plain = await supabase
+        .from('finance_event_contributions')
+        .select('*')
+        .eq('member_id', verifiedUserId)
+        .order('contribution_date', { ascending: false });
+      eventContributions = plain.error
+        ? []
+        : ((plain.data ?? []) as MemberPersonalEventContribution[]);
+      if (plain.error && isFinanceMigrationPendingError(plain.error)) {
+        eventContributionsPending = true;
+      }
+    }
+  } else {
+    type RawContribRow = FinanceEventContribution & {
+      finance_events?: { title?: string | null; event_date?: string | null } | null;
+    };
+    eventContributions = ((eventContribsRes.data ?? []) as RawContribRow[]).map(
+      ({ finance_events, ...rest }) => ({
+        ...rest,
+        event_title: finance_events?.title ?? null,
+        event_date: finance_events?.event_date ?? null,
+      })
+    );
+  }
+
   return {
+    verifiedUserId,
     migrationPending: false,
+    eventContributionsPending,
     settings: (settingsRes.data as FinanceSettings | null) ?? DEFAULT_FINANCE_SETTINGS,
     contributorReference: refRes.error
       ? null
       : ((refRes.data as FinanceContributorReference | null) ?? null),
     payments: (paymentsRes.data ?? []) as FinanceDuesPayment[],
     allocations: (allocsRes.data ?? []) as FinanceDuesAllocation[],
+    eventContributions,
   };
 }
 

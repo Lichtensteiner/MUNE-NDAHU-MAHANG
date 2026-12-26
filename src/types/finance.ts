@@ -498,3 +498,38 @@ export type FinanceReportType =
   | 'expenses_report'
   | 'events_balance'
   | 'treasury_statement';
+
+export interface MemberPersonalEventContribution extends FinanceEventContribution {
+  event_title?: string | null;
+  event_date?: string | null;
+}
+
+export interface MemberPersonalDuesSummary {
+  startYear: number;
+  startMonth: number;
+  currentYear: number;
+  currentMonth: number;
+  totalMonthsElapsed: number;
+  totalExpectedFcfa: number;
+  totalPaidFcfa: number;
+  totalPendingVerificationFcfa: number;
+  totalRemainingFcfa: number;
+  fullyPaidMonthsCount: number;
+  paidOnTimeMonthsCount: number;
+  paidLateMonthsCount: number;
+  partialMonthsCount: number;
+  lateMonthsCount: number;
+  unpaidMonthsCount: number;
+  progressPercent: number;
+  lastPayment: {
+    id: string;
+    paymentDate: string;
+    amountFcfa: number;
+    receiptNumber: string;
+    paymentMethod: DuesPaymentMethod;
+  } | null;
+  totalEventContributionsFcfa: number;
+  pendingEventContributionsFcfa: number;
+  monthlyRows: MemberMonthlyDuesRow[];
+  availableYears: number[];
+}

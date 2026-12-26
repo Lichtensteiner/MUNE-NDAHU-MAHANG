@@ -1036,9 +1036,19 @@ export const MemberSpacePage: React.FC = () => {
                             {n.title} {!n.read_at && <span className="text-[#A68438]">· Nouveau</span>}
                           </p>
                           <p className="text-[#5C4033] dark:text-[#C9C2B2]">{n.body}</p>
-                          <p className="text-[11px] text-[#78655A] tabular-nums">
-                            {formatGabonDateTime(n.created_at)}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                            <span className="text-[#78655A] tabular-nums">
+                              {formatGabonDateTime(n.created_at)}
+                            </span>
+                            {n.action_url && n.action_url.startsWith('/') && (
+                              <Link
+                                to={n.action_url}
+                                className="text-[#1B4332] dark:text-[#A68438] hover:underline font-medium"
+                              >
+                                Consulter →
+                              </Link>
+                            )}
+                          </div>
                         </div>
                         {!n.read_at && (
                           <button

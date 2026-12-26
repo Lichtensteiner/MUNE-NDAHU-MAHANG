@@ -23,6 +23,8 @@ import {
   type InstitutionalStatus,
   type MemberArrearsRow,
   type MemberMonthlyDuesRow,
+  type MemberPersonalDuesSummary,
+  type MemberPersonalEventContribution,
   type MonthlyDashboardMetrics,
   type MonthlyDuesStatus,
   type ReconciliationStatus,
@@ -1108,6 +1110,191 @@ export function buildMemberAnnualSheet(params: {
     totalRemainingFcfa: rows.reduce((s, r) => s + r.remainingFcfa, 0),
     lateMonthsCount: rows.filter((r) => r.isLateNow).length,
     regularizationsCount: rows.filter((r) => r.status === 'paid_late').length,
+  };
+}
+
+/**
+ * Retourne la liste lisible des périodes couvertes par un versement donné
+ * (ex. « Mars 2026 », « Février 2026, Mars 2026 »).
+ */
+export function getPaymentCoveredPeriodsLabel(
+  paymentId: string,
+  allocations: FinanceDuesAllocation[]
+): string {
+  const matched = allocations
+    .filter((a) => a.payment_id === paymentId)
+    .sort((a, b) => a.period_year - b.period_year || a.period_month - b.period_month);
+  if (matched.length === 0) return '—';
+  return matched
+    .map((a) => formatPeriodLabel(a.period_year, a.period_month))
+    .join(', ');
+}
+
+function getYearMonthFromIso(isoDate: string): { year: number; month: number } | null {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return null;
+  const local = getGabonTodayIso(date);
+  const [y, m] = local.split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return null;
+  return { year: y, month: m };
+}
+
+/**
+ * Calcule le tableau de bord personnel complet d'un membre inscrit STRICTEMENT
+ * à partir de ses données financières réelles depuis son mois d'inscription.
+ * Isole explicitement les enregistrements appartenant à member.id.
+ */
+export function computeMemberPersonalDuesSummary(params: {
+  member: FinanceMemberRef;
+  contributorReference?: FinanceContributorReference | null;
+  payments: FinanceDuesPayment[];
+  allocations: FinanceDuesAllocation[];
+  eventContributions?: MemberPersonalEventContribution[];
+  settings?: FinanceSettings;
+  referenceDateIso?: string;
+}): MemberPersonalDuesSummary {
+  const {
+    member,
+    contributorReference = null,
+    payments,
+    allocations,
+    eventContributions = [],
+    settings = DEFAULT_FINANCE_SETTINGS,
+    referenceDateIso = getGabonTodayIso(),
+  } = params;
+
+  // Isolation défensive côté calcul : uniquement les lignes du membre concerné
+  const ownPayments = payments.filter((p) => p.member_id === member.id);
+  const ownAllocations = allocations.filter((a) => a.member_id === member.id);
+  const ownEventContribs = eventContributions.filter((c) => c.member_id === member.id);
+
+  const [curYear, curMonth] = referenceDateIso.split('-').map(Number);
+  const regYm = getYearMonthFromIso(member.created_at) ?? { year: curYear, month: curMonth };
+
+  let startYear = regYm.year;
+  let startMonth = regYm.month;
+
+  // Ne pas dépasser la date courante si l'inscription est horodatée dans le futur
+  if (startYear > curYear || (startYear === curYear && startMonth > curMonth)) {
+    startYear = curYear;
+    startMonth = curMonth;
+  }
+
+  // Inclure toute période antérieure déjà allouée pour ce membre (ex. rattrapage historique)
+  for (const alloc of ownAllocations) {
+    if (alloc.status !== 'recorded') continue;
+    if (
+      alloc.period_year < startYear ||
+      (alloc.period_year === startYear && alloc.period_month < startMonth)
+    ) {
+      startYear = alloc.period_year;
+      startMonth = alloc.period_month;
+    }
+  }
+
+  const monthlyRows: MemberMonthlyDuesRow[] = [];
+  let y = startYear;
+  let m = startMonth;
+  let safety = 0;
+  while ((y < curYear || (y === curYear && m <= curMonth)) && safety < 240) {
+    const [row] = buildMonthlyDuesRows({
+      members: [member],
+      contributorReferences: contributorReference ? [contributorReference] : [],
+      payments: ownPayments,
+      allocations: ownAllocations,
+      year: y,
+      month: m,
+      settings,
+      referenceDateIso,
+    });
+    if (row) monthlyRows.push(row);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    safety += 1;
+  }
+
+  const totalExpectedFcfa = monthlyRows.reduce((s, r) => s + r.expectedFcfa, 0);
+  const totalPaidFcfa = monthlyRows.reduce((s, r) => s + r.paidFcfa, 0);
+  const totalPendingVerificationFcfa = monthlyRows.reduce(
+    (s, r) => s + r.pendingVerificationFcfa,
+    0
+  );
+  const totalRemainingFcfa = Math.max(0, totalExpectedFcfa - totalPaidFcfa);
+
+  const paidOnTimeMonthsCount = monthlyRows.filter((r) => r.status === 'paid_on_time').length;
+  const paidLateMonthsCount = monthlyRows.filter((r) => r.status === 'paid_late').length;
+  const fullyPaidMonthsCount = paidOnTimeMonthsCount + paidLateMonthsCount;
+  const partialMonthsCount = monthlyRows.filter((r) => r.status === 'partial').length;
+  const lateMonthsCount = monthlyRows.filter((r) => r.isLateNow).length;
+  const unpaidMonthsCount = monthlyRows.filter(
+    (r) => r.status === 'unpaid' || r.status === 'pending_regularization'
+  ).length;
+
+  const progressPercent =
+    totalExpectedFcfa > 0
+      ? Math.min(100, Math.round((totalPaidFcfa / totalExpectedFcfa) * 100))
+      : 0;
+
+  const verifiedActivePayments = ownPayments
+    .filter(isVerifiedFinanceRecord)
+    .sort(
+      (a, b) =>
+        b.payment_date.localeCompare(a.payment_date) ||
+        b.created_at.localeCompare(a.created_at)
+    );
+
+  const latest = verifiedActivePayments[0] ?? null;
+  const lastPayment = latest
+    ? {
+        id: latest.id,
+        paymentDate: latest.payment_date,
+        amountFcfa: Math.round(latest.total_amount_fcfa),
+        receiptNumber: latest.receipt_number,
+        paymentMethod: latest.payment_method,
+      }
+    : null;
+
+  const totalEventContributionsFcfa = ownEventContribs
+    .filter(isVerifiedFinanceRecord)
+    .reduce((s, c) => s + Math.round(c.amount_fcfa), 0);
+  const pendingEventContributionsFcfa = ownEventContribs
+    .filter(isPendingFinanceRecord)
+    .reduce((s, c) => s + Math.round(c.amount_fcfa), 0);
+
+  const yearsSet = new Set<number>([curYear, curYear + 1]);
+  for (let yr = startYear; yr <= curYear; yr += 1) {
+    yearsSet.add(yr);
+  }
+  for (const a of ownAllocations) {
+    if (a.period_year >= 2020 && a.period_year <= 2100) yearsSet.add(a.period_year);
+  }
+  const availableYears = Array.from(yearsSet).sort((a, b) => b - a);
+
+  return {
+    startYear,
+    startMonth,
+    currentYear: curYear,
+    currentMonth: curMonth,
+    totalMonthsElapsed: monthlyRows.length,
+    totalExpectedFcfa,
+    totalPaidFcfa,
+    totalPendingVerificationFcfa,
+    totalRemainingFcfa,
+    fullyPaidMonthsCount,
+    paidOnTimeMonthsCount,
+    paidLateMonthsCount,
+    partialMonthsCount,
+    lateMonthsCount,
+    unpaidMonthsCount,
+    progressPercent,
+    lastPayment,
+    totalEventContributionsFcfa,
+    pendingEventContributionsFcfa,
+    monthlyRows,
+    availableYears,
   };
 }
 

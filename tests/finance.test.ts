@@ -9,11 +9,13 @@ import {
   buildMonthlyDuesRows,
   computeClosingComparison,
   computeContributorNamePrefix,
+  computeMemberPersonalDuesSummary,
   computeMonthlyDashboardMetrics,
   distributePaymentAcrossPeriods,
   extractLastNameForPrefix,
   findSimilarExternalContributors,
   formatContributorReference,
+  getPaymentCoveredPeriodsLabel,
   getPayerKeyForRecord,
   resolveContributorReference,
   resolveMonthlyDuesStatus,
@@ -959,3 +961,118 @@ assert.ok(!/DELETE\s+FROM\s+storage\.objects/i.test(activeRefSqlLines));
 console.log(
   'ALL FINANCIAL MANAGEMENT, CONTRIBUTOR REFERENCES, PROOF REMOVAL, EXTERNAL CONTRIBUTORS, MOBILE MONEY RECONCILIATION, AIRTEL/MOOV, REPORTS, RBAC & SQL RLS TESTS PASSED'
 );
+
+// ---------------------------------------------------------------------------
+// 14. Tableau de bord personnel « Mes cotisations » : isolation multi-membres,
+//     statistiques réelles, Realtime, sécurité & migration 202701050001
+// ---------------------------------------------------------------------------
+
+// Isolation stricte multi-membres : passer un mélange des opérations m1 + m2 + ext1
+// ne doit JAMAIS inclure les montants de m2 ou ext1 dans le tableau de bord de m1.
+const m1Personal = computeMemberPersonalDuesSummary({
+  member: m1,
+  contributorReference: contributorRefs[0],
+  payments,
+  allocations,
+  eventContributions: eventContribs.map((c) => ({ ...c, event_title: 'Veillée annuelle du temple' })),
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(m1Personal.totalMonthsElapsed, 3); // Janv., Févr., Mars 2026
+assert.equal(m1Personal.totalExpectedFcfa, 6000);
+assert.equal(m1Personal.totalPaidFcfa, 2000); // p1 (mars, vérifié) uniquement
+assert.equal(m1Personal.totalRemainingFcfa, 4000);
+assert.equal(m1Personal.fullyPaidMonthsCount, 1);
+assert.equal(m1Personal.paidOnTimeMonthsCount, 1);
+assert.equal(m1Personal.paidLateMonthsCount, 0);
+assert.equal(m1Personal.partialMonthsCount, 0);
+assert.equal(m1Personal.lateMonthsCount, 2); // Janv. et Févr. impayés après le 10
+assert.equal(m1Personal.progressPercent, 33);
+assert.equal(m1Personal.lastPayment?.amountFcfa, 2000);
+assert.equal(m1Personal.lastPayment?.paymentDate, '2026-03-07');
+assert.equal(m1Personal.totalEventContributionsFcfa, 25000); // ec1 séparé des cotisations ordinaires
+assert.ok(m1Personal.monthlyRows.every((r) => r.memberId === m1.id));
+assert.ok(m1Personal.monthlyRows.every((r) => r.contributorReference === 'MBA-001-PRESIDENT'));
+
+// Membre 2 : paiement partiel (1 000 FCFA vérifié) + 1 000 FCFA en attente (non compté!) + rejeté + annulé
+const m2Personal = computeMemberPersonalDuesSummary({
+  member: m2,
+  contributorReference: contributorRefs[1],
+  payments,
+  allocations,
+  eventContributions: eventContribs,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(m2Personal.totalExpectedFcfa, 6000);
+assert.equal(m2Personal.totalPaidFcfa, 1000);
+assert.equal(m2Personal.totalPendingVerificationFcfa, 1000);
+assert.equal(m2Personal.totalRemainingFcfa, 5000);
+assert.equal(m2Personal.partialMonthsCount, 1);
+assert.equal(m2Personal.fullyPaidMonthsCount, 0);
+assert.equal(m2Personal.lateMonthsCount, 3);
+assert.equal(m2Personal.totalEventContributionsFcfa, 0); // ec1 et ecExt1 exclus!
+assert.equal(m2Personal.lastPayment?.receiptNumber, 'COT-2026-00002');
+
+// Membre 3 : paiement tardif vérifié (statut historique paid_late préservé!)
+const m3Personal = computeMemberPersonalDuesSummary({
+  member: m3,
+  payments,
+  allocations,
+  eventContributions: eventContribs,
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(m3Personal.totalPaidFcfa, 2000);
+assert.equal(m3Personal.paidLateMonthsCount, 1);
+assert.equal(m3Personal.fullyPaidMonthsCount, 1);
+assert.equal(m3Personal.pendingEventContributionsFcfa, 5000); // ecPending en attente
+assert.equal(m3Personal.totalEventContributionsFcfa, 0); // pas encore validée!
+
+// Simulation d'une annulation : si p1 est annulé, les totaux de m1 se recalculent immédiatement à 0
+const m1AfterVoid = computeMemberPersonalDuesSummary({
+  member: m1,
+  payments: payments.map((p) => (p.id === 'p1' ? { ...p, status: 'voided' } : p)),
+  allocations: allocations.map((a) => (a.payment_id === 'p1' ? { ...a, status: 'voided' } : a)),
+  referenceDateIso: '2026-03-25',
+});
+assert.equal(m1AfterVoid.totalPaidFcfa, 0);
+assert.equal(m1AfterVoid.totalRemainingFcfa, 6000);
+assert.equal(m1AfterVoid.lastPayment, null);
+
+// Périodes couvertes d'un paiement multi-mois
+assert.equal(getPaymentCoveredPeriodsLabel('pExt1', allocations), 'Février 2026, Mars 2026');
+assert.equal(getPaymentCoveredPeriodsLabel('p1', allocations), 'Mars 2026');
+
+// Audit statique sécurité : fetchMyMemberFinanceData vérifie l'identité côté serveur via auth.getUser()
+assert.ok(financeServiceSrc.includes('supabase.auth.getUser()'));
+assert.ok(financeServiceSrc.includes(".eq('member_id', verifiedUserId)"));
+assert.ok(financeServiceSrc.includes("from('finance_event_contributions')"));
+
+// Audit statique Realtime & sécurité UI dans MemberDuesPanel.tsx
+const memberDuesSrc = fs.readFileSync('src/components/finance/MemberDuesPanel.tsx', 'utf8');
+assert.ok(memberDuesSrc.includes('member-dues-live-'));
+assert.ok(memberDuesSrc.includes('member_id=eq.${user.id}'));
+assert.ok(memberDuesSrc.includes('removeChannel'));
+assert.ok(memberDuesSrc.includes("window.addEventListener('online'"));
+assert.ok(memberDuesSrc.includes('visibilitychange'));
+assert.ok(memberDuesSrc.includes('computeMemberPersonalDuesSummary'));
+assert.ok(memberDuesSrc.includes('getPaymentCoveredPeriodsLabel'));
+assert.ok(!memberDuesSrc.includes('voidDuesPayment'));
+assert.ok(!memberDuesSrc.includes('verifyDuesPayment'));
+assert.ok(!memberDuesSrc.includes('recordDuesPayment'));
+assert.ok(!memberDuesSrc.includes('correctDuesPayment'));
+
+// Audit statique migration 202701050001
+const memberSql = fs.readFileSync(
+  'supabase/migrations/202701050001_member_dues_dashboard_realtime_and_notifications.sql',
+  'utf8'
+);
+assert.ok(memberSql.includes('member_has_event_contribution'));
+assert.ok(memberSql.includes('finance_event_contributions_select'));
+assert.ok(memberSql.includes('finance_events_select'));
+assert.ok(memberSql.includes('supabase_realtime'));
+assert.ok(memberSql.includes('DEFERRABLE INITIALLY DEFERRED'));
+assert.ok(memberSql.includes("v_row.reconciliation_status <> 'verified'"));
+assert.ok(memberSql.includes("INSERT INTO public.notifications"));
+assert.ok(memberSql.includes('/espace-membre?tab=cotisations'));
+assert.ok(memberSql.includes('REVOKE INSERT, UPDATE, DELETE ON public.finance_event_contributions'));
+
+console.log('ALL MEMBER DUES DASHBOARD, ISOLATION, REALTIME & VERIFIED NOTIFICATIONS TESTS PASSED');
