@@ -33,6 +33,7 @@ import {
   correctDuesPayment,
   correctFinanceExpense,
   createExternalContributor,
+  ensureContributorReference,
   fetchFinanceWorkspaceBundle,
   recordEventContribution,
   recordFinanceExpense,
@@ -140,6 +141,7 @@ const REPORT_OPTIONS: { id: FinanceReportType; label: string; description: strin
 
 const EMPTY_BUNDLE: FinanceWorkspaceBundle = {
   migrationPending: false,
+  contributorReferencesPending: false,
   settings: DEFAULT_FINANCE_SETTINGS,
   members: [],
   externalContributors: [],
@@ -304,6 +306,23 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
     () => buildContributorReferenceMaps(bundle.contributorReferences),
     [bundle.contributorReferences]
   );
+
+  const missingContributorRefs = useMemo(() => {
+    if (bundle.migrationPending || bundle.contributorReferencesPending) return [];
+    const items: Array<{ memberId?: string; externalContributorId?: string; createdAt: string }> = [];
+    for (const m of bundle.members) {
+      if (!refMaps.byMemberId.has(m.id)) {
+        items.push({ memberId: m.id, createdAt: m.created_at });
+      }
+    }
+    for (const ext of bundle.externalContributors) {
+      if (!refMaps.byExternalId.has(ext.id)) {
+        items.push({ externalContributorId: ext.id, createdAt: ext.created_at });
+      }
+    }
+    items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    return items;
+  }, [bundle.migrationPending, bundle.contributorReferencesPending, bundle.members, bundle.externalContributors, refMaps]);
 
   const getPaymentPayerInfo = useCallback(
     (p: Pick<FinanceDuesPayment, 'member_id' | 'external_contributor_id'>): {
@@ -1011,13 +1030,48 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
       setNewExtNotes('');
       setNewExtStatus('MEMBRE');
       setNewExtConfirmDistinct(false);
-      setFeedback({
-        type: 'ok',
-        text: `Contributeur externe enregistré (${res.contributorReference || res.contributorCode}) sans création de compte Auth ni rôle.`,
-      });
+      setFeedback(
+        res.contributorReference
+          ? {
+              type: 'ok',
+              text: `Contributeur externe enregistré avec la référence automatique ${res.contributorReference} (sans compte Auth ni rôle).`,
+            }
+          : {
+              type: 'err',
+              text: `Contributeur externe enregistré (${res.contributorCode}), mais la référence automatique n’a pas pu être générée : vérifiez que les migrations SQL 202701040001 et 202701060001 sont exécutées sur Supabase.`,
+            }
+      );
       await loadAll();
     } catch (err) {
       setExtModalError(err instanceof Error ? err.message : 'Création impossible.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAssignMissingReferences = async () => {
+    if (!canWrite || missingContributorRefs.length === 0) return;
+    setBusyKey('assign_missing_refs');
+    try {
+      let assigned = 0;
+      for (const target of missingContributorRefs) {
+        await ensureContributorReference({
+          memberId: target.memberId ?? null,
+          externalContributorId: target.externalContributorId ?? null,
+          institutionalStatus: 'MEMBRE',
+        });
+        assigned += 1;
+      }
+      setFeedback({
+        type: 'ok',
+        text: `${assigned} référence(s) contributeur attribuée(s) automatiquement par le serveur.`,
+      });
+      await loadAll();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Attribution automatique impossible.',
+      });
     } finally {
       setBusyKey(null);
     }
@@ -1229,6 +1283,50 @@ export const FinanceWorkspace: React.FC<FinanceWorkspaceProps> = ({ mode = 'admi
               Le fichier <span className="font-mono">supabase/migrations/202701030001_financial_management_and_treasury.sql</span> est prêt pour revue et exécution manuelle sur Supabase. Aucune donnée fictive n’est affichée.
             </p>
           </div>
+        </div>
+      )}
+
+      {/* Bannière système de références automatiques indisponible */}
+      {!bundle.migrationPending && bundle.contributorReferencesPending && (
+        <div className="p-4 rounded-xl bg-[#FEF3C7] dark:bg-[#3A2A08] border border-[#D97706]/40 text-xs text-[#9A6700] dark:text-[#F2CC60] flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-semibold">Génération automatique des références contributeurs non activée</p>
+            <p>
+              La table <span className="font-mono">finance_contributor_references</span> n’est pas encore accessible. Exécutez dans l’ordre sur Supabase :{' '}
+              <span className="font-mono">202701040001_contributor_references_and_remove_proofs.sql</span>,{' '}
+              <span className="font-mono">202701050001_member_dues_dashboard_realtime_and_notifications.sql</span>, puis{' '}
+              <span className="font-mono">202701060001_fix_auto_contributor_references.sql</span>.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Bannière rattrapage des contributeurs sans référence via RPC serveur */}
+      {!bundle.migrationPending && !bundle.contributorReferencesPending && missingContributorRefs.length > 0 && (
+        <div className="p-4 rounded-xl bg-[#FEF3C7] dark:bg-[#3A2A08] border border-[#D97706]/40 text-xs text-[#9A6700] dark:text-[#F2CC60] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">
+                {missingContributorRefs.length} contributeur(s) sans référence automatique
+              </p>
+              <p>
+                Lancez l’attribution serveur pour générer immédiatement leurs références uniques au format <span className="font-mono">XXX-001-STATUT</span> (sans modifier les numéros existants).
+              </p>
+            </div>
+          </div>
+          {canWrite && (
+            <button
+              type="button"
+              onClick={handleAssignMissingReferences}
+              disabled={busyKey === 'assign_missing_refs'}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-[#1B4332] text-[#F8F6F0] hover:bg-[#143326] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${busyKey === 'assign_missing_refs' ? 'animate-spin' : ''}`} />
+              {busyKey === 'assign_missing_refs' ? 'Attribution…' : 'Attribuer les références manquantes'}
+            </button>
+          )}
         </div>
       )}
 

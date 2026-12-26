@@ -474,6 +474,7 @@ export interface EventFinanceSummary {
 
 export interface FinanceWorkspaceBundle {
   migrationPending: boolean;
+  contributorReferencesPending?: boolean;
   settings: FinanceSettings;
   members: FinanceMemberRef[];
   externalContributors: FinanceExternalContributor[];

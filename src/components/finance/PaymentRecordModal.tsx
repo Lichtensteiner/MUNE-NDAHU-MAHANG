@@ -354,6 +354,7 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
       let resolvedExternalId: string | null = null;
       let resolvedLabel = '';
       let createdExtCode: string | null = null;
+      let createdRefLabel: string | null = null;
 
       if (payerType === 'registered_member') {
         resolvedMemberId = memberId || null;
@@ -373,10 +374,15 @@ export const PaymentRecordModal: React.FC<PaymentRecordModalProps> = ({
         });
         resolvedExternalId = created.id;
         createdExtCode = created.contributorReference || created.contributorCode;
+        createdRefLabel = created.contributorReference || null;
         resolvedLabel = `${newFirstName.trim()} ${newLastName.trim()}`.trim();
       }
 
-      const extTag = createdExtCode ? ` (fiche externe ${createdExtCode} créée)` : '';
+      const extTag = createdExtCode
+        ? createdRefLabel
+          ? ` (référence automatique ${createdRefLabel})`
+          : ` (fiche externe ${createdExtCode} créée — référence automatique en attente de migration SQL)`
+        : '';
 
       if (operationType === 'dues') {
         const result = await recordDuesPayment({

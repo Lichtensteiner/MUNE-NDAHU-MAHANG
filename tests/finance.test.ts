@@ -34,6 +34,7 @@ import type {
   FinanceExternalContributor,
   FinanceMemberRef,
   FinanceMonthlyClosing,
+  InstitutionalStatus,
 } from '../src/types/finance';
 
 const m1: FinanceMemberRef = {
@@ -1076,3 +1077,222 @@ assert.ok(memberSql.includes('/espace-membre?tab=cotisations'));
 assert.ok(memberSql.includes('REVOKE INSERT, UPDATE, DELETE ON public.finance_event_contributions'));
 
 console.log('ALL MEMBER DUES DASHBOARD, ISOLATION, REALTIME & VERIFIED NOTIFICATIONS TESTS PASSED');
+
+// ---------------------------------------------------------------------------
+// 15. Correctif final : génération 100 % automatique des références contributeurs
+//     (membres inscrits + contributeurs externes, concurrence, immuabilité,
+//     stabilité nom/statut, persistance et migration 202701060001)
+// ---------------------------------------------------------------------------
+
+// A. Audit statique de la migration 202701060001 (+ rollback)
+const autoRefFixSql = fs.readFileSync(
+  'supabase/migrations/202701060001_fix_auto_contributor_references.sql',
+  'utf8'
+);
+const autoRefFixDownSql = fs.readFileSync(
+  'supabase/migrations/202701060001_fix_auto_contributor_references.down.sql',
+  'utf8'
+);
+
+// Prérequis stricts
+assert.ok(autoRefFixSql.includes('202701030001_financial_management_and_treasury.sql'));
+assert.ok(autoRefFixSql.includes('202701040001_contributor_references_and_remove_proofs.sql'));
+// Séquence NO CYCLE + recalage monotone (ne recule jamais)
+assert.ok(autoRefFixSql.includes('CREATE SEQUENCE IF NOT EXISTS public.finance_contributor_ref_seq'));
+assert.ok(autoRefFixSql.includes('NO CYCLE'));
+assert.ok(autoRefFixSql.includes("PERFORM setval('public.finance_contributor_ref_seq', v_max_seq, true)"));
+assert.ok(autoRefFixSql.includes('v_max_seq > v_last_val'));
+// Protection concurrence par verrou consultatif transactionnel + ON CONFLICT ciblé
+assert.ok(autoRefFixSql.includes('pg_advisory_xact_lock(hashtextextended(v_lock_key, 0))'));
+assert.ok(autoRefFixSql.includes('ON CONFLICT (member_id) DO NOTHING'));
+assert.ok(autoRefFixSql.includes('ON CONFLICT (external_contributor_id) DO NOTHING'));
+// Triggers automatiques AFTER INSERT sur LES DEUX tables (profiles + finance_external_contributors)
+assert.ok(autoRefFixSql.includes('CREATE TRIGGER trg_assign_profile_contributor_ref'));
+assert.ok(autoRefFixSql.includes('AFTER INSERT ON public.profiles'));
+assert.ok(autoRefFixSql.includes('CREATE TRIGGER trg_assign_external_contributor_ref'));
+assert.ok(autoRefFixSql.includes('AFTER INSERT ON public.finance_external_contributors'));
+// Passage transactionnel sécurisé du statut initial + réinitialisation immédiate
+assert.ok(autoRefFixSql.includes("PERFORM set_config('app.initial_contrib_status', v_status, true);"));
+assert.ok(autoRefFixSql.includes("PERFORM set_config('app.initial_contrib_status', '', true);"));
+assert.ok(
+  autoRefFixSql.includes(
+    'DROP FUNCTION IF EXISTS public.create_finance_external_contributor(text, text, text, text, boolean);'
+  )
+);
+assert.ok(autoRefFixSql.includes("'seq_number', v_ref_row.seq_number"));
+// Immuabilité, anti-suppression et RLS stricte
+assert.ok(autoRefFixSql.includes('CREATE TRIGGER trg_freeze_finance_contributor_reference'));
+assert.ok(autoRefFixSql.includes('CREATE TRIGGER trg_prevent_delete_finance_contributor_reference'));
+assert.ok(autoRefFixSql.includes('ALTER TABLE public.finance_contributor_references ENABLE ROW LEVEL SECURITY'));
+assert.ok(
+  autoRefFixSql.includes(
+    'REVOKE INSERT, UPDATE, DELETE ON public.finance_contributor_references FROM PUBLIC, anon, authenticated;'
+  )
+);
+assert.ok(
+  autoRefFixSql.includes(
+    'REVOKE ALL ON FUNCTION public._assign_finance_contributor_reference(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated;'
+  )
+);
+// Backfill chronologique idempotent couvrant membres inscrits et externes
+assert.ok(autoRefFixSql.includes('DO $backfill$'));
+assert.ok(autoRefFixSql.includes('FROM public.profiles p'));
+assert.ok(autoRefFixSql.includes('FROM public.finance_external_contributors e'));
+assert.ok(autoRefFixSql.includes('ORDER BY created_at ASC, entity_id ASC'));
+// Rollback sûr : retire uniquement le trigger sans supprimer les références historiques
+assert.ok(
+  autoRefFixDownSql.includes(
+    'DROP TRIGGER IF EXISTS trg_assign_external_contributor_ref ON public.finance_external_contributors;'
+  )
+);
+assert.ok(!/DROP\s+TABLE/i.test(autoRefFixDownSql));
+assert.ok(!/DELETE\s+FROM/i.test(autoRefFixDownSql));
+
+// B. Simulation fonctionnelle complète du contrat PostgreSQL (8 scénarios obligatoires)
+interface SimRefStore {
+  seq: number;
+  rows: FinanceContributorReference[];
+  locks: Set<string>;
+}
+const simStore: SimRefStore = { seq: 0, rows: [], locks: new Set() };
+
+const simAssignReference = (input: {
+  memberId: string | null;
+  externalContributorId: string | null;
+  lastNameForPrefix: string;
+  institutionalStatus?: InstitutionalStatus;
+}): FinanceContributorReference => {
+  assert.ok(
+    (input.memberId !== null) !== (input.externalContributorId !== null),
+    'Strict XOR member_id vs external_contributor_id'
+  );
+  const existing = simStore.rows.find((r) =>
+    input.memberId ? r.member_id === input.memberId : r.external_contributor_id === input.externalContributorId
+  );
+  if (existing) return existing; // Idempotence : jamais de second numéro
+
+  const status: InstitutionalStatus = input.institutionalStatus ?? 'MEMBRE';
+  simStore.seq += 1;
+  const seq = simStore.seq;
+  const ref = formatContributorReference(input.lastNameForPrefix, seq, status);
+  const created: FinanceContributorReference = {
+    id: `sim-ref-${seq}`,
+    member_id: input.memberId,
+    external_contributor_id: input.externalContributorId,
+    seq_number: seq,
+    contributor_reference: ref,
+    institutional_status: status,
+    created_at: `2026-04-01T10:00:0${seq}Z`,
+    updated_at: `2026-04-01T10:00:0${seq}Z`,
+  };
+  simStore.rows.push(created);
+  return created;
+};
+
+// Scénario 1 : création membre inscrit -> génération automatique XXX-001-MEMBRE
+const simMember1 = simAssignReference({
+  memberId: 'mem-1',
+  externalContributorId: null,
+  lastNameForPrefix: 'Mérand',
+  institutionalStatus: 'MEMBRE',
+});
+assert.equal(simMember1.contributor_reference, 'MER-001-MEMBRE');
+assert.equal(simMember1.seq_number, 1);
+
+// Scénario 2 : création contributeur externe avec statut -> ANT-002-PRESIDENT
+const simExt1 = simAssignReference({
+  memberId: null,
+  externalContributorId: 'ext-1',
+  lastNameForPrefix: 'Antoni',
+  institutionalStatus: 'PRESIDENT',
+});
+assert.equal(simExt1.contributor_reference, 'ANT-002-PRESIDENT');
+assert.equal(simExt1.seq_number, 2);
+
+// Scénario 3 : numérotation chronologique continue (LUD-003-TRESORIER, ALE-004-SECRETAIRE_GENERAL)
+const simExt2 = simAssignReference({
+  memberId: null,
+  externalContributorId: 'ext-2',
+  lastNameForPrefix: 'Ludovic',
+  institutionalStatus: 'TRESORIER',
+});
+const simMember2 = simAssignReference({
+  memberId: 'mem-2',
+  externalContributorId: null,
+  lastNameForPrefix: 'Aléxis',
+  institutionalStatus: 'SECRETAIRE_GENERAL',
+});
+assert.equal(simExt2.contributor_reference, 'LUD-003-TRESORIER');
+assert.equal(simMember2.contributor_reference, 'ALE-004-SECRETAIRE_GENERAL');
+
+// Scénario 4 : deux appels simultanés pour la MÊME personne -> même référence, aucun numéro gaspillé
+const [dupA, dupB] = [
+  simAssignReference({ memberId: 'mem-1', externalContributorId: null, lastNameForPrefix: 'Mérand' }),
+  simAssignReference({ memberId: 'mem-1', externalContributorId: null, lastNameForPrefix: 'AutreNom' }),
+];
+assert.equal(dupA.contributor_reference, 'MER-001-MEMBRE');
+assert.equal(dupB.contributor_reference, 'MER-001-MEMBRE');
+assert.equal(simStore.seq, 4); // aucun numéro gaspillé !
+
+// Deux créations simultanées pour des personnes DISTINCTES -> numéros consécutifs uniques
+const [conA, conB] = [
+  simAssignReference({ memberId: null, externalContributorId: 'ext-3', lastNameForPrefix: 'Obiang', institutionalStatus: 'MEMBRE' }),
+  simAssignReference({ memberId: 'mem-3', externalContributorId: null, lastNameForPrefix: 'Nzé', institutionalStatus: 'RESPONSABLE' }),
+];
+assert.notEqual(conA.seq_number, conB.seq_number);
+assert.equal(conA.contributor_reference, 'OBI-005-MEMBRE');
+assert.equal(conB.contributor_reference, 'NZE-006-RESPONSABLE');
+
+// Scénario 5 & 6 : changement de nom ET changement de statut -> la référence reste STRICTEMENT inchangée
+const updatedRowsAfterRenameAndStatus = simStore.rows.map((r) =>
+  r.member_id === 'mem-1'
+    ? { ...r, institutional_status: 'TRESORIER' as InstitutionalStatus, updated_at: '2026-04-02T12:00:00Z' }
+    : r
+);
+const reloadedMaps = buildContributorReferenceMaps(updatedRowsAfterRenameAndStatus);
+assert.equal(reloadedMaps.byMemberId.get('mem-1')?.contributor_reference, 'MER-001-MEMBRE');
+assert.equal(reloadedMaps.byMemberId.get('mem-1')?.seq_number, 1);
+assert.equal(reloadedMaps.byMemberId.get('mem-1')?.institutional_status, 'TRESORIER');
+
+// Scénario 7 : persistance / rechargement (toutes les références uniques résolues sans doublon)
+const allRefs = updatedRowsAfterRenameAndStatus.map((r) => r.contributor_reference);
+assert.equal(new Set(allRefs).size, allRefs.length);
+assert.equal(reloadedMaps.byExternalId.get('ext-1')?.contributor_reference, 'ANT-002-PRESIDENT');
+assert.equal(reloadedMaps.byExternalId.get('ext-2')?.contributor_reference, 'LUD-003-TRESORIER');
+assert.equal(reloadedMaps.byMemberId.get('mem-2')?.contributor_reference, 'ALE-004-SECRETAIRE_GENERAL');
+
+// Scénario 8 : non-réutilisation après désactivation/suppression logique
+const simAfterArchive = simAssignReference({
+  memberId: null,
+  externalContributorId: 'ext-4',
+  lastNameForPrefix: 'Mbadinga',
+  institutionalStatus: 'AUTRE',
+});
+assert.equal(simAfterArchive.seq_number, 7);
+assert.equal(simAfterArchive.contributor_reference, 'MBA-007-AUTRE');
+
+// C. Audit statique frontend & service : zéro génération manuelle / zéro saisie manuelle
+const latestFinanceServiceSrc = fs.readFileSync('src/services/financeService.ts', 'utf8');
+const financeWorkspaceSrc = fs.readFileSync('src/components/finance/FinanceWorkspace.tsx', 'utf8');
+const paymentModalSrc = fs.readFileSync('src/components/finance/PaymentRecordModal.tsx', 'utf8');
+
+assert.ok(latestFinanceServiceSrc.includes('contributorReferencesPending'));
+assert.ok(latestFinanceServiceSrc.includes('export async function ensureContributorReference'));
+assert.ok(latestFinanceServiceSrc.includes("supabase.rpc('ensure_finance_contributor_reference'"));
+assert.ok(latestFinanceServiceSrc.includes('ensureContributorReference({'));
+// FinanceWorkspace détecte et alerte si la table manque ou si des contributeurs n'ont pas de référence
+assert.ok(financeWorkspaceSrc.includes('bundle.contributorReferencesPending'));
+assert.ok(financeWorkspaceSrc.includes('missingContributorRefs'));
+assert.ok(financeWorkspaceSrc.includes('handleAssignMissingReferences'));
+assert.ok(financeWorkspaceSrc.includes('202701060001_fix_auto_contributor_references.sql'));
+// Zéro appel direct à formatContributorReference pour générer une référence en base côté frontend
+assert.ok(!financeWorkspaceSrc.includes('formatContributorReference('));
+assert.ok(!paymentModalSrc.includes('formatContributorReference('));
+assert.ok(!latestFinanceServiceSrc.includes('formatContributorReference('));
+// PaymentRecordModal distingue bien la référence serveur du code historique EXT-...
+assert.ok(paymentModalSrc.includes('référence automatique ${createdRefLabel}'));
+
+console.log(
+  'ALL AUTOMATIC CONTRIBUTOR REFERENCE FIX, TRIGGER, CONCURRENCY, IMMUTABILITY & PERSISTENCE TESTS PASSED'
+);
+

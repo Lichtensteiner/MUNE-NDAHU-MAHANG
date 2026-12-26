@@ -58,6 +58,7 @@ export function translateFinanceError(err: unknown): string {
 
 const EMPTY_BUNDLE: FinanceWorkspaceBundle = {
   migrationPending: true,
+  contributorReferencesPending: false,
   settings: DEFAULT_FINANCE_SETTINGS,
   members: [],
   externalContributors: [],
@@ -171,12 +172,14 @@ export async function fetchFinanceWorkspaceBundle(): Promise<FinanceWorkspaceBun
     ? []
     : ((extContribRes.data ?? []) as FinanceExternalContributor[]);
 
+  const contributorReferencesPending = Boolean(contribRefsRes.error);
   const contributorReferences = contribRefsRes.error
     ? []
     : ((contribRefsRes.data ?? []) as FinanceContributorReference[]);
 
   return {
     migrationPending: false,
+    contributorReferencesPending,
     settings: (settingsRes.data as FinanceSettings | null) ?? DEFAULT_FINANCE_SETTINGS,
     members,
     externalContributors,
@@ -322,7 +325,50 @@ export async function fetchMyMemberFinanceData(_requestedUserId?: string): Promi
 }
 
 /**
+ * Demande au serveur PostgreSQL d'attribuer (de manière atomique, idempotente et
+ * immuable) la référence unique d'un membre inscrit ou d'un contributeur externe
+ * qui n'en possède pas encore. Aucune génération côté frontend.
+ */
+export async function ensureContributorReference(input: {
+  memberId?: string | null;
+  externalContributorId?: string | null;
+  institutionalStatus?: InstitutionalStatus;
+}): Promise<{
+  id: string;
+  contributorReference: string;
+  institutionalStatus: InstitutionalStatus;
+  seqNumber?: number;
+}> {
+  if (!supabase) throw new Error('Supabase non configuré.');
+  if (
+    (!input.memberId && !input.externalContributorId) ||
+    (input.memberId && input.externalContributorId)
+  ) {
+    throw new Error('Spécifiez exactement un membre inscrit ou un contributeur externe.');
+  }
+  const { data, error } = await supabase.rpc('ensure_finance_contributor_reference', {
+    _member_id: input.memberId ?? null,
+    _external_contributor_id: input.externalContributorId ?? null,
+    _institutional_status: input.institutionalStatus ?? 'MEMBRE',
+  });
+  if (error) throw new Error(translateFinanceError(error));
+  const payload = (data ?? {}) as {
+    id: string;
+    contributor_reference: string;
+    institutional_status: InstitutionalStatus;
+    seq_number?: number;
+  };
+  return {
+    id: payload.id,
+    contributorReference: payload.contributor_reference,
+    institutionalStatus: payload.institutional_status,
+    seqNumber: payload.seq_number,
+  };
+}
+
+/**
  * Crée un contributeur externe (sans compte Supabase Auth ni rôle) via RPC auditée.
+ * La référence unique est générée exclusivement côté PostgreSQL (trigger / RPC).
  */
 export async function createExternalContributor(input: {
   lastName: string;
@@ -331,15 +377,22 @@ export async function createExternalContributor(input: {
   notes?: string;
   confirmDistinct?: boolean;
   institutionalStatus?: InstitutionalStatus;
-}): Promise<{ id: string; contributorCode: string; contributorReference?: string; institutionalStatus?: InstitutionalStatus }> {
+}): Promise<{
+  id: string;
+  contributorCode: string;
+  contributorReference?: string;
+  institutionalStatus?: InstitutionalStatus;
+  seqNumber?: number;
+}> {
   if (!supabase) throw new Error('Supabase non configuré.');
+  const targetStatus = input.institutionalStatus ?? 'MEMBRE';
   const { data, error } = await supabase.rpc('create_finance_external_contributor', {
     _last_name: input.lastName.trim(),
     _first_name: input.firstName.trim(),
     _phone: input.phone?.trim() || null,
     _notes: input.notes?.trim() || null,
     _confirm_distinct: Boolean(input.confirmDistinct),
-    _institutional_status: input.institutionalStatus ?? 'MEMBRE',
+    _institutional_status: targetStatus,
   });
   if (error) throw new Error(translateFinanceError(error));
   const payload = (data ?? {}) as {
@@ -347,12 +400,35 @@ export async function createExternalContributor(input: {
     contributor_code: string;
     contributor_reference?: string;
     institutional_status?: InstitutionalStatus;
+    seq_number?: number;
   };
+
+  let contributorReference = payload.contributor_reference;
+  let institutionalStatus = payload.institutional_status;
+  let seqNumber = payload.seq_number;
+
+  // Filet de sécurité serveur uniquement : si la RPC distante n'a pas renvoyé la référence
+  // (ex. ancienne version en cours de migration), déclencher ensure_finance_contributor_reference.
+  if (!contributorReference && payload.id) {
+    try {
+      const ensured = await ensureContributorReference({
+        externalContributorId: payload.id,
+        institutionalStatus: targetStatus,
+      });
+      contributorReference = ensured.contributorReference;
+      institutionalStatus = ensured.institutionalStatus;
+      seqNumber = ensured.seqNumber;
+    } catch {
+      // Ne jamais inventer de référence côté client si la migration SQL n'est pas encore exécutée.
+    }
+  }
+
   return {
     id: payload.id,
     contributorCode: payload.contributor_code,
-    contributorReference: payload.contributor_reference,
-    institutionalStatus: payload.institutional_status,
+    contributorReference,
+    institutionalStatus,
+    seqNumber,
   };
 }
 
