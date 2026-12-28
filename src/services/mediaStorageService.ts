@@ -5,6 +5,7 @@ import {
   buildOrganizedMediaPath,
   inferMediaKindFromMime,
   validateBrowserFileForUpload,
+  validatePublicationImageFile,
 } from '../utils/fileValidation';
 import { richTextToPlainText, sanitizeRichTextHtml } from '../utils/richText';
 import type {
@@ -348,6 +349,140 @@ export async function uploadMediaFileToStorage(params: {
 }
 
 /**
+ * Téléverse une image de publication (JPG, JPEG, PNG, WEBP, max 10 Mo)
+ * dans le bucket public-media existant sous le dossier publications/
+ * avec vraie progression XHR (%) et annulation réelle.
+ */
+export async function uploadPublicationImageToStorage(params: {
+  file: File;
+  onProgress?: (progress: UploadProgressInfo) => void;
+  abortSignal?: AbortSignal;
+}): Promise<{
+  bucket: typeof PUBLIC_MEDIA_BUCKET;
+  storagePath: string;
+  publicUrl: string;
+  mimeType: string;
+  sizeBytes: number;
+  originalFilename: string;
+}> {
+  if (!supabase) {
+    throw new Error('Client Supabase non initialisé.');
+  }
+  if (!ENV_CONFIG.supabaseUrl || !ENV_CONFIG.supabaseAnonKey) {
+    throw new Error('Configuration Supabase publique manquante.');
+  }
+
+  const validation = await validatePublicationImageFile(params.file);
+  if (!validation.ok) {
+    throw new Error(validation.reason);
+  }
+
+  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+  if (sessionErr || !accessToken) {
+    throw new Error('Session authentifiée requise pour téléverser une image.');
+  }
+
+  const storagePath = buildOrganizedMediaPath(
+    'publications',
+    params.file.name,
+    validation.safeExtension
+  );
+  const encodedPath = storagePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  const uploadUrl = `${ENV_CONFIG.supabaseUrl}/storage/v1/object/${PUBLIC_MEDIA_BUCKET}/${encodedPath}`;
+
+  await new Promise<void>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+
+    const handleAbort = () => {
+      xhr.abort();
+    };
+
+    if (params.abortSignal) {
+      if (params.abortSignal.aborted) {
+        reject(new DOMException('Téléversement annulé.', 'AbortError'));
+        return;
+      }
+      params.abortSignal.addEventListener('abort', handleAbort, { once: true });
+    }
+
+    const cleanup = () => {
+      if (params.abortSignal) {
+        params.abortSignal.removeEventListener('abort', handleAbort);
+      }
+    };
+
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable && params.onProgress) {
+        params.onProgress({
+          loaded: event.loaded,
+          total: event.total,
+          percent: Math.min(100, Math.round((event.loaded / event.total) * 100)),
+        });
+      }
+    });
+
+    xhr.addEventListener('load', () => {
+      cleanup();
+      if (xhr.status >= 200 && xhr.status < 300) {
+        params.onProgress?.({ loaded: params.file.size, total: params.file.size, percent: 100 });
+        resolve();
+        return;
+      }
+      let detail = `Échec du téléversement Storage (HTTP ${xhr.status}).`;
+      try {
+        const parsed = JSON.parse(xhr.responseText) as { message?: string; error?: string };
+        if (parsed.message || parsed.error) {
+          detail = parsed.message || parsed.error || detail;
+        }
+      } catch {
+        // Garde le message HTTP générique
+      }
+      if (xhr.status === 403 || detail.toLowerCase().includes('policy')) {
+        detail =
+          'Accès au stockage refusé : vérifiez que votre compte dispose des droits d’édition.';
+      }
+      reject(new Error(detail));
+    });
+
+    xhr.addEventListener('error', () => {
+      cleanup();
+      reject(new Error('Erreur réseau pendant le téléversement de l’image.'));
+    });
+
+    xhr.addEventListener('abort', () => {
+      cleanup();
+      reject(new DOMException('Téléversement annulé par l’utilisateur.', 'AbortError'));
+    });
+
+    xhr.open('POST', uploadUrl, true);
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+    xhr.setRequestHeader('apikey', ENV_CONFIG.supabaseAnonKey);
+    xhr.setRequestHeader('Content-Type', validation.resolvedMimeType);
+    xhr.setRequestHeader('x-upsert', 'false');
+    xhr.setRequestHeader('Cache-Control', '3600');
+    xhr.send(params.file);
+  });
+
+  const { data: pub } = supabase.storage.from(PUBLIC_MEDIA_BUCKET).getPublicUrl(storagePath);
+  if (!pub?.publicUrl) {
+    throw new Error('Impossible de générer l’URL publique de l’image téléversée.');
+  }
+
+  return {
+    bucket: PUBLIC_MEDIA_BUCKET,
+    storagePath,
+    publicUrl: pub.publicUrl,
+    mimeType: validation.resolvedMimeType,
+    sizeBytes: params.file.size,
+    originalFilename: params.file.name.slice(0, 260),
+  };
+}
+
+/**
  * Fonction pure : ne retourne que les chemins Storage candidats qui ne sont
  * référencés par aucune autre publication encore présente dans media_items.
  */
@@ -373,9 +508,10 @@ export function computeUnreferencedPaths(
   return result;
 }
 
-async function filterUnreferencedStoragePaths(
+export async function filterUnreferencedStoragePaths(
   candidatePaths: string[],
-  excludeIds: string[]
+  excludeIds: string[],
+  options?: { excludeContentIds?: string[] }
 ): Promise<{ safeToRemove: string[]; skippedCount: number; checkFailed: boolean }> {
   const uniqueCandidates = computeUnreferencedPaths(candidatePaths, []);
   if (uniqueCandidates.length === 0) {
@@ -385,17 +521,22 @@ async function filterUnreferencedStoragePaths(
     return { safeToRemove: [], skippedCount: uniqueCandidates.length, checkFailed: true };
   }
 
-  const { data, error } = await supabase
-    .from('media_items')
-    .select('id, storage_path, thumbnail_storage_path');
+  const [mediaRes, contentsRes] = await Promise.all([
+    supabase.from('media_items').select('id, storage_path, thumbnail_storage_path'),
+    supabase.from('site_contents').select('id, image_storage_path'),
+  ]);
 
-  if (error) {
+  if (mediaRes.error) {
+    return { safeToRemove: [], skippedCount: uniqueCandidates.length, checkFailed: true };
+  }
+  if (contentsRes.error && !isMissingColumnOrFunctionError(contentsRes.error)) {
     return { safeToRemove: [], skippedCount: uniqueCandidates.length, checkFailed: true };
   }
 
   const excludeSet = new Set(excludeIds);
+  const excludeContentSet = new Set(options?.excludeContentIds ?? []);
   const stillReferenced = new Set<string>();
-  for (const row of (data ?? []) as Array<{
+  for (const row of (mediaRes.data ?? []) as Array<{
     id: string;
     storage_path?: string | null;
     thumbnail_storage_path?: string | null;
@@ -403,6 +544,15 @@ async function filterUnreferencedStoragePaths(
     if (excludeSet.has(row.id)) continue;
     if (row.storage_path) stillReferenced.add(row.storage_path);
     if (row.thumbnail_storage_path) stillReferenced.add(row.thumbnail_storage_path);
+  }
+  if (!contentsRes.error) {
+    for (const row of (contentsRes.data ?? []) as Array<{
+      id: string;
+      image_storage_path?: string | null;
+    }>) {
+      if (excludeContentSet.has(row.id)) continue;
+      if (row.image_storage_path) stillReferenced.add(row.image_storage_path);
+    }
   }
 
   const safeToRemove = computeUnreferencedPaths(uniqueCandidates, stillReferenced);

@@ -235,6 +235,17 @@ export const contentInputSchema = z.object({
   subtitle: z.string().trim().max(300).optional().nullable(),
   body: z.string().trim().min(10, 'Contenu trop court.').max(8000, 'Contenu trop long.'),
   image_url: z.union([z.literal(''), safeMediaOrLocalUrlSchema]).optional().nullable(),
+  image_storage_path: z
+    .string()
+    .trim()
+    .max(500, 'Chemin de stockage trop long.')
+    .refine(
+      (val) => !val || (!val.includes('..') && !val.startsWith('/') && !val.startsWith('\\')),
+      'Chemin de stockage invalide.'
+    )
+    .optional()
+    .nullable(),
+  show_on_home: z.boolean().optional(),
   status: z.enum(['draft', 'pending_validation', 'validated', 'scheduled', 'published']),
   display_order: z.number().int().min(-1000).max(10000).optional(),
 });

@@ -30,6 +30,7 @@ import { useSiteConfig } from '../contexts/SiteConfigContext';
 import { normalizeLanguageCode } from '../i18n/config';
 import {
   fetchHomeFeaturedMedia,
+  fetchHomePublications,
   fetchPublishedContents,
   fetchPublishedEvents,
   fetchPublishedMedia,
@@ -45,6 +46,11 @@ import {
   fetchPublishedTranslations,
   resolveTranslatedFields,
 } from '../services/translationService';
+import { AnnouncementsTicker } from '../components/public/AnnouncementsTicker';
+import {
+  HomePublicationsSection,
+  PublicationDetailModal,
+} from '../components/public/HomePublicationsSection';
 import { CommunityReviewsSection } from '../components/community/CommunityReviewsSection';
 import { PostCommentsSection } from '../components/community/PostCommentsSection';
 import { PostReactionBar } from '../components/community/PostReactionBar';
@@ -130,6 +136,8 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     publishedAt?: string;
   } | null>(null);
   const [selectedHomePublication, setSelectedHomePublication] = useState<MediaItem | null>(null);
+  const [homePublications, setHomePublications] = useState<SiteContentItem[]>([]);
+  const [selectedSiteContent, setSelectedSiteContent] = useState<SiteContentItem | null>(null);
   const [mediaEngagement, setMediaEngagement] = useState<Record<string, PostEngagementCounts>>({});
   const [contentEngagement, setContentEngagement] = useState<Record<string, PostEngagementCounts>>({});
   const [expandedCommentsId, setExpandedCommentsId] = useState<string | null>(null);
@@ -179,13 +187,24 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       faq: 'faq',
     };
     const cat = categoryMap[page];
-    if (cat) {
-      fetchPublishedContents(cat).then((rows) => {
-        if (active) setDynamicContents(rows);
-      });
-    } else {
-      setDynamicContents([]);
-    }
+    const refreshContentsForPage = () => {
+      if (cat) {
+        void fetchPublishedContents(cat).then((rows) => {
+          if (active) setDynamicContents(rows);
+        });
+      } else {
+        setDynamicContents([]);
+      }
+      if (page === 'accueil') {
+        void fetchHomePublications().then((rows) => {
+          if (active) setHomePublications(rows);
+        });
+      } else {
+        setHomePublications([]);
+      }
+    };
+
+    refreshContentsForPage();
 
     if (page === 'evenements' || page === 'calendrier') {
       fetchPublishedEvents().then((rows) => {
@@ -227,11 +246,47 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
       setDynamicMedia([]);
     }
 
+    let contentSyncTimer: number | null = null;
+    const scheduleContentSync = () => {
+      if (contentSyncTimer !== null) window.clearTimeout(contentSyncTimer);
+      contentSyncTimer = window.setTimeout(() => {
+        refreshContentsForPage();
+      }, 250);
+    };
+
+    let contentChannel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
+    if (supabase && (page === 'accueil' || cat)) {
+      contentChannel = supabase
+        .channel(`public-site-contents-sync-${page}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'site_contents' },
+          scheduleContentSync
+        )
+        .subscribe();
+    }
+
+    const handleVisibilityOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        scheduleContentSync();
+      }
+    };
+    if (page === 'accueil' || cat) {
+      document.addEventListener('visibilitychange', handleVisibilityOrOnline);
+      window.addEventListener('online', handleVisibilityOrOnline);
+    }
+
     return () => {
       active = false;
+      if (contentSyncTimer !== null) window.clearTimeout(contentSyncTimer);
       if (mediaChannel && supabase) {
         void supabase.removeChannel(mediaChannel);
       }
+      if (contentChannel && supabase) {
+        void supabase.removeChannel(contentChannel);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
+      window.removeEventListener('online', handleVisibilityOrOnline);
     };
   }, [loadPublishedMediaForPage, page]);
 
@@ -277,18 +332,20 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
   }, [dynamicMedia]);
 
   const refreshContentEngagement = useCallback(async () => {
-    if (page !== 'publications' && page !== 'actualites') {
-      setContentEngagement({});
-      return;
-    }
-    const ids = dynamicContents.map((c) => c.id).filter(isValidCommunityUuid);
+    const sourceItems =
+      page === 'accueil'
+        ? homePublications
+        : page === 'publications' || page === 'actualites'
+        ? dynamicContents
+        : [];
+    const ids = sourceItems.map((c) => c.id).filter(isValidCommunityUuid);
     if (ids.length === 0) {
       setContentEngagement({});
       return;
     }
     const res = await fetchPostEngagementCounts('site_content', ids);
     setContentEngagement(res.map);
-  }, [dynamicContents, page]);
+  }, [dynamicContents, homePublications, page]);
 
   useEffect(() => {
     void refreshMediaEngagement();
@@ -312,14 +369,20 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
     const channel = supabase
       .channel(`public-engagement-${page}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'post_likes' }, () => {
-        if (page === 'publications' || page === 'actualites') {
+        if (page === 'accueil') {
+          void refreshMediaEngagement();
+          void refreshContentEngagement();
+        } else if (page === 'publications' || page === 'actualites') {
           void refreshContentEngagement();
         } else {
           void refreshMediaEngagement();
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'post_comments' }, () => {
-        if (page === 'publications' || page === 'actualites') {
+        if (page === 'accueil') {
+          void refreshMediaEngagement();
+          void refreshContentEngagement();
+        } else if (page === 'publications' || page === 'actualites') {
           void refreshContentEngagement();
         } else {
           void refreshMediaEngagement();
@@ -544,6 +607,12 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
           </div>
         </section>
 
+        {/* Bandeau défilant d'annonces & publications récentes (source unique : site_contents) */}
+        <AnnouncementsTicker
+          items={homePublications}
+          onSelect={(item) => setSelectedSiteContent(item)}
+        />
+
         {/* Corps éditorial de la page d'accueil */}
         <div className="max-w-7xl mx-auto px-4 sm:px-8 py-14 space-y-16">
           {/* 4 cartes de découverte avec images dédiées et zoom doux au survol */}
@@ -735,6 +804,20 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
               </div>
             </div>
           </ScrollReveal>
+
+          {/* Section automatique : Publications & Actualités récentes (site_contents) */}
+          {homePublications.length > 0 && (
+            <ScrollReveal>
+              <HomePublicationsSection
+                items={homePublications}
+                engagement={contentEngagement}
+                onEngagementChange={(targetId, next) =>
+                  setContentEngagement((prev) => ({ ...prev, [targetId]: next }))
+                }
+                onSelect={(item) => setSelectedSiteContent(item)}
+              />
+            </ScrollReveal>
+          )}
 
           {/* Section dynamique : Publications & Médias mis en avant sur l'accueil */}
           {featuredPublications.length > 0 && (
@@ -955,6 +1038,17 @@ export const PublicPageShell: React.FC<PublicPageShellProps> = ({ page }) => {
             </motion.div>
           )}
         </AnimatePresence>
+
+        {/* Modale de lecture complète d'une publication site_contents (accueil & bandeau) */}
+        <PublicationDetailModal
+          item={selectedSiteContent}
+          onClose={() => setSelectedSiteContent(null)}
+          engagement={contentEngagement}
+          onEngagementChange={(targetId, next) =>
+            setContentEngagement((prev) => ({ ...prev, [targetId]: next }))
+          }
+          onCommentCountChange={handleContentCommentCountChange}
+        />
       </div>
     );
   }

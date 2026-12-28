@@ -67,6 +67,7 @@ import { CommunityNotificationsPanel } from '../components/admin/CommunityNotifi
 import { LoginNotificationsPanel } from '../components/admin/LoginNotificationsPanel';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
 import { PatientRequestsAdminPanel } from '../components/admin/PatientRequestsAdminPanel';
+import { PublicationImageUploader } from '../components/admin/PublicationImageUploader';
 import { TranslationsManagerSection } from '../components/admin/TranslationsManagerSection';
 import { UserDeletionModal } from '../components/admin/UserDeletionModal';
 import { FinanceWorkspace } from '../components/finance/FinanceWorkspace';
@@ -94,6 +95,7 @@ import {
   revokeUserRole,
   saveSiteContent,
   saveTempleEvent,
+  toggleSiteContentHomeVisibility,
   toggleSiteFeature,
   updateMemberAccountStatus,
   type AdminWorkspaceData,
@@ -436,6 +438,11 @@ export const AdminDashboardPage: React.FC = () => {
   const [contentSubtitle, setContentSubtitle] = useState('');
   const [contentBody, setContentBody] = useState('');
   const [contentImageUrl, setContentImageUrl] = useState('');
+  const [contentImageStoragePath, setContentImageStoragePath] = useState<string | null>(null);
+  const [contentSavedStoragePath, setContentSavedStoragePath] = useState<string | null>(null);
+  const [contentExistingPublishedAt, setContentExistingPublishedAt] = useState<string | null>(null);
+  const [contentShowOnHome, setContentShowOnHome] = useState(true);
+  const [contentImageUploading, setContentImageUploading] = useState(false);
   const [contentStatus, setContentStatus] = useState<EditorialValidationStatus>('published');
   const [contentOrder, setContentOrder] = useState('0');
   const [savingContent, setSavingContent] = useState(false);
@@ -867,6 +874,10 @@ export const AdminDashboardPage: React.FC = () => {
     setContentSubtitle('');
     setContentBody('');
     setContentImageUrl('');
+    setContentImageStoragePath(null);
+    setContentSavedStoragePath(null);
+    setContentExistingPublishedAt(null);
+    setContentShowOnHome(defaultCategory !== 'page_section' && defaultCategory !== 'service');
     setContentStatus('published');
     setContentOrder('0');
   };
@@ -878,6 +889,10 @@ export const AdminDashboardPage: React.FC = () => {
     setContentSubtitle(item.subtitle ?? '');
     setContentBody(item.body);
     setContentImageUrl(item.image_url ?? '');
+    setContentImageStoragePath(item.image_storage_path ?? null);
+    setContentSavedStoragePath(item.image_storage_path ?? null);
+    setContentExistingPublishedAt(item.published_at ?? null);
+    setContentShowOnHome(item.show_on_home !== false);
     setContentStatus(item.status);
     setContentOrder(String(item.display_order));
     setFeedback(null);
@@ -885,9 +900,17 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleSaveContent = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (contentImageUploading) {
+      setFeedback({
+        type: 'err',
+        text: 'Veuillez patienter jusqu’à la fin du téléversement de l’image.',
+      });
+      return;
+    }
     setFeedback(null);
     setSavingContent(true);
     try {
+      const wasEditing = Boolean(editingContentId);
       await saveSiteContent(
         user.id,
         {
@@ -895,19 +918,28 @@ export const AdminDashboardPage: React.FC = () => {
           title: contentTitle,
           subtitle: contentSubtitle,
           body: contentBody,
-          image_url: contentImageUrl,
+          image_url: contentImageUrl || null,
+          image_storage_path: contentImageStoragePath,
+          show_on_home:
+            contentCategory === 'page_section' || contentCategory === 'service'
+              ? false
+              : contentShowOnHome,
           status: contentStatus,
           display_order: Number(contentOrder) || 0,
         },
-        editingContentId ?? undefined
+        editingContentId ?? undefined,
+        {
+          existingPublishedAt: contentExistingPublishedAt,
+          previousStoragePath: contentSavedStoragePath,
+        }
       );
       resetContentForm(activeSection === 'site_sections' ? 'page_section' : 'news');
       await loadWorkspace(true);
       setFeedback({
         type: 'ok',
-        text: editingContentId
-          ? 'Contenu mis à jour avec succès.'
-          : 'Nouveau contenu créé avec succès.',
+        text: wasEditing
+          ? 'Publication mise à jour avec succès.'
+          : 'Nouvelle publication enregistrée avec succès.',
       });
     } catch (err) {
       setFeedback({
@@ -919,13 +951,38 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleDeleteContent = async (id: string) => {
+  const handleToggleContentHome = async (item: SiteContentItem) => {
     setFeedback(null);
-    setBusyKey(id);
+    setBusyKey(`home-${item.id}`);
+    const nextValue = item.show_on_home === false;
     try {
-      await deleteSiteContent(user.id, id);
+      await toggleSiteContentHomeVisibility(user.id, item, nextValue);
+      await loadWorkspace(true);
+      setFeedback({
+        type: 'ok',
+        text: nextValue
+          ? 'Publication affichée sur la page d’accueil.'
+          : 'Publication masquée de la page d’accueil.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Mise à jour impossible.',
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteContent = async (item: SiteContentItem) => {
+    setFeedback(null);
+    setBusyKey(item.id);
+    try {
+      await deleteSiteContent(user.id, item.id, {
+        storagePath: item.image_storage_path ?? null,
+      });
       setConfirmDeleteId(null);
-      if (editingContentId === id) {
+      if (editingContentId === item.id) {
         resetContentForm(activeSection === 'site_sections' ? 'page_section' : 'news');
       }
       await loadWorkspace(true);
@@ -1824,22 +1881,22 @@ export const AdminDashboardPage: React.FC = () => {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div className="sm:col-span-2">
-              <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Image (https:// ou /assets/…, optionnel)
-              </label>
-              <input
-                type="text"
-                value={contentImageUrl}
-                onChange={(e) => setContentImageUrl(e.target.value)}
-                placeholder="https://…"
-                className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
-              />
-            </div>
+          <PublicationImageUploader
+            value={{ imageUrl: contentImageUrl, storagePath: contentImageStoragePath }}
+            onChange={(next) => {
+              setContentImageUrl(next.imageUrl);
+              setContentImageStoragePath(next.storagePath);
+            }}
+            savedStoragePath={contentSavedStoragePath}
+            onUploadingChange={setContentImageUploading}
+            disabled={savingContent || workspace.cmsMigrationPending}
+            variant="admin"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs items-end">
             <div>
               <label className="block font-medium text-[#5C4033] dark:text-[#D5CFC2] mb-1">
-                Ordre
+                Ordre d’affichage
               </label>
               <input
                 type="number"
@@ -1848,15 +1905,31 @@ export const AdminDashboardPage: React.FC = () => {
                 className="w-full px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] dark:text-[#F8F6F0]"
               />
             </div>
+
+            {contentCategory !== 'page_section' && contentCategory !== 'service' && (
+              <label className="flex items-center gap-2.5 px-3 py-2 border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md bg-[#F8F6F0] dark:bg-[#101410] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={contentShowOnHome}
+                  onChange={(e) => setContentShowOnHome(e.target.checked)}
+                  className="rounded border-[#DFDAD0] text-[#1B4332] focus:ring-[#1B4332]"
+                />
+                <span className="text-[#111411] dark:text-[#F8F6F0] font-medium">
+                  Afficher sur la page d’accueil
+                </span>
+              </label>
+            )}
           </div>
 
           <button
             type="submit"
-            disabled={savingContent || workspace.cmsMigrationPending}
+            disabled={savingContent || contentImageUploading || workspace.cmsMigrationPending}
             className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-medium bg-[#1B4332] text-[#F8F6F0] rounded-md hover:bg-[#143326] transition-colors cursor-pointer disabled:opacity-50"
           >
             {editingContentId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-            {savingContent
+            {contentImageUploading
+              ? 'Téléversement de l’image…'
+              : savingContent
               ? 'Enregistrement…'
               : editingContentId
               ? 'Enregistrer les modifications'
@@ -1889,63 +1962,98 @@ export const AdminDashboardPage: React.FC = () => {
             <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2]">{emptyText}</p>
           ) : (
             <div className="divide-y divide-[#EFECE4] dark:divide-[#2C3F33]">
-              {visibleItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
-                      {CATEGORY_LABELS[item.category]} · {STATUS_LABELS[item.status]} · Ordre{' '}
-                      {item.display_order}
-                    </p>
-                    <p className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0]">
-                      {item.title}
-                    </p>
-                    <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] line-clamp-2">
-                      {item.body}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => startEditContent(item)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      Modifier
-                    </button>
-                    {confirmDeleteId === item.id ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={busyKey === item.id}
-                          onClick={() => void handleDeleteContent(item.id)}
-                          className="px-2.5 py-1.5 text-xs bg-[#8B261D] text-[#FFFFFF] rounded-md cursor-pointer"
-                        >
-                          Confirmer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="px-2 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md cursor-pointer"
-                        >
-                          Non
-                        </button>
+              {visibleItems.map((item) => {
+                const isPublicationItem =
+                  item.category !== 'page_section' && item.category !== 'service';
+                const isShownOnHome = item.show_on_home !== false;
+                return (
+                  <div
+                    key={item.id}
+                    className="py-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      {item.image_url && (
+                        <div className="w-16 h-12 rounded-md overflow-hidden bg-[#111411] shrink-0 border border-[#DFDAD0] dark:border-[#2C3F33]">
+                          <img
+                            src={item.image_url}
+                            alt={item.title}
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="space-y-1 min-w-0">
+                        <p className="text-[11px] text-[#78655A] dark:text-[#A8A095] tabular-nums">
+                          {CATEGORY_LABELS[item.category]} · {STATUS_LABELS[item.status]} · Ordre{' '}
+                          {item.display_order}
+                          {isPublicationItem && (
+                            <> · {isShownOnHome ? 'Visible accueil' : 'Masqué accueil'}</>
+                          )}
+                        </p>
+                        <p className="text-sm font-semibold text-[#111411] dark:text-[#F8F6F0]">
+                          {item.title}
+                        </p>
+                        <p className="text-xs text-[#5C4033] dark:text-[#D5CFC2] line-clamp-2">
+                          {item.body}
+                        </p>
                       </div>
-                    ) : (
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {isPublicationItem && (
+                        <button
+                          type="button"
+                          disabled={busyKey === `home-${item.id}`}
+                          onClick={() => void handleToggleContentHome(item)}
+                          className={`px-2.5 py-1.5 text-xs border rounded-md cursor-pointer transition-colors disabled:opacity-50 ${
+                            isShownOnHome
+                              ? 'border-[#1B4332]/40 text-[#1B4332] dark:text-[#A68438] dark:border-[#A68438]/40 hover:bg-[#1B4332]/5'
+                              : 'border-[#DFDAD0] dark:border-[#2C3F33] text-[#78655A] dark:text-[#A8A095] hover:bg-[#EFECE4] dark:hover:bg-[#1E251F]'
+                          }`}
+                        >
+                          {isShownOnHome ? 'Accueil : Oui' : 'Accueil : Non'}
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => setConfirmDeleteId(item.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                        onClick={() => startEditContent(item)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Supprimer
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Modifier
                       </button>
-                    )}
+                      {confirmDeleteId === item.id ? (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={busyKey === item.id}
+                            onClick={() => void handleDeleteContent(item)}
+                            className="px-2.5 py-1.5 text-xs bg-[#8B261D] text-[#FFFFFF] rounded-md cursor-pointer"
+                          >
+                            Confirmer
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1.5 text-xs border border-[#DFDAD0] dark:border-[#2C3F33] rounded-md cursor-pointer"
+                          >
+                            Non
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(item.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-[#8B261D]/30 text-[#8B261D] dark:text-[#FCA5A5] rounded-md hover:bg-[#EFECE4] dark:hover:bg-[#1E251F] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Supprimer
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

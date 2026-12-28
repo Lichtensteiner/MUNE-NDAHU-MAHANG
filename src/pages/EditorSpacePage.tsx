@@ -15,6 +15,7 @@ import {
   User,
 } from 'lucide-react';
 import { MediaManagerSection } from '../components/admin/MediaManagerSection';
+import { PublicationImageUploader } from '../components/admin/PublicationImageUploader';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
 import { SpaceSwitcher } from '../components/rbac/SpaceSwitcher';
@@ -93,6 +94,11 @@ export const EditorSpacePage: React.FC = () => {
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [body, setBody] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [imageStoragePath, setImageStoragePath] = useState<string | null>(null);
+  const [savedStoragePath, setSavedStoragePath] = useState<string | null>(null);
+  const [existingPublishedAt, setExistingPublishedAt] = useState<string | null>(null);
+  const [imageUploading, setImageUploading] = useState(false);
   const [status, setStatus] = useState<EditorialValidationStatus>('pending_validation');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -167,18 +173,41 @@ export const EditorSpacePage: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (imageUploading) {
+      setFeedback({
+        tone: 'error',
+        text: 'Veuillez patienter jusqu’à la fin du téléversement de l’image.',
+      });
+      return;
+    }
     setFeedback(null);
     setSaving(true);
     try {
       await saveSiteContent(
         user.id,
-        { category, title, subtitle, body, status },
-        editingId ?? undefined
+        {
+          category,
+          title,
+          subtitle,
+          body,
+          image_url: imageUrl || null,
+          image_storage_path: imageStoragePath,
+          status,
+        },
+        editingId ?? undefined,
+        {
+          existingPublishedAt,
+          previousStoragePath: savedStoragePath,
+        }
       );
       setEditingId(null);
       setTitle('');
       setSubtitle('');
       setBody('');
+      setImageUrl('');
+      setImageStoragePath(null);
+      setSavedStoragePath(null);
+      setExistingPublishedAt(null);
       await load();
       setFeedback({
         tone: 'success',
@@ -254,6 +283,10 @@ export const EditorSpacePage: React.FC = () => {
               setTitle('');
               setSubtitle('');
               setBody('');
+              setImageUrl('');
+              setImageStoragePath(null);
+              setSavedStoragePath(null);
+              setExistingPublishedAt(null);
               setTab('contents');
             }}
             className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-[#087E8B] text-[#FFFFFF] hover:bg-[#06636E] transition-colors cursor-pointer whitespace-nowrap"
@@ -477,6 +510,17 @@ export const EditorSpacePage: React.FC = () => {
                   className="w-full px-3.5 py-2.5 border border-[var(--ws-border)] rounded-lg bg-[var(--ws-bg)] text-[var(--ws-text)] focus:outline-none focus:border-[#087E8B]"
                 />
               </div>
+              <PublicationImageUploader
+                value={{ imageUrl, storagePath: imageStoragePath }}
+                onChange={(next) => {
+                  setImageUrl(next.imageUrl);
+                  setImageStoragePath(next.storagePath);
+                }}
+                savedStoragePath={savedStoragePath}
+                onUploadingChange={setImageUploading}
+                disabled={saving}
+                variant="workspace"
+              />
               <div className="flex gap-2">
                 {editingId && (
                   <button
@@ -486,6 +530,10 @@ export const EditorSpacePage: React.FC = () => {
                       setTitle('');
                       setSubtitle('');
                       setBody('');
+                      setImageUrl('');
+                      setImageStoragePath(null);
+                      setSavedStoragePath(null);
+                      setExistingPublishedAt(null);
                     }}
                     className="px-4 py-2.5 border border-[var(--ws-border)] rounded-lg text-[var(--ws-text)] hover:bg-[var(--ws-surface-muted)] cursor-pointer"
                   >
@@ -494,11 +542,15 @@ export const EditorSpacePage: React.FC = () => {
                 )}
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || imageUploading}
                   className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 bg-[#087E8B] text-[#FFFFFF] rounded-lg font-medium hover:bg-[#06636E] transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {editingId ? <Save className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                  {saving ? 'Enregistrement…' : 'Enregistrer'}
+                  {imageUploading
+                    ? 'Téléversement de l’image…'
+                    : saving
+                    ? 'Enregistrement…'
+                    : 'Enregistrer'}
                 </button>
               </div>
             </form>
@@ -546,13 +598,26 @@ export const EditorSpacePage: React.FC = () => {
                     const st = STATUS_LABELS[item.status] ?? { label: item.status, tone: 'neutral' as const };
                     return (
                       <div key={item.id} className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ws-text-subtle)]">
-                            <span>{CATEGORY_LABELS[item.category]}</span>
-                            <span aria-hidden="true">·</span>
-                            <WorkspaceStatusText tone={st.tone} label={st.label} />
+                        <div className="flex items-start gap-3 min-w-0">
+                          {item.image_url && (
+                            <div className="w-14 h-10 rounded-md overflow-hidden bg-[#111411] shrink-0 border border-[var(--ws-border)]">
+                              <img
+                                src={item.image_url}
+                                alt={item.title}
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                          )}
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--ws-text-subtle)]">
+                              <span>{CATEGORY_LABELS[item.category]}</span>
+                              <span aria-hidden="true">·</span>
+                              <WorkspaceStatusText tone={st.tone} label={st.label} />
+                            </div>
+                            <p className="font-semibold text-sm text-[var(--ws-text)]">{item.title}</p>
                           </div>
-                          <p className="font-semibold text-sm text-[var(--ws-text)]">{item.title}</p>
                         </div>
                         <button
                           type="button"
@@ -562,6 +627,10 @@ export const EditorSpacePage: React.FC = () => {
                             setTitle(item.title);
                             setSubtitle(item.subtitle ?? '');
                             setBody(item.body);
+                            setImageUrl(item.image_url ?? '');
+                            setImageStoragePath(item.image_storage_path ?? null);
+                            setSavedStoragePath(item.image_storage_path ?? null);
+                            setExistingPublishedAt(item.published_at ?? null);
                             setStatus(item.status === 'published' ? 'pending_validation' : item.status);
                           }}
                           className="px-3 py-1.5 border border-[var(--ws-border)] rounded-lg text-[var(--ws-text)] hover:bg-[var(--ws-surface-muted)] cursor-pointer shrink-0"

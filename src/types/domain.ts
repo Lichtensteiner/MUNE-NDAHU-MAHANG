@@ -181,6 +181,8 @@ export interface SiteContentItem {
   subtitle: string | null;
   body: string;
   image_url: string | null;
+  image_storage_path?: string | null;
+  show_on_home?: boolean;
   status: EditorialValidationStatus;
   display_order: number;
   created_by: string | null;

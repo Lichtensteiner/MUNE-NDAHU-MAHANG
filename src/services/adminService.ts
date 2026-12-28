@@ -1,5 +1,6 @@
 import { isProtectedDirectionRole, normalizeAppRole, normalizeRoleList } from '../config/permissions';
 import { sanitizeMediaOrLocalUrl } from './cmsPublicService';
+import { filterUnreferencedStoragePaths, removeStorageFiles } from './mediaStorageService';
 import { logSafeActivity, sanitizeTextField } from './memberService';
 import { supabase } from './supabaseClient';
 import {
@@ -121,7 +122,7 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
     supabase
       .from('site_contents')
       .select(
-        'id, slug, category, title, subtitle, body, image_url, status, display_order, created_by, updated_by, published_at, created_at, updated_at'
+        'id, slug, category, title, subtitle, body, image_url, image_storage_path, show_on_home, status, display_order, created_by, updated_by, published_at, created_at, updated_at'
       )
       .order('display_order', { ascending: true })
       .order('updated_at', { ascending: false }),
@@ -169,6 +170,18 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
     profilesData = (fallbackProfiles.data ?? []) as MemberProfile[];
   }
 
+  let effectiveContentsRes = contentsRes;
+  if (contentsRes.error && isMissingColumnError(contentsRes.error)) {
+    const fallbackContents = await supabase
+      .from('site_contents')
+      .select(
+        'id, slug, category, title, subtitle, body, image_url, status, display_order, created_by, updated_by, published_at, created_at, updated_at'
+      )
+      .order('display_order', { ascending: true })
+      .order('updated_at', { ascending: false });
+    effectiveContentsRes = fallbackContents as typeof contentsRes;
+  }
+
   let settingsError = settingsExtendedRes.error;
   let extendedSettingsReady = !settingsError;
   let settingsRows = (settingsExtendedRes.data ?? []) as SiteSetting[];
@@ -197,7 +210,7 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
   }
 
   const cmsMissing =
-    isMissingCmsTableError(contentsRes.error) ||
+    isMissingCmsTableError(effectiveContentsRes.error) ||
     isMissingCmsTableError(eventsRes.error) ||
     isMissingCmsTableError(mediaRes.error) ||
     isMissingCmsTableError(featuresRes.error) ||
@@ -225,7 +238,7 @@ export async function fetchAdminWorkspace(): Promise<AdminWorkspaceData> {
   });
 
   return {
-    contents: cmsMissing ? [] : ((contentsRes.data ?? []) as SiteContentItem[]),
+    contents: cmsMissing ? [] : ((effectiveContentsRes.data ?? []) as SiteContentItem[]),
     events: cmsMissing ? [] : ((eventsRes.data ?? []) as TempleEvent[]),
     media: cmsMissing ? [] : ((mediaRes.data ?? []) as MediaItem[]),
     features: cmsMissing ? [] : ((featuresRes.data ?? []) as SiteFeatureFlag[]),
@@ -252,7 +265,9 @@ export async function fetchEditorWorkspace(): Promise<{
   const [contentsRes, eventsRes, mediaRes] = await Promise.all([
     supabase
       .from('site_contents')
-      .select('id, slug, category, title, subtitle, body, image_url, status, display_order, created_by, updated_by, published_at, created_at, updated_at')
+      .select(
+        'id, slug, category, title, subtitle, body, image_url, image_storage_path, show_on_home, status, display_order, created_by, updated_by, published_at, created_at, updated_at'
+      )
       .order('display_order', { ascending: true })
       .order('created_at', { ascending: false }),
     supabase
@@ -266,13 +281,25 @@ export async function fetchEditorWorkspace(): Promise<{
       .order('created_at', { ascending: false }),
   ]);
 
+  let effectiveContentsRes = contentsRes;
+  if (contentsRes.error && isMissingColumnError(contentsRes.error)) {
+    const fallbackContents = await supabase
+      .from('site_contents')
+      .select(
+        'id, slug, category, title, subtitle, body, image_url, status, display_order, created_by, updated_by, published_at, created_at, updated_at'
+      )
+      .order('display_order', { ascending: true })
+      .order('created_at', { ascending: false });
+    effectiveContentsRes = fallbackContents as typeof contentsRes;
+  }
+
   const cmsMissing =
-    isMissingCmsTableError(contentsRes.error) ||
+    isMissingCmsTableError(effectiveContentsRes.error) ||
     isMissingCmsTableError(eventsRes.error) ||
     isMissingCmsTableError(mediaRes.error);
 
   return {
-    contents: cmsMissing ? [] : ((contentsRes.data ?? []) as SiteContentItem[]),
+    contents: cmsMissing ? [] : ((effectiveContentsRes.data ?? []) as SiteContentItem[]),
     events: cmsMissing ? [] : ((eventsRes.data ?? []) as TempleEvent[]),
     media: cmsMissing ? [] : ((mediaRes.data ?? []) as MediaItem[]),
     cmsMigrationPending: cmsMissing,
@@ -285,14 +312,22 @@ export interface ContentFormInput {
   subtitle?: string | null;
   body: string;
   image_url?: string | null;
+  image_storage_path?: string | null;
+  show_on_home?: boolean;
   status: EditorialValidationStatus;
   display_order?: number;
+}
+
+export interface SaveSiteContentOptions {
+  existingPublishedAt?: string | null;
+  previousStoragePath?: string | null;
 }
 
 export async function saveSiteContent(
   adminId: string,
   input: ContentFormInput,
-  existingId?: string
+  existingId?: string,
+  options?: SaveSiteContentOptions
 ): Promise<SiteContentItem> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
 
@@ -302,6 +337,8 @@ export async function saveSiteContent(
     subtitle: input.subtitle ?? null,
     body: input.body,
     image_url: input.image_url ?? '',
+    image_storage_path: input.image_storage_path ?? null,
+    show_on_home: typeof input.show_on_home === 'boolean' ? input.show_on_home : undefined,
     status: input.status,
     display_order: Number.isFinite(input.display_order) ? Math.trunc(Number(input.display_order)) : 0,
   });
@@ -316,8 +353,13 @@ export async function saveSiteContent(
   if (parsed.data.image_url && !safeImageUrl) {
     throw new Error('L’URL de l’image doit commencer par https:// ou /assets/.');
   }
+  const safeStoragePath = safeImageUrl ? parsed.data.image_storage_path ?? null : null;
+  const publishedAt =
+    parsed.data.status === 'published'
+      ? options?.existingPublishedAt ?? new Date().toISOString()
+      : null;
 
-  const payload = {
+  const legacyPayload = {
     category: parsed.data.category,
     title,
     subtitle,
@@ -326,41 +368,122 @@ export async function saveSiteContent(
     status: parsed.data.status,
     display_order: parsed.data.display_order ?? 0,
     updated_by: adminId,
-    published_at: parsed.data.status === 'published' ? new Date().toISOString() : null,
+    published_at: publishedAt,
   };
 
-  if (existingId) {
-    const { data, error } = await supabase
+  const extendedPayload = {
+    ...legacyPayload,
+    image_storage_path: safeStoragePath,
+    show_on_home:
+      typeof parsed.data.show_on_home === 'boolean'
+        ? parsed.data.show_on_home
+        : parsed.data.category !== 'page_section' && parsed.data.category !== 'service',
+  };
+
+  const runWrite = async (payload: Record<string, unknown>) => {
+    if (existingId) {
+      return supabase!
+        .from('site_contents')
+        .update(payload)
+        .eq('id', existingId)
+        .select()
+        .single();
+    }
+    const slug = `${slugifyTitle(title)}-${Date.now().toString(36).slice(-4)}`;
+    return supabase!
       .from('site_contents')
-      .update(payload)
-      .eq('id', existingId)
+      .insert({
+        ...payload,
+        slug,
+        created_by: adminId,
+      })
       .select()
       .single();
-    if (error) throw new Error(error.message);
-    await logSafeActivity(adminId, 'admin_content_updated', `Contenu modifié : ${title}`);
-    return data as SiteContentItem;
+  };
+
+  let writeRes = await runWrite(extendedPayload);
+  if (writeRes.error && isMissingColumnError(writeRes.error)) {
+    writeRes = await runWrite(legacyPayload);
+  }
+  if (writeRes.error || !writeRes.data) {
+    throw new Error(writeRes.error?.message || 'Erreur lors de l’enregistrement du contenu.');
   }
 
-  const slug = `${slugifyTitle(title)}-${Date.now().toString(36).slice(-4)}`;
+  // Si l'image a été remplacée ou retirée, nettoyer l'ancien fichier Storage
+  // uniquement après succès SQL et s'il n'est plus référencé ailleurs.
+  const prevPath = options?.previousStoragePath?.trim() || null;
+  if (existingId && prevPath && prevPath !== safeStoragePath) {
+    try {
+      const check = await filterUnreferencedStoragePaths([prevPath], [], {
+        excludeContentIds: [existingId],
+      });
+      if (!check.checkFailed && check.safeToRemove.length > 0) {
+        await removeStorageFiles(check.safeToRemove);
+      }
+    } catch {
+      // Le nettoyage best-effort ne doit jamais bloquer la sauvegarde (ex. rôle éditeur)
+    }
+  }
+
+  await logSafeActivity(
+    adminId,
+    existingId ? 'admin_content_updated' : 'admin_content_created',
+    existingId ? `Contenu modifié : ${title}` : `Contenu ajouté : ${title}`
+  );
+  return writeRes.data as SiteContentItem;
+}
+
+export async function toggleSiteContentHomeVisibility(
+  adminId: string,
+  item: SiteContentItem,
+  showOnHome: boolean
+): Promise<SiteContentItem> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
   const { data, error } = await supabase
     .from('site_contents')
-    .insert({
-      ...payload,
-      slug,
-      created_by: adminId,
-    })
+    .update({ show_on_home: showOnHome, updated_by: adminId })
+    .eq('id', item.id)
     .select()
     .single();
-
-  if (error) throw new Error(error.message);
-  await logSafeActivity(adminId, 'admin_content_created', `Contenu ajouté : ${title}`);
+  if (error) {
+    if (isMissingColumnError(error)) {
+      throw new Error(
+        'Exécutez la migration SQL 202701080001 dans Supabase pour activer le contrôle d’affichage sur la page d’accueil.'
+      );
+    }
+    throw new Error(error.message);
+  }
+  await logSafeActivity(
+    adminId,
+    'admin_content_home_visibility_updated',
+    `${showOnHome ? 'Affiché' : 'Masqué'} sur la page d’accueil : ${item.title}`
+  );
   return data as SiteContentItem;
 }
 
-export async function deleteSiteContent(adminId: string, contentId: string): Promise<void> {
+export async function deleteSiteContent(
+  adminId: string,
+  contentId: string,
+  options?: { storagePath?: string | null }
+): Promise<void> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
   const { error } = await supabase.from('site_contents').delete().eq('id', contentId);
   if (error) throw new Error(error.message);
+
+  const storagePath = options?.storagePath?.trim() || null;
+  if (storagePath) {
+    try {
+      const check = await filterUnreferencedStoragePaths([storagePath], [], {
+        excludeContentIds: [contentId],
+      });
+      if (!check.checkFailed && check.safeToRemove.length > 0) {
+        await removeStorageFiles(check.safeToRemove);
+      }
+    } catch {
+      // Ne bloque pas la suppression SQL si le fichier Storage est déjà retiré ou restreint
+    }
+  }
+
   await logSafeActivity(adminId, 'admin_content_deleted', `Contenu supprimé (${contentId}).`);
 }
 

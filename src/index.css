@@ -344,12 +344,43 @@
   --ws-sidebar-border: #2A313B;
 }
 
+@keyframes citrag-ticker-scroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.citrag-ticker-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: citrag-ticker-scroll var(--ticker-duration, 38s) linear infinite;
+}
+
+.citrag-ticker-viewport:hover .citrag-ticker-track,
+.citrag-ticker-viewport:focus-within .citrag-ticker-track,
+.citrag-ticker-track[data-paused="true"] {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .citrag-ticker-track {
+    animation: none !important;
+    transform: none !important;
+  }
+
+  .citrag-ticker-viewport {
+    overflow-x: auto !important;
   }
 }
 

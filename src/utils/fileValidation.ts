@@ -283,3 +283,77 @@ export async function validateBrowserFileForUpload(
   if (!result.ok) return result;
   return { ok: true, safeExtension: result.extension, resolvedMimeType };
 }
+
+export const PUBLICATION_IMAGE_ALLOWED_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+] as const;
+
+export const PUBLICATION_IMAGE_ALLOWED_EXTENSIONS = [
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+] as const;
+
+export const PUBLICATION_IMAGE_MAX_BYTES = PUBLIC_MEDIA_SIZE_LIMITS_BY_KIND.image; // 10 Mo
+
+export function validatePublicationImageMetadata(params: {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  headerBytes?: Uint8Array;
+}): { ok: true; extension: string; resolvedMimeType: string } | { ok: false; reason: string } {
+  if (params.fileName.includes('..') || params.fileName.includes('/') || params.fileName.includes('\\')) {
+    return { ok: false, reason: 'Nom de fichier invalide (caractères de chemin interdits).' };
+  }
+  const ext = getExtension(params.fileName);
+  if (
+    FORBIDDEN_EXTENSIONS.has(ext) ||
+    !(PUBLICATION_IMAGE_ALLOWED_EXTENSIONS as readonly string[]).includes(ext)
+  ) {
+    return {
+      ok: false,
+      reason: 'Format non pris en charge. Choisissez une image JPG, JPEG, PNG ou WEBP.',
+    };
+  }
+  const resolvedMimeType = resolveMimeTypeForUpload(params.fileName, params.mimeType);
+  if (!(PUBLICATION_IMAGE_ALLOWED_MIME_TYPES as readonly string[]).includes(resolvedMimeType)) {
+    return {
+      ok: false,
+      reason: 'Type de fichier non autorisé. Seules les images JPG, JPEG, PNG et WEBP sont acceptées.',
+    };
+  }
+  if (!Number.isFinite(params.sizeBytes) || params.sizeBytes <= 0) {
+    return { ok: false, reason: 'Le fichier sélectionné est vide ou invalide.' };
+  }
+  if (params.sizeBytes > PUBLICATION_IMAGE_MAX_BYTES) {
+    return {
+      ok: false,
+      reason: 'Image trop volumineuse (taille maximale : 10 Mo).',
+    };
+  }
+  if (params.headerBytes && !matchesMagicBytes(resolvedMimeType, params.headerBytes)) {
+    return {
+      ok: false,
+      reason: 'Signature binaire incompatible avec une image JPG, PNG ou WEBP valide.',
+    };
+  }
+  return { ok: true, extension: ext, resolvedMimeType };
+}
+
+export async function validatePublicationImageFile(
+  file: File
+): Promise<{ ok: true; safeExtension: string; resolvedMimeType: string } | { ok: false; reason: string }> {
+  const headerBuf = await file.slice(0, 16).arrayBuffer();
+  const result = validatePublicationImageMetadata({
+    fileName: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+    headerBytes: new Uint8Array(headerBuf),
+  });
+  if (!result.ok) return result;
+  return { ok: true, safeExtension: result.extension, resolvedMimeType: result.resolvedMimeType };
+}
+
