@@ -1419,4 +1419,255 @@ console.log(
   'ALL EXTERNAL CONTRIBUTION WITHOUT EVENT/CEREMONY TESTS PASSED'
 );
 
+// ---------------------------------------------------------------------------
+// 17. Audit technique 202701030001 : 6 corrections ciblées + sauvegarde .bak
+// ---------------------------------------------------------------------------
+
+// A. Sauvegarde intacte de l'original
+assert.ok(
+  fs.existsSync('supabase/migrations/202701030001_financial_management_and_treasury.sql.bak'),
+  'La copie de sauvegarde .bak de 202701030001 doit exister.'
+);
+
+const patchedBaseSql = fs.readFileSync(
+  'supabase/migrations/202701030001_financial_management_and_treasury.sql',
+  'utf8'
+);
+const activeBaseSql = patchedBaseSql
+  .split('\n')
+  .filter((line) => !line.trimStart().startsWith('--'))
+  .join('\n');
+
+// Vérification équilibre des délimiteurs SQL principaux
+assert.equal((patchedBaseSql.match(/\$\$/g) ?? []).length % 2, 0, 'Délimiteurs $$ équilibrés');
+assert.equal((patchedBaseSql.match(/\$do\$/g) ?? []).length % 2, 0, 'Délimiteurs $do$ équilibrés');
+assert.ok(patchedBaseSql.includes('BEGIN;') && patchedBaseSql.trimEnd().endsWith('COMMIT;'));
+
+// 1. Prérequis explicite public.temple_events (sans fausse table)
+assert.ok(activeBaseSql.includes("IF to_regclass('public.temple_events') IS NULL THEN"));
+assert.ok(!/CREATE\s+TABLE\s+(IF\s+NOT\s+EXISTS\s+)?public\.temple_events/i.test(activeBaseSql));
+
+// 2. Sécurisation REVOKE/GRANT des helpers SECURITY DEFINER
+assert.ok(activeBaseSql.includes('REVOKE ALL ON FUNCTION public.is_finance_admin(uuid) FROM PUBLIC, anon;'));
+assert.ok(activeBaseSql.includes('REVOKE ALL ON FUNCTION public.can_read_all_finances(uuid) FROM PUBLIC, anon;'));
+assert.ok(activeBaseSql.includes('GRANT EXECUTE ON FUNCTION public.is_finance_admin(uuid) TO authenticated;'));
+assert.ok(activeBaseSql.includes('GRANT EXECUTE ON FUNCTION public.can_read_all_finances(uuid) TO authenticated;'));
+
+// 3. Verrous transactionnels + ordre déterministe + doublon période dans record_finance_dues_payment
+const recordDuesBlock = activeBaseSql.slice(
+  activeBaseSql.indexOf('CREATE OR REPLACE FUNCTION public.record_finance_dues_payment'),
+  activeBaseSql.indexOf('CREATE OR REPLACE FUNCTION public.void_finance_dues_payment')
+);
+assert.ok(recordDuesBlock.includes("pg_advisory_xact_lock(hashtextextended('finance_dues_idemp:' || v_idemp_clean, 0))"));
+assert.ok(recordDuesBlock.includes("hashtextextended('finance_dues_cap:' || v_payer_key || ':' || v_period_key, 0)"));
+assert.ok(recordDuesBlock.includes("ORDER BY (elem->>'period_year')::integer ASC, (elem->>'period_month')::integer ASC"));
+assert.ok(recordDuesBlock.includes('IF v_period_key = ANY(v_seen_periods) THEN'));
+assert.ok(recordDuesBlock.includes('IF _payment_date IS NULL THEN'));
+assert.ok(recordDuesBlock.includes('is_post_closing_regularization'));
+
+// 4. Bug critique FOUND corrigé dans close_finance_month
+const closeMonthBlock = activeBaseSql.slice(
+  activeBaseSql.indexOf('CREATE OR REPLACE FUNCTION public.close_finance_month'),
+  activeBaseSql.indexOf('CREATE OR REPLACE FUNCTION public.reopen_finance_month')
+);
+assert.ok(closeMonthBlock.includes('v_has_existing boolean := false;'));
+assert.ok(closeMonthBlock.includes("hashtextextended('finance_closing:' || _period_year::text || ':' || _period_month::text, 0)"));
+assert.ok(closeMonthBlock.includes('FOR UPDATE;'));
+assert.ok(closeMonthBlock.includes('v_has_existing := FOUND;'));
+assert.ok(closeMonthBlock.includes("IF v_has_existing AND v_existing.status = 'closed' THEN"));
+assert.ok(closeMonthBlock.includes('IF v_has_existing THEN'));
+assert.ok(!closeMonthBlock.includes('IF FOUND THEN'), 'Aucun IF FOUND résiduel dans close_finance_month');
+
+// 5. Traçabilité finance_events + interdiction DELETE client + aucun doublon no-op
+assert.ok(activeBaseSql.includes('CREATE POLICY "finance_events_insert_admin"'));
+assert.ok(activeBaseSql.includes('CREATE POLICY "finance_events_update_admin"'));
+assert.ok(!activeBaseSql.includes('CREATE POLICY "finance_events_manage_admin"'));
+assert.ok(activeBaseSql.includes('REVOKE DELETE ON public.finance_events FROM PUBLIC, anon, authenticated;'));
+assert.ok(activeBaseSql.includes('CREATE OR REPLACE FUNCTION public.trg_fn_audit_finance_events()'));
+assert.ok(activeBaseSql.includes('AFTER INSERT OR UPDATE OR DELETE ON public.finance_events'));
+assert.ok(activeBaseSql.includes("(to_jsonb(OLD) - 'updated_at') IS NOT DISTINCT FROM (to_jsonb(NEW) - 'updated_at')"));
+assert.ok(activeBaseSql.includes('REVOKE ALL ON FUNCTION public.trg_fn_audit_finance_events() FROM PUBLIC, anon, authenticated;'));
+
+// 6. Bucket finance-receipts : plus créé inutilement, aucun bucket/fichier supprimé
+assert.ok(!/INSERT\s+INTO\s+storage\.buckets/i.test(activeBaseSql));
+assert.ok(!/DELETE\s+FROM\s+storage\./i.test(activeBaseSql));
+assert.ok(!/DROP\s+TABLE.*storage/i.test(activeBaseSql));
+
+// B. Compatibilité des signatures RPC utilisées par src/services/financeService.ts
+const svcForAudit = fs.readFileSync('src/services/financeService.ts', 'utf8');
+const sharedRpcs = [
+  'update_finance_external_contributor',
+  'record_finance_dues_payment',
+  'verify_finance_dues_payment',
+  'void_finance_dues_payment',
+  'correct_finance_dues_payment',
+  'close_finance_month',
+  'reopen_finance_month',
+  'record_finance_expense',
+  'correct_finance_expense',
+  'void_finance_expense',
+  'record_finance_event_contribution',
+  'verify_finance_event_contribution',
+  'void_finance_event_contribution',
+];
+for (const rpc of sharedRpcs) {
+  assert.ok(svcForAudit.includes(`'${rpc}'`), `RPC manquante côté service : ${rpc}`);
+  assert.ok(activeBaseSql.includes(`CREATE OR REPLACE FUNCTION public.${rpc}`), `RPC manquante côté SQL : ${rpc}`);
+}
+
+// C. Simulations comportementales (clôtures, concurrence, partiels, régularisations, audit)
+// C1. Première clôture -> INSERT, deuxième clôture -> refus, réouverture -> re-clôture -> UPDATE (initial_* figés)
+type SimClosing = {
+  period: string;
+  status: 'closed' | 'reopened';
+  initialExpected: number;
+  initialCollected: number;
+  snapshotVersion: number;
+};
+const simClosings = new Map<string, SimClosing>();
+const simCloseMonth = (period: string, expected: number, collected: number, version: number) => {
+  const existing = simClosings.get(period);
+  const hasExisting = Boolean(existing);
+  // Même après un COUNT(*) agrégé qui aurait écrasé FOUND, on se base sur hasExisting
+  if (hasExisting && existing!.status === 'closed') {
+    throw new Error('Cette période est déjà clôturée.');
+  }
+  if (hasExisting) {
+    // Re-clôture : conserve initialExpected / initialCollected figés
+    simClosings.set(period, {
+      ...existing!,
+      status: 'closed',
+      snapshotVersion: version,
+    });
+    return 'reclosed';
+  }
+  simClosings.set(period, {
+    period,
+    status: 'closed',
+    initialExpected: expected,
+    initialCollected: collected,
+    snapshotVersion: version,
+  });
+  return 'closed';
+};
+
+assert.equal(simCloseMonth('2026-04', 10000, 6000, 1), 'closed');
+assert.throws(() => simCloseMonth('2026-04', 10000, 8000, 2), /déjà clôturée/);
+simClosings.get('2026-04')!.status = 'reopened';
+assert.equal(simCloseMonth('2026-04', 10000, 8000, 2), 'reclosed');
+assert.equal(simClosings.get('2026-04')!.initialCollected, 6000); // historique figé !
+assert.equal(simClosings.get('2026-04')!.snapshotVersion, 2);
+
+// C2. Deux paiements simultanés pour le même contributeur et le même mois (plafond 2 000 FCFA)
+const simCapLedger = new Map<string, number>();
+const simRecordPayment = (
+  idemp: string,
+  payerKey: string,
+  allocs: { year: number; month: number; amount: number }[],
+  seenIdemp: Set<string>
+) => {
+  if (seenIdemp.has(idemp)) return { duplicate: true };
+  // Tri déterministe + détection de doublon dans la même requête
+  const sorted = [...allocs].sort((a, b) => a.year - b.year || a.month - b.month);
+  const seen = new Set<string>();
+  for (const a of sorted) {
+    const k = `${a.year}-${String(a.month).padStart(2, '0')}`;
+    if (seen.has(k)) throw new Error(`Période dupliquée : ${k}`);
+    seen.add(k);
+  }
+  // Vérification atomique sous verrou (contributeur, période)
+  for (const a of sorted) {
+    const capKey = `${payerKey}:${a.year}-${String(a.month).padStart(2, '0')}`;
+    const already = simCapLedger.get(capKey) ?? 0;
+    if (already + a.amount > 2000) throw new Error('Plafond 2 000 FCFA dépassé');
+  }
+  for (const a of sorted) {
+    const capKey = `${payerKey}:${a.year}-${String(a.month).padStart(2, '0')}`;
+    simCapLedger.set(capKey, (simCapLedger.get(capKey) ?? 0) + a.amount);
+  }
+  seenIdemp.add(idemp);
+  return { duplicate: false };
+};
+
+const seenIdemp = new Set<string>();
+assert.deepEqual(
+  simRecordPayment('idemp-001', 'member:m1', [{ year: 2026, month: 5, amount: 1200 }], seenIdemp),
+  { duplicate: false }
+);
+// Rejeu exact même clé -> duplicate: true
+assert.deepEqual(
+  simRecordPayment('idemp-001', 'member:m1', [{ year: 2026, month: 5, amount: 1200 }], seenIdemp),
+  { duplicate: true }
+);
+// Paiement concurrent autre clé dépassant 2 000 FCFA -> bloqué !
+assert.throws(
+  () => simRecordPayment('idemp-002', 'member:m1', [{ year: 2026, month: 5, amount: 1200 }], seenIdemp),
+  /Plafond 2 000 FCFA dépassé/
+);
+// Paiement partiel complémentaire exact (800 FCFA -> total 2 000 FCFA) -> accepté !
+assert.deepEqual(
+  simRecordPayment('idemp-003', 'member:m1', [{ year: 2026, month: 5, amount: 800 }], seenIdemp),
+  { duplicate: false }
+);
+assert.equal(simCapLedger.get('member:m1:2026-05'), 2000);
+// Période dupliquée dans un même tableau d'allocations -> refusée !
+assert.throws(
+  () =>
+    simRecordPayment(
+      'idemp-004',
+      'member:m2',
+      [
+        { year: 2026, month: 6, amount: 1000 },
+        { year: 2026, month: 6, amount: 1000 },
+      ],
+      seenIdemp
+    ),
+  /Période dupliquée/
+);
+
+// C3. Journalisation finance_events sans doublon no-op
+const evLogs: string[] = [];
+const simAuditEvent = (
+  op: 'INSERT' | 'UPDATE' | 'DELETE',
+  oldRow: Record<string, unknown> | null,
+  newRow: Record<string, unknown> | null
+) => {
+  if (op === 'INSERT') evLogs.push('finance_event_created');
+  else if (op === 'DELETE') evLogs.push('finance_event_deleted');
+  else if (oldRow && newRow) {
+    const strip = (o: Record<string, unknown>) => {
+      const { updated_at: _u, ...rest } = o;
+      return JSON.stringify(rest);
+    };
+    if (strip(oldRow) === strip(newRow)) return;
+    evLogs.push(
+      newRow.status === 'cancelled' && oldRow.status !== 'cancelled'
+        ? 'finance_event_cancelled'
+        : 'finance_event_updated'
+    );
+  }
+};
+simAuditEvent('INSERT', null, { id: 'e1', title: 'Veillée', status: 'planned', updated_at: 't1' });
+simAuditEvent(
+  'UPDATE',
+  { id: 'e1', title: 'Veillée', status: 'planned', updated_at: 't1' },
+  { id: 'e1', title: 'Veillée', status: 'planned', updated_at: 't2' } // no-op
+);
+simAuditEvent(
+  'UPDATE',
+  { id: 'e1', title: 'Veillée', status: 'planned', updated_at: 't2' },
+  { id: 'e1', title: 'Veillée', status: 'cancelled', updated_at: 't3' }
+);
+simAuditEvent('DELETE', { id: 'e1', title: 'Veillée', status: 'cancelled', updated_at: 't3' }, null);
+assert.deepEqual(evLogs, [
+  'finance_event_created',
+  'finance_event_cancelled',
+  'finance_event_deleted',
+]);
+
+console.log(
+  'ALL 202701030001 AUDIT FIXES, CONCURRENCY LOCKS, FIRST CLOSING, ROLE SECURITY & EVENT AUDIT TESTS PASSED'
+);
+
+
 

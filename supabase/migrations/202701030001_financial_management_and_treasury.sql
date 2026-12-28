@@ -29,6 +29,9 @@ BEGIN
   IF to_regclass('public.user_roles') IS NULL THEN
     RAISE EXCEPTION 'Table cœur manquante : public.user_roles.';
   END IF;
+  IF to_regclass('public.temple_events') IS NULL THEN
+    RAISE EXCEPTION 'Table cœur manquante : public.temple_events (exécutez d’abord 202612170003_admin_cms_and_features.sql).';
+  END IF;
 END
 $do$;
 
@@ -64,6 +67,12 @@ AS $$
       AND ur.role IN ('administrator', 'spiritual_responsible')
   );
 $$;
+
+-- Restreindre l'exécution des helpers SECURITY DEFINER aux seuls comptes authentifiés
+REVOKE ALL ON FUNCTION public.is_finance_admin(uuid) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.can_read_all_finances(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_finance_admin(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.can_read_all_finances(uuid) TO authenticated;
 
 -- ------------------------------------------------------------------------------
 -- 2. SÉQUENCES DE RÉFÉRENCE MONOTONES (sans recul, sans réutilisation)
@@ -619,6 +628,10 @@ AS $$
 DECLARE
   v_actor uuid := auth.uid();
   v_existing record;
+  v_idemp_clean text;
+  v_payer_key text;
+  v_seen_periods text[] := ARRAY[]::text[];
+  v_period_key text;
   v_dues_amount integer;
   v_deadline_day integer;
   v_receipt text;
@@ -642,10 +655,16 @@ BEGIN
     RAISE EXCEPTION 'Clé d’idempotence invalide.';
   END IF;
 
+  v_idemp_clean := trim(_idempotency_key);
+
+  -- Sérialiser les appels simultanés portant la même clé d'idempotence afin de
+  -- retourner proprement duplicate=true sans gaspiller de numéro de reçu.
+  PERFORM pg_advisory_xact_lock(hashtextextended('finance_dues_idemp:' || v_idemp_clean, 0));
+
   -- Idempotence : évite tout doublon sur double-clic ou erreur réseau
   SELECT * INTO v_existing
   FROM public.finance_dues_payments
-  WHERE idempotency_key = trim(_idempotency_key);
+  WHERE idempotency_key = v_idemp_clean;
 
   IF FOUND THEN
     RETURN jsonb_build_object(
@@ -664,10 +683,16 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM public.profiles WHERE id = _member_id) THEN
       RAISE EXCEPTION 'Membre inscrit introuvable.';
     END IF;
+    v_payer_key := 'member:' || _member_id::text;
   ELSE
     IF NOT EXISTS (SELECT 1 FROM public.finance_external_contributors WHERE id = _external_contributor_id) THEN
       RAISE EXCEPTION 'Contributeur externe introuvable.';
     END IF;
+    v_payer_key := 'external:' || _external_contributor_id::text;
+  END IF;
+
+  IF _payment_date IS NULL THEN
+    RAISE EXCEPTION 'La date du versement est obligatoire.';
   END IF;
 
   IF _total_amount_fcfa IS NULL OR _total_amount_fcfa <= 0 THEN
@@ -689,19 +714,38 @@ BEGIN
   v_dues_amount := COALESCE(v_dues_amount, 2000);
   v_deadline_day := COALESCE(v_deadline_day, 10);
 
-  -- Vérification préalable de la somme et des plafonds mensuels (opérations validées ou en attente)
-  FOR v_alloc IN SELECT * FROM jsonb_array_elements(_allocations)
+  -- Vérification préalable en ordre déterministe (année, mois) :
+  --   1) Interdit toute période dupliquée dans le tableau _allocations.
+  --   2) Pose un verrou transactionnel par (contributeur, année, mois) afin
+  --      d'empêcher deux paiements simultanés de dépasser le plafond de 2 000 FCFA
+  --      et d'éviter tout interblocage (deadlock) sur les paiements multi-mois.
+  FOR v_alloc IN
+    SELECT elem
+    FROM jsonb_array_elements(_allocations) AS elem
+    ORDER BY (elem->>'period_year')::integer ASC, (elem->>'period_month')::integer ASC
   LOOP
     v_year := (v_alloc->>'period_year')::integer;
     v_month := (v_alloc->>'period_month')::integer;
     v_amt := (v_alloc->>'amount_fcfa')::integer;
 
-    IF v_year < 2020 OR v_year > 2100 OR v_month < 1 OR v_month > 12 THEN
+    IF v_year IS NULL OR v_month IS NULL OR v_year < 2020 OR v_year > 2100 OR v_month < 1 OR v_month > 12 THEN
       RAISE EXCEPTION 'Période invalide : %-%', v_year, v_month;
     END IF;
     IF v_amt IS NULL OR v_amt <= 0 THEN
       RAISE EXCEPTION 'Montant réparti invalide pour %-%', v_year, v_month;
     END IF;
+
+    v_period_key := v_year::text || '-' || lpad(v_month::text, 2, '0');
+    IF v_period_key = ANY(v_seen_periods) THEN
+      RAISE EXCEPTION 'La période %/% apparaît plusieurs fois dans les allocations.',
+        lpad(v_month::text, 2, '0'), v_year;
+    END IF;
+    v_seen_periods := array_append(v_seen_periods, v_period_key);
+
+    -- Verrou consultatif transactionnel par (contributeur, période)
+    PERFORM pg_advisory_xact_lock(
+      hashtextextended('finance_dues_cap:' || v_payer_key || ':' || v_period_key, 0)
+    );
 
     SELECT COALESCE(SUM(a.amount_fcfa), 0) INTO v_existing_paid
     FROM public.finance_dues_allocations a
@@ -739,7 +783,7 @@ BEGIN
     status, recorded_by
   )
   VALUES (
-    v_receipt, trim(_idempotency_key), _member_id, _external_contributor_id, _total_amount_fcfa,
+    v_receipt, v_idemp_clean, _member_id, _external_contributor_id, _total_amount_fcfa,
     _payment_date, _payment_method,
     NULLIF(trim(COALESCE(_recipient_number, '')), ''),
     NULLIF(trim(COALESCE(_transaction_reference, '')), ''),
@@ -752,7 +796,10 @@ BEGIN
   )
   RETURNING id INTO v_payment_id;
 
-  FOR v_alloc IN SELECT * FROM jsonb_array_elements(_allocations)
+  FOR v_alloc IN
+    SELECT elem
+    FROM jsonb_array_elements(_allocations) AS elem
+    ORDER BY (elem->>'period_year')::integer ASC, (elem->>'period_month')::integer ASC
   LOOP
     v_year := (v_alloc->>'period_year')::integer;
     v_month := (v_alloc->>'period_month')::integer;
@@ -933,6 +980,7 @@ AS $$
 DECLARE
   v_actor uuid := auth.uid();
   v_existing record;
+  v_has_existing boolean := false;
   v_id uuid;
   v_members_total integer;
   v_paid_count integer := 0;
@@ -961,11 +1009,20 @@ BEGIN
     RAISE EXCEPTION 'La clôture mensuelle est autorisée uniquement après le % du mois concerné.', v_deadline_day;
   END IF;
 
+  -- Verrou transactionnel par période pour empêcher deux clôtures simultanées
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('finance_closing:' || _period_year::text || ':' || _period_month::text, 0)
+  );
+
   SELECT * INTO v_existing
   FROM public.finance_monthly_closings
-  WHERE period_year = _period_year AND period_month = _period_month;
+  WHERE period_year = _period_year AND period_month = _period_month
+  FOR UPDATE;
 
-  IF FOUND AND v_existing.status = 'closed' THEN
+  -- Sauvegarder immédiatement FOUND avant les SELECT agrégés suivants
+  v_has_existing := FOUND;
+
+  IF v_has_existing AND v_existing.status = 'closed' THEN
     RAISE EXCEPTION 'Cette période est déjà clôturée.';
   END IF;
 
@@ -1012,7 +1069,7 @@ BEGIN
   v_expected := v_members_total * v_dues_amount;
   v_remaining := GREATEST(0, v_expected - v_collected);
 
-  IF FOUND THEN
+  IF v_has_existing THEN
     UPDATE public.finance_monthly_closings
     SET status = 'closed',
         closed_by = v_actor,
@@ -1560,17 +1617,79 @@ CREATE POLICY "finance_monthly_closings_select"
   USING (public.can_read_all_finances(auth.uid()));
 REVOKE INSERT, UPDATE, DELETE ON public.finance_monthly_closings FROM PUBLIC, anon, authenticated;
 
--- finance_events (écriture réservée à administrator)
+-- finance_events (lecture admin & responsable spirituel ; création/mise à jour admin uniquement ;
+-- aucune suppression physique côté client afin de préserver l'historique ; audit complet par trigger)
 DROP POLICY IF EXISTS "finance_events_select" ON public.finance_events;
 CREATE POLICY "finance_events_select"
   ON public.finance_events FOR SELECT TO authenticated
   USING (public.can_read_all_finances(auth.uid()));
 
 DROP POLICY IF EXISTS "finance_events_manage_admin" ON public.finance_events;
-CREATE POLICY "finance_events_manage_admin"
-  ON public.finance_events FOR ALL TO authenticated
+DROP POLICY IF EXISTS "finance_events_insert_admin" ON public.finance_events;
+CREATE POLICY "finance_events_insert_admin"
+  ON public.finance_events FOR INSERT TO authenticated
+  WITH CHECK (public.is_finance_admin(auth.uid()));
+
+DROP POLICY IF EXISTS "finance_events_update_admin" ON public.finance_events;
+CREATE POLICY "finance_events_update_admin"
+  ON public.finance_events FOR UPDATE TO authenticated
   USING (public.is_finance_admin(auth.uid()))
   WITH CHECK (public.is_finance_admin(auth.uid()));
+
+REVOKE DELETE ON public.finance_events FROM PUBLIC, anon, authenticated;
+
+-- Trigger de journalisation fiable sur finance_events (INSERT / UPDATE / DELETE)
+-- Sans doublon : aucune RPC ni appel frontend ne journalise déjà cette table, et
+-- les UPDATE sans changement métier (hors updated_at) sont ignorés.
+CREATE OR REPLACE FUNCTION public.trg_fn_audit_finance_events()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor uuid;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    v_actor := COALESCE(auth.uid(), NEW.created_by);
+    PERFORM public._write_finance_audit(
+      v_actor, 'finance_event_created', 'finance_events', NEW.id::text,
+      NULL, to_jsonb(NEW), NULL
+    );
+    RETURN NEW;
+  ELSIF TG_OP = 'UPDATE' THEN
+    IF (to_jsonb(OLD) - 'updated_at') IS NOT DISTINCT FROM (to_jsonb(NEW) - 'updated_at') THEN
+      RETURN NEW;
+    END IF;
+    v_actor := COALESCE(auth.uid(), NEW.updated_by, NEW.created_by);
+    PERFORM public._write_finance_audit(
+      v_actor,
+      CASE WHEN NEW.status = 'cancelled' AND OLD.status <> 'cancelled'
+           THEN 'finance_event_cancelled'
+           ELSE 'finance_event_updated'
+      END,
+      'finance_events', NEW.id::text,
+      to_jsonb(OLD), to_jsonb(NEW), NULL
+    );
+    RETURN NEW;
+  ELSIF TG_OP = 'DELETE' THEN
+    v_actor := COALESCE(auth.uid(), OLD.updated_by, OLD.created_by);
+    PERFORM public._write_finance_audit(
+      v_actor, 'finance_event_deleted', 'finance_events', OLD.id::text,
+      to_jsonb(OLD), NULL, 'Suppression SQL privilégiée journalisée'
+    );
+    RETURN OLD;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.trg_fn_audit_finance_events() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS trg_audit_finance_events ON public.finance_events;
+CREATE TRIGGER trg_audit_finance_events
+  AFTER INSERT OR UPDATE OR DELETE ON public.finance_events
+  FOR EACH ROW EXECUTE FUNCTION public.trg_fn_audit_finance_events();
 
 -- finance_event_contributions
 DROP POLICY IF EXISTS "finance_event_contributions_select" ON public.finance_event_contributions;
@@ -1594,38 +1713,13 @@ CREATE POLICY "finance_audit_logs_select"
 REVOKE INSERT, UPDATE, DELETE ON public.finance_audit_logs FROM PUBLIC, anon, authenticated;
 
 -- ------------------------------------------------------------------------------
--- 16. STORAGE PRIVÉ POUR JUSTIFICATIFS DE DÉPENSES
+-- 16. STORAGE PRIVÉ (JUSTIFICATIFS RETIRÉS DU FRONTEND)
+--     • La fonctionnalité de capture / justificatif a été retirée du frontend :
+--       le bucket privé 'finance-receipts' n'est plus référencé dans src/.
+--     • Par conséquent, cette migration NE CRÉE PLUS ce bucket inutilement et
+--       NE SUPPRIME AUCUN bucket ni fichier déjà existant sur un projet ancien.
+--     • Si un usage de justificatifs était réintroduit ultérieurement, protéger
+--       systématiquement la création par : IF to_regclass('storage.buckets') IS NOT NULL.
 -- ------------------------------------------------------------------------------
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('finance-receipts', 'finance-receipts', false)
-ON CONFLICT (id) DO NOTHING;
-
-DO $do$
-BEGIN
-  IF to_regclass('storage.objects') IS NOT NULL THEN
-    EXECUTE 'DROP POLICY IF EXISTS "finance_receipts_select" ON storage.objects';
-    EXECUTE 'DROP POLICY IF EXISTS "finance_receipts_insert_admin" ON storage.objects';
-    EXECUTE 'DROP POLICY IF EXISTS "finance_receipts_delete_admin" ON storage.objects';
-
-    EXECUTE $pol$
-      CREATE POLICY "finance_receipts_select"
-        ON storage.objects FOR SELECT TO authenticated
-        USING (bucket_id = 'finance-receipts' AND public.can_read_all_finances(auth.uid()));
-    $pol$;
-
-    EXECUTE $pol$
-      CREATE POLICY "finance_receipts_insert_admin"
-        ON storage.objects FOR INSERT TO authenticated
-        WITH CHECK (bucket_id = 'finance-receipts' AND public.is_finance_admin(auth.uid()));
-    $pol$;
-
-    EXECUTE $pol$
-      CREATE POLICY "finance_receipts_delete_admin"
-        ON storage.objects FOR DELETE TO authenticated
-        USING (bucket_id = 'finance-receipts' AND public.is_finance_admin(auth.uid()));
-    $pol$;
-  END IF;
-END
-$do$;
 
 COMMIT;
