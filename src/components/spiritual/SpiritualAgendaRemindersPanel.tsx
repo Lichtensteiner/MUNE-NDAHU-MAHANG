@@ -94,9 +94,23 @@ export const SpiritualAgendaRemindersPanel: React.FC<SpiritualAgendaRemindersPan
     const parts = formatGabonDateParts(item.preferred_date);
     const st = resolveConsultationStatus(item);
     const meta = ONLINE_CONSULTATION_STATUS_META[st];
+    const isWebRtc =
+      item.consultation_mode === 'remote' ||
+      item.consultation_mode === 'video' ||
+      item.consultation_mode === 'audio';
     const canJoin =
-      item.consultation_mode === 'remote' &&
+      isWebRtc &&
       (st === 'confirmed' || st === 'awaiting_consultation' || st === 'in_progress');
+    const modeLabel =
+      item.consultation_mode === 'video'
+        ? 'Visioconférence'
+        : item.consultation_mode === 'audio'
+          ? 'Appel audio'
+          : item.consultation_mode === 'whatsapp'
+            ? 'WhatsApp'
+            : item.consultation_mode === 'remote'
+              ? 'À distance'
+              : 'Présentiel à Ntoum';
     return (
       <div
         key={item.appointment_id}
@@ -110,7 +124,7 @@ export const SpiritualAgendaRemindersPanel: React.FC<SpiritualAgendaRemindersPan
             <span className="text-[#5C4033] dark:text-[#C9C2B2] capitalize">
               {parts.dateLabel}
             </span>
-            <span className={`px-2 py-0.5 rounded-full border text-[10px] font-medium ${meta.badgeClass}`}>
+            <span className={`px-2 py-0.5 rounded-md border text-[10px] font-medium ${meta.badgeClass}`}>
               {meta.label}
             </span>
           </div>
@@ -123,10 +137,9 @@ export const SpiritualAgendaRemindersPanel: React.FC<SpiritualAgendaRemindersPan
             )}
           </p>
           <p className="text-[11px] text-[#78655A]">
-            {item.consultation_mode === 'remote'
-              ? `Visioconférence${item.video_room_code ? ` · Salle ${item.video_room_code}` : ''}`
-              : 'Présentiel à Ntoum'}{' '}
-            · Rappels : {item.reminders_pending_count} programmé(s), {item.reminders_sent_count} envoyé(s)
+            {modeLabel}
+            {isWebRtc && item.video_room_code ? ` · Salle ${item.video_room_code}` : ''}
+            {' · '}Rappels : {item.reminders_pending_count} programmé(s), {item.reminders_sent_count} envoyé(s)
             {item.reminders_cancelled_count > 0
               ? `, ${item.reminders_cancelled_count} annulé(s)`
               : ''}

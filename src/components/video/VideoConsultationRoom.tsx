@@ -41,6 +41,7 @@ type CallPhase =
 interface VideoConsultationRoomProps {
   appointmentId: string;
   currentUserId: string;
+  initialCallMode?: 'video' | 'audio';
   onExit: () => void;
 }
 
@@ -49,14 +50,15 @@ const formatDuration = formatCallDuration;
 export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
   appointmentId,
   currentUserId,
+  initialCallMode = 'video',
   onExit,
 }) => {
   const [phase, setPhase] = useState<CallPhase>('verifying');
   const [errorText, setErrorText] = useState<string | null>(null);
   const [accessInfo, setAccessInfo] = useState<VideoRoomAccessInfo | null>(null);
   const [micEnabled, setMicEnabled] = useState(true);
-  const [camEnabled, setCamEnabled] = useState(true);
-  const [audioOnlyMode, setAudioOnlyMode] = useState(false);
+  const [camEnabled, setCamEnabled] = useState(initialCallMode === 'video');
+  const [audioOnlyMode, setAudioOnlyMode] = useState(initialCallMode === 'audio');
   const [peerPresent, setPeerPresent] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [networkHint, setNetworkHint] = useState<string | null>(null);
@@ -225,26 +227,40 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
         if (!active) return;
         iceServersRef.current = iceConfig.iceServers;
 
-        // 2. Capture média optimisée pour connexions variables (avec repli audio seul)
+        // 2. Capture média optimisée pour connexions variables (audio seul direct ou repli)
         let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia(
-            getMediaStreamConstraints('video')
-          );
-        } catch {
+        if (initialCallMode === 'audio') {
           try {
             stream = await navigator.mediaDevices.getUserMedia(
               getMediaStreamConstraints('audio')
             );
             setAudioOnlyMode(true);
             setCamEnabled(false);
-            setNetworkHint(
-              'Caméra inaccessible : la consultation démarre en mode audio uniquement.'
-            );
           } catch {
             throw new Error(
-              'Autorisez l’accès au microphone et/ou à la caméra dans votre navigateur pour entrer dans la salle.'
+              'Autorisez l’accès au microphone dans votre navigateur pour démarrer l’appel audio.'
             );
+          }
+        } else {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia(
+              getMediaStreamConstraints('video')
+            );
+          } catch {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia(
+                getMediaStreamConstraints('audio')
+              );
+              setAudioOnlyMode(true);
+              setCamEnabled(false);
+              setNetworkHint(
+                'Caméra inaccessible : la consultation démarre en mode audio uniquement.'
+              );
+            } catch {
+              throw new Error(
+                'Autorisez l’accès au microphone et/ou à la caméra dans votre navigateur pour entrer dans la salle.'
+              );
+            }
           }
         }
 
@@ -418,6 +434,26 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
       t.enabled = next;
     });
     setCamEnabled(next);
+  };
+
+  const switchToAudioOnly = () => {
+    const stream = localStreamRef.current;
+    if (stream) {
+      stream.getVideoTracks().forEach((track) => {
+        track.stop();
+        stream.removeTrack(track);
+      });
+    }
+    if (pcRef.current) {
+      pcRef.current.getSenders().forEach((sender) => {
+        if (sender.track && sender.track.kind === 'video') {
+          void sender.replaceTrack(null).catch(() => {});
+        }
+      });
+    }
+    setAudioOnlyMode(true);
+    setCamEnabled(false);
+    setNetworkHint('Consultation basculée en mode audio uniquement pour économiser la bande passante.');
   };
 
   const handleRestartConnection = () => {
@@ -617,7 +653,7 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
               onClick={toggleCam}
               disabled={audioOnlyMode}
               aria-label={camEnabled ? 'Couper la caméra' : 'Activer la caméra'}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors disabled:opacity-50 ${
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium cursor-pointer transition-colors disabled:opacity-50 ${
                 camEnabled
                   ? 'bg-[#253B2F] hover:bg-[#2E4A3B] text-[#F8F6F0]'
                   : 'bg-[#8B2626] hover:bg-[#A12E2E] text-[#FFFFFF]'
@@ -627,13 +663,24 @@ export const VideoConsultationRoom: React.FC<VideoConsultationRoomProps> = ({
               {audioOnlyMode ? 'Audio seul' : camEnabled ? 'Caméra active' : 'Caméra coupée'}
             </button>
 
+            {!audioOnlyMode && (
+              <button
+                type="button"
+                onClick={switchToAudioOnly}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs font-medium bg-[#1E261F] hover:bg-[#2A352B] text-[#E5C97B] border border-[#A68438]/45 cursor-pointer transition-colors"
+              >
+                <Mic className="w-4 h-4" />
+                Passer en audio seul
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void handleHangUp()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-[#9B2C2C] hover:bg-[#B23535] text-[#FFFFFF] cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-xs font-semibold bg-[#9B2C2C] hover:bg-[#B23535] text-[#FFFFFF] cursor-pointer"
             >
               <PhoneOff className="w-4 h-4" />
-              Raccrocher
+              Fin de l’appel
             </button>
           </>
         ) : (

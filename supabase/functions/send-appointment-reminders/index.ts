@@ -35,7 +35,7 @@ interface ReminderRow {
   recipient_role: 'patient' | 'spiritual_responsible';
   reminder_offset_minutes: 1440 | 60 | 15;
   appointment_scheduled_for: string;
-  consultation_mode: 'in_person' | 'remote';
+  consultation_mode: 'in_person' | 'remote' | 'video' | 'audio' | 'whatsapp';
   consultation_type_label: string;
   target_url: string | null;
 }
@@ -115,21 +115,29 @@ function buildReminderEmailHtml(params: {
   dateLabel: string;
   timeLabel: string;
   consultationTypeLabel: string;
-  consultationMode: 'in_person' | 'remote';
+  consultationMode: 'in_person' | 'remote' | 'video' | 'audio' | 'whatsapp';
   actionUrl: string | null;
 }): string {
   const modeText =
-    params.consultationMode === 'remote'
+    params.consultationMode === 'video'
       ? 'Visioconférence privée (à distance)'
-      : 'En présentiel à Ntoum (Gabon)';
+      : params.consultationMode === 'audio'
+        ? 'Appel audio privé (à distance)'
+        : params.consultationMode === 'whatsapp'
+          ? 'Consultation via WhatsApp'
+          : params.consultationMode === 'remote'
+            ? 'Visioconférence privée (à distance)'
+            : 'En présentiel à Ntoum (Gabon)';
   const safeOffset = escapeHtml(offsetLabel(params.offsetMinutes));
   const safeDate = escapeHtml(params.dateLabel);
   const safeTime = escapeHtml(params.timeLabel);
   const safeType = escapeHtml(params.consultationTypeLabel);
   const safeMode = escapeHtml(modeText);
   const buttonLabel =
-    params.consultationMode === 'remote'
-      ? 'Accéder à la consultation en ligne'
+    params.consultationMode === 'remote' ||
+    params.consultationMode === 'video' ||
+    params.consultationMode === 'audio'
+      ? 'Rejoindre la consultation'
       : 'Consulter mon espace';
 
   return `<!doctype html>

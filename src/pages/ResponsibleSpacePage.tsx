@@ -338,6 +338,7 @@ export const ResponsibleSpacePage: React.FC<ResponsibleSpacePageProps> = ({ init
           mode="accompaniment"
           currentUserId={user.id}
           members={members}
+          onOpenMessaging={() => setTab('messages')}
         />
       )}
 

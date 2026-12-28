@@ -294,7 +294,7 @@ export const patientRecordSchema = z.object({
 
 export const appointmentRequestSchema = z.object({
   patientId: safeUuidSchema,
-  mode: z.enum(['in_person', 'remote']),
+  mode: z.enum(['video', 'audio', 'whatsapp', 'in_person', 'remote']),
   preferredDate: z
     .string()
     .optional()
@@ -313,23 +313,61 @@ export const confidentialMessageSchema = z.object({
   body: z.string().trim().min(1, 'Le message ne peut pas être vide.').max(3000, 'Message trop long.'),
 });
 
-export const patientAccompanimentRequestSchema = z.object({
-  contactFullName: z
+export const patientAccompanimentRequestSchema = z
+  .object({
+    contactFullName: z
+      .string()
+      .trim()
+      .min(2, 'Veuillez indiquer votre nom et prénom (2 caractères min.).')
+      .max(140, 'Nom complet trop long.'),
+    contactPhone: safePhoneSchema,
+    contactEmail: z.union([z.literal(''), safeEmailSchema]).optional().nullable(),
+    contactCity: z.string().trim().max(100, 'Ville trop longue.').optional().nullable(),
+    contactCountry: z.string().trim().max(100, 'Pays trop long.').optional().nullable(),
+    preferredMode: z.enum(['video', 'audio', 'whatsapp', 'in_person', 'remote', 'undecided']),
+    categoryId: z.string().trim().optional().nullable(),
+    generalSubject: z
+      .string()
+      .trim()
+      .min(5, 'Veuillez décrire brièvement l’objet de votre demande (5 caractères min.).')
+      .max(1000, 'Texte trop long (1000 caractères max).'),
+    requestDescription: z.string().trim().max(3000, 'Description trop longue (3000 caractères max).').optional().nullable(),
+    isBwitiInitiated: z.boolean().nullable().optional(),
+    knowsTraditionalBranch: z.enum(['yes', 'no', 'unknown']).optional(),
+    traditionalBranch: z.string().trim().max(160, 'Nom de branche trop long.').optional().nullable(),
+    consultedNimaBefore: z.boolean().nullable().optional(),
+    privacyConsent: z.boolean().optional(),
+  })
+  .refine(
+    (data) => data.knowsTraditionalBranch !== 'yes' || (data.traditionalBranch ?? '').trim().length >= 2,
+    {
+      message: 'Veuillez préciser votre branche traditionnelle ou sélectionner « Je ne sais pas ».',
+      path: ['traditionalBranch'],
+    }
+  );
+
+export const consultationPrivateNoteSchema = z.object({
+  requestId: safeUuidSchema,
+  body: z
     .string()
     .trim()
-    .min(2, 'Veuillez indiquer votre nom complet (2 caractères min.).')
-    .max(140, 'Nom complet trop long.'),
-  contactPhone: safePhoneSchema,
-  contactEmail: z.union([z.literal(''), safeEmailSchema]).optional().nullable(),
-  contactCity: z.string().trim().max(100, 'Ville trop longue.').optional().nullable(),
-  contactCountry: z.string().trim().max(100, 'Pays trop long.').optional().nullable(),
-  preferredMode: z.enum(['in_person', 'remote', 'undecided']),
-  generalSubject: z
-    .string()
-    .trim()
-    .min(5, 'Veuillez décrire brièvement l’objet de votre demande (5 caractères min.).')
-    .max(1000, 'Texte trop long (1000 caractères max).'),
+    .min(2, 'Votre observation privée doit contenir au moins 2 caractères.')
+    .max(3000, 'Observation trop longue (3000 caractères max).'),
 });
+
+export const nimaAvailabilitySettingsSchema = z
+  .object({
+    workingDays: z.array(z.number().int().min(1).max(7)).min(1, 'Sélectionnez au moins un jour de consultation.'),
+    dayStartTime: z.string().regex(/^\d{2}:\d{2}$/, 'Heure de début invalide (HH:MM).'),
+    dayEndTime: z.string().regex(/^\d{2}:\d{2}$/, 'Heure de fin invalide (HH:MM).'),
+    defaultDurationMinutes: z.number().int().min(15).max(180),
+    bufferMinutes: z.number().int().min(0).max(120),
+    maxConsultationsPerDay: z.number().int().min(1).max(24),
+  })
+  .refine(
+    (d) => d.dayEndTime > d.dayStartTime,
+    'L’heure de fin doit être postérieure à l’heure de début.'
+  );
 
 export const patientReplySchema = z.object({
   requestId: safeUuidSchema,

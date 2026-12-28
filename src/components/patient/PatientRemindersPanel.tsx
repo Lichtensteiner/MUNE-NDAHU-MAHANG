@@ -17,6 +17,10 @@ import {
   formatReminderReasonLabel,
   type AppointmentReminderItem,
 } from '../../services/reminderService';
+import {
+  formatConsultationModeShort,
+  isWebRtcConsultationMode,
+} from '../../utils/consultationSchedule';
 
 interface PatientRemindersPanelProps {
   onOpenRemoteConsultation: (appointmentId: string) => void;
@@ -77,8 +81,9 @@ export const PatientRemindersPanel: React.FC<PatientRemindersPanelProps> = ({
         <div className="p-4 bg-[#EFECE4] dark:bg-[#161B16] border border-[#A68438]/55 rounded-xl flex items-start gap-3 text-[#5C4033] dark:text-[#C9C2B2]">
           <AlertTriangle className="w-4 h-4 text-[#A68438] shrink-0 mt-0.5" />
           <p>
-            Les rappels automatiques attendent l’exécution manuelle de la migration{' '}
-            <span className="font-mono">202612300001_appointment_reminders_and_cron.sql</span> dans
+            Les rappels automatiques attendent l’exécution manuelle des migrations{' '}
+            <span className="font-mono">202612300001_appointment_reminders_and_cron.sql</span> et{' '}
+            <span className="font-mono">202701090001_spiritual_consultation_upgrade.sql</span> dans
             Supabase SQL Editor.
           </p>
         </div>
@@ -134,9 +139,7 @@ export const PatientRemindersPanel: React.FC<PatientRemindersPanelProps> = ({
                     </p>
                     <p>
                       <strong>Mode :</strong>{' '}
-                      {rem.consultation_mode === 'remote'
-                        ? 'Visioconférence (à distance)'
-                        : 'Présentiel à Ntoum'}
+                      {formatConsultationModeShort(rem.consultation_mode)}
                     </p>
                     <p className="text-[11px] text-[#78655A] inline-flex items-center gap-1 tabular-nums">
                       <Clock className="w-3 h-3" />
@@ -144,7 +147,7 @@ export const PatientRemindersPanel: React.FC<PatientRemindersPanelProps> = ({
                     </p>
                   </div>
 
-                  {rem.consultation_mode === 'remote' && (
+                  {isWebRtcConsultationMode(rem.consultation_mode) && (
                     <button
                       type="button"
                       onClick={() => onOpenRemoteConsultation(rem.appointment_id)}
@@ -186,7 +189,7 @@ export const PatientRemindersPanel: React.FC<PatientRemindersPanelProps> = ({
                     </p>
                     <p className="text-[11px] text-[#78655A] tabular-nums">
                       RDV : {apptParts.dateLabel} à {apptParts.timeLabel} ·{' '}
-                      {rem.consultation_mode === 'remote' ? 'Visioconférence' : 'Présentiel'}
+                      {formatConsultationModeShort(rem.consultation_mode)}
                     </p>
                     {rem.status === 'cancelled' && rem.cancel_reason && (
                       <p className="text-[11px] text-[#78655A] italic">
@@ -211,7 +214,7 @@ export const PatientRemindersPanel: React.FC<PatientRemindersPanelProps> = ({
                     <span className={`px-2 py-0.5 rounded-full border text-[10px] font-medium ${meta.badgeClass}`}>
                       {meta.label}
                     </span>
-                    {rem.consultation_mode === 'remote' && rem.status === 'sent' && (
+                    {isWebRtcConsultationMode(rem.consultation_mode) && rem.status === 'sent' && (
                       <button
                         type="button"
                         onClick={() => onOpenRemoteConsultation(rem.appointment_id)}

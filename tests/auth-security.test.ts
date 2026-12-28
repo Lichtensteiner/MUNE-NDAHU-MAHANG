@@ -2580,7 +2580,7 @@ function runTests() {
   assert.ok(patientPageText.includes("isTableUnavailable('private_messages')"));
 
   // 35. Circuit de suivi des demandes patients & salle de visioconférence WebRTC sécurisée
-  assert.equal(PATIENT_REQUEST_STATUS_ORDER.length, 10);
+  assert.equal(PATIENT_REQUEST_STATUS_ORDER.length, 12);
   for (const st of PATIENT_REQUEST_STATUS_ORDER) {
     assert.ok(PATIENT_REQUEST_STATUS_META[st]?.label, `Libellé manquant pour le statut ${st}`);
   }

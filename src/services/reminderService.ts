@@ -185,20 +185,29 @@ export function computeExpectedReminders(params: {
   const nowMs = params.nowIso ? new Date(params.nowIso).getTime() : Date.now();
   if (apptMs <= nowMs) return [];
 
+  const isWebRtc =
+    params.consultationMode === 'video' ||
+    params.consultationMode === 'audio' ||
+    params.consultationMode === 'remote';
+
   const typeLabel =
-    params.consultationMode === 'remote'
-      ? 'Consultation spirituelle à distance'
-      : 'Consultation spirituelle en présentiel';
+    params.consultationMode === 'video'
+      ? 'Consultation spirituelle (visioconférence)'
+      : params.consultationMode === 'audio'
+        ? 'Consultation spirituelle (appel audio)'
+        : params.consultationMode === 'whatsapp'
+          ? 'Consultation spirituelle (WhatsApp)'
+          : params.consultationMode === 'remote'
+            ? 'Consultation spirituelle à distance'
+            : 'Consultation spirituelle en présentiel';
 
-  const patientUrl =
-    params.consultationMode === 'remote'
-      ? `/espace-patient?tab=consultations&appointment=${params.appointmentId}`
-      : '/espace-patient?tab=rdv';
+  const patientUrl = isWebRtc
+    ? `/espace-patient?tab=consultations&appointment=${params.appointmentId}`
+    : '/espace-patient?tab=rdv';
 
-  const dirUrl =
-    params.consultationMode === 'remote'
-      ? `/espace-direction-spirituelle?tab=consultations&appointment=${params.appointmentId}`
-      : '/espace-direction-spirituelle?tab=agenda';
+  const dirUrl = isWebRtc
+    ? `/espace-direction-spirituelle?tab=consultations&appointment=${params.appointmentId}`
+    : '/espace-direction-spirituelle?tab=agenda';
 
   const drafts: PlannedReminderDraft[] = [];
 

@@ -6,30 +6,41 @@ import {
   patientAccompanimentRequestSchema,
   patientReplySchema,
 } from '../utils/validation';
+import {
+  DEFAULT_CONSULTATION_CATEGORIES,
+  isWebRtcConsultationMode,
+} from '../utils/consultationSchedule';
 import type {
   AppointmentAvailability,
   AppointmentItem,
+  ConsultationCategory,
+  ConsultationPrivateNote,
   ManagedOnlineConsultation,
+  NimaAvailabilitySettings,
+  NimaBlockedPeriod,
   OnlineConsultationStatus,
   PatientAccompanimentRequest,
   PatientRequestHistoryItem,
   PatientRequestStatus,
   PreferredContactMode,
+  TraditionalBranchKnowledge,
   VideoRoomAccessInfo,
   WorkflowUserNotification,
 } from '../types/domain';
 
 export const PATIENT_REQUEST_STATUS_ORDER: PatientRequestStatus[] = [
   'new_request',
-  'admin_review',
-  'awaiting_spiritual_decision',
+  'awaiting_review',
   'additional_info_requested',
+  'awaiting_consultant_reply',
   'accepted',
   'refused',
   'appointment_proposed',
   'appointment_confirmed',
-  'accompaniment_in_progress',
-  'closed',
+  'rescheduled',
+  'consultation_in_progress',
+  'consultation_completed',
+  'cancelled',
 ];
 
 export const PATIENT_REQUEST_STATUS_META: Record<
@@ -42,6 +53,12 @@ export const PATIENT_REQUEST_STATUS_META: Record<
     badgeClass: 'bg-[#A68438]/15 text-[#7A5E1F] dark:text-[#E5C97B] border-[#A68438]/40',
     stepIndex: 0,
   },
+  awaiting_review: {
+    label: 'En attente d’examen',
+    shortLabel: 'À examiner',
+    badgeClass: 'bg-[#EFECE4] dark:bg-[#222922] text-[#5C4033] dark:text-[#D5CFC2] border-[#DFDAD0] dark:border-[#34463B]',
+    stepIndex: 1,
+  },
   admin_review: {
     label: 'Vérification administrative',
     shortLabel: 'Vérification',
@@ -49,14 +66,20 @@ export const PATIENT_REQUEST_STATUS_META: Record<
     stepIndex: 1,
   },
   awaiting_spiritual_decision: {
-    label: 'En attente de décision spirituelle',
-    shortLabel: 'Décision spirituelle',
+    label: 'En attente de décision du Nima',
+    shortLabel: 'En attente Nima',
     badgeClass: 'bg-[#A68438]/20 text-[#6F5219] dark:text-[#E5C97B] border-[#A68438]/50',
     stepIndex: 2,
   },
   additional_info_requested: {
     label: 'Informations complémentaires demandées',
     shortLabel: 'Infos demandées',
+    badgeClass: 'bg-[#FFF3E0] dark:bg-[#2D2112] text-[#9A4E00] dark:text-[#F6C177] border-[#D9822B]/40',
+    stepIndex: 2,
+  },
+  awaiting_consultant_reply: {
+    label: 'En attente de réponse du consultant',
+    shortLabel: 'Réponse attendue',
     badgeClass: 'bg-[#FFF3E0] dark:bg-[#2D2112] text-[#9A4E00] dark:text-[#F6C177] border-[#D9822B]/40',
     stepIndex: 2,
   },
@@ -73,7 +96,7 @@ export const PATIENT_REQUEST_STATUS_META: Record<
     stepIndex: 3,
   },
   appointment_proposed: {
-    label: 'Rendez-vous proposé',
+    label: 'En attente de confirmation du rendez-vous',
     shortLabel: 'RDV proposé',
     badgeClass: 'bg-[#A68438]/15 text-[#7A5E1F] dark:text-[#E5C97B] border-[#A68438]/45',
     stepIndex: 4,
@@ -84,11 +107,35 @@ export const PATIENT_REQUEST_STATUS_META: Record<
     badgeClass: 'bg-[#1B4332]/20 text-[#1B4332] dark:text-[#86C8A5] border-[#1B4332]/45',
     stepIndex: 5,
   },
+  rescheduled: {
+    label: 'Reportée',
+    shortLabel: 'Reportée',
+    badgeClass: 'bg-[#A68438]/20 text-[#6F5219] dark:text-[#E5C97B] border-[#A68438]/45',
+    stepIndex: 4,
+  },
+  consultation_in_progress: {
+    label: 'Consultation en cours',
+    shortLabel: 'En cours',
+    badgeClass: 'bg-[#1B4332] text-[#F8F6F0] border-[#A68438]/55',
+    stepIndex: 6,
+  },
   accompaniment_in_progress: {
     label: 'Accompagnement en cours',
     shortLabel: 'En accompagnement',
     badgeClass: 'bg-[#1B4332] text-[#F8F6F0] border-[#A68438]/55',
     stepIndex: 6,
+  },
+  consultation_completed: {
+    label: 'Consultation terminée',
+    shortLabel: 'Terminée',
+    badgeClass: 'bg-[#EFECE4] dark:bg-[#1E241E] text-[#5C4033] dark:text-[#B4ACA0] border-[#DFDAD0] dark:border-[#2C3F33]',
+    stepIndex: 7,
+  },
+  cancelled: {
+    label: 'Annulée',
+    shortLabel: 'Annulée',
+    badgeClass: 'bg-[#FFF5F5] dark:bg-[#261616] text-[#8B2626] dark:text-[#F5B7B1] border-[#9B2C2C]/35',
+    stepIndex: 7,
   },
   closed: {
     label: 'Dossier clôturé',
@@ -182,7 +229,7 @@ export function canJoinVideoConsultation(appt: {
   status: string;
   consultation_status?: string | null;
 }): boolean {
-  if (appt.consultation_mode !== 'remote') return false;
+  if (!isWebRtcConsultationMode(appt.consultation_mode)) return false;
   const resolved = resolveConsultationStatus(appt);
   return (
     resolved === 'confirmed' ||
@@ -271,7 +318,14 @@ export async function submitPatientAccompanimentRequest(input: {
   contactCity?: string | null;
   contactCountry?: string | null;
   preferredMode: PreferredContactMode;
+  categoryId?: string | null;
   generalSubject: string;
+  requestDescription?: string | null;
+  isBwitiInitiated?: boolean | null;
+  knowsTraditionalBranch?: TraditionalBranchKnowledge;
+  traditionalBranch?: string | null;
+  consultedNimaBefore?: boolean | null;
+  privacyConsent?: boolean;
 }): Promise<PatientAccompanimentRequest> {
   if (!supabase) throw new Error('Client Supabase non initialisé.');
   const parsed = patientAccompanimentRequestSchema.safeParse(input);
@@ -279,18 +333,62 @@ export async function submitPatientAccompanimentRequest(input: {
     throw new Error(getFirstZodErrorMessage(parsed.error));
   }
 
-  const { data, error } = await supabase.rpc('submit_patient_request', {
+  // Essayer d'abord la RPC enrichie (202701090001)
+  const v2 = await supabase.rpc('submit_consultation_request_v2', {
     _contact_full_name: parsed.data.contactFullName,
     _contact_phone: parsed.data.contactPhone || null,
     _contact_email: parsed.data.contactEmail || null,
     _contact_city: parsed.data.contactCity || null,
     _contact_country: parsed.data.contactCountry || null,
     _preferred_mode: parsed.data.preferredMode,
+    _category_id:
+      parsed.data.categoryId && !parsed.data.categoryId.startsWith('default-')
+        ? parsed.data.categoryId
+        : null,
     _general_subject: parsed.data.generalSubject,
+    _request_description: parsed.data.requestDescription || null,
+    _is_bwiti_initiated: parsed.data.isBwitiInitiated ?? null,
+    _knows_traditional_branch: parsed.data.knowsTraditionalBranch ?? 'unknown',
+    _traditional_branch:
+      parsed.data.knowsTraditionalBranch === 'yes' ? parsed.data.traditionalBranch || null : null,
+    _consulted_nima_before: parsed.data.consultedNimaBefore ?? null,
+    _privacy_consent: Boolean(parsed.data.privacyConsent),
   });
 
-  if (error) throw new Error(formatWorkflowError(error));
-  return data as PatientAccompanimentRequest;
+  if (!v2.error) {
+    return v2.data as PatientAccompanimentRequest;
+  }
+
+  // Repli rétrocompatible si 202701090001 n'est pas encore appliquée manuellement
+  if (isWorkflowMigrationPendingError(v2.error)) {
+    const legacyMode =
+      parsed.data.preferredMode === 'in_person'
+        ? 'in_person'
+        : parsed.data.preferredMode === 'undecided'
+          ? 'undecided'
+          : 'remote';
+    const legacySubject = [
+      parsed.data.generalSubject,
+      parsed.data.requestDescription ? `— ${parsed.data.requestDescription.slice(0, 350)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 990);
+
+    const { data, error } = await supabase.rpc('submit_patient_request', {
+      _contact_full_name: parsed.data.contactFullName,
+      _contact_phone: parsed.data.contactPhone || null,
+      _contact_email: parsed.data.contactEmail || null,
+      _contact_city: parsed.data.contactCity || null,
+      _contact_country: parsed.data.contactCountry || null,
+      _preferred_mode: legacyMode,
+      _general_subject: legacySubject,
+    });
+    if (error) throw new Error(formatWorkflowError(error));
+    return data as PatientAccompanimentRequest;
+  }
+
+  throw new Error(formatWorkflowError(v2.error));
 }
 
 export async function adminProcessPatientRequest(input: {
@@ -335,16 +433,20 @@ export async function replyToPatientRequest(input: {
 export async function spiritualDecidePatientRequest(input: {
   requestId: string;
   action:
+    | 'mark_review'
     | 'accept'
     | 'refuse'
     | 'request_info'
     | 'propose_appointment'
+    | 'reschedule'
+    | 'cancel'
     | 'assign_companion'
     | 'start_accompaniment'
+    | 'complete'
     | 'close';
   message?: string;
   proposedDate?: string;
-  consultationMode?: 'in_person' | 'remote';
+  consultationMode?: 'video' | 'audio' | 'whatsapp' | 'in_person' | 'remote';
   companionId?: string | null;
   companionConsented?: boolean;
 }): Promise<PatientAccompanimentRequest> {
@@ -354,12 +456,27 @@ export async function spiritualDecidePatientRequest(input: {
     _action: input.action,
     _message: input.message?.trim() || null,
     _proposed_date: input.proposedDate ? new Date(input.proposedDate).toISOString() : null,
-    _consultation_mode: input.consultationMode ?? 'remote',
+    _consultation_mode: input.consultationMode ?? 'video',
     _companion_id: input.companionId || null,
     _companion_consented: Boolean(input.companionConsented),
   });
   if (error) throw new Error(formatWorkflowError(error));
   return data as PatientAccompanimentRequest;
+}
+
+export async function consultantAppointmentAction(input: {
+  appointmentId: string;
+  action: 'request_reschedule' | 'cancel';
+  reason: string;
+}): Promise<AppointmentItem> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { data, error } = await supabase.rpc('consultant_appointment_action', {
+    _appointment_id: input.appointmentId,
+    _action: input.action,
+    _reason: input.reason.trim(),
+  });
+  if (error) throw new Error(formatWorkflowError(error));
+  return data as AppointmentItem;
 }
 
 export async function respondToProposedAppointment(input: {
@@ -536,3 +653,164 @@ export async function markWorkflowNotificationRead(notificationId: string): Prom
     .update({ is_read: true, read_at: new Date().toISOString() })
     .eq('id', notificationId);
 }
+
+// -----------------------------------------------------------------------------
+// 5. CATÉGORIES ADMINISTRABLES (REPLI PROPRE AVANT MIGRATION 202701090001)
+// -----------------------------------------------------------------------------
+export async function fetchConsultationCategories(options?: {
+  includeInactive?: boolean;
+}): Promise<{ items: ConsultationCategory[]; usingFallback: boolean }> {
+  if (!supabase) {
+    return { items: DEFAULT_CONSULTATION_CATEGORIES, usingFallback: true };
+  }
+  let query = supabase
+    .from('consultation_categories')
+    .select('*')
+    .order('display_order', { ascending: true });
+  if (!options?.includeInactive) {
+    query = query.eq('is_active', true);
+  }
+  const { data, error } = await query;
+  if (error || !data || data.length === 0) {
+    return { items: DEFAULT_CONSULTATION_CATEGORIES, usingFallback: true };
+  }
+  return { items: data as ConsultationCategory[], usingFallback: false };
+}
+
+export async function upsertConsultationCategory(input: {
+  id?: string | null;
+  slug?: string;
+  label: string;
+  description?: string | null;
+  defaultDurationMinutes: number;
+  supportsVideo: boolean;
+  supportsAudio: boolean;
+  supportsWhatsapp: boolean;
+  isActive: boolean;
+  displayOrder?: number;
+}): Promise<ConsultationCategory> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { data, error } = await supabase.rpc('upsert_consultation_category', {
+    _id: input.id ?? null,
+    _slug: input.slug ?? null,
+    _label: input.label.trim(),
+    _description: input.description?.trim() ?? '',
+    _default_duration_minutes: input.defaultDurationMinutes,
+    _supports_video: input.supportsVideo,
+    _supports_audio: input.supportsAudio,
+    _supports_whatsapp: input.supportsWhatsapp,
+    _is_active: input.isActive,
+    _display_order: input.displayOrder ?? 100,
+  });
+  if (error) throw new Error(formatWorkflowError(error));
+  return data as ConsultationCategory;
+}
+
+// -----------------------------------------------------------------------------
+// 6. OBSERVATIONS PRIVÉES DU NIMA (ZÉRO ACCÈS CONSULTANT / ADMINISTRATEUR)
+// -----------------------------------------------------------------------------
+export async function fetchConsultationPrivateNotes(requestId: string): Promise<{
+  items: ConsultationPrivateNote[];
+  migrationPending: boolean;
+}> {
+  if (!supabase) return { items: [], migrationPending: false };
+  const { data, error } = await supabase
+    .from('consultation_private_notes')
+    .select('*')
+    .eq('request_id', requestId)
+    .order('created_at', { ascending: false });
+  if (error) {
+    return { items: [], migrationPending: isWorkflowMigrationPendingError(error) };
+  }
+  return { items: (data ?? []) as ConsultationPrivateNote[], migrationPending: false };
+}
+
+export async function addConsultationPrivateNote(input: {
+  requestId: string;
+  body: string;
+  appointmentId?: string | null;
+}): Promise<ConsultationPrivateNote> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { data, error } = await supabase.rpc('add_consultation_private_note', {
+    _request_id: input.requestId,
+    _body: input.body.trim(),
+    _appointment_id: input.appointmentId ?? null,
+  });
+  if (error) throw new Error(formatWorkflowError(error));
+  return data as ConsultationPrivateNote;
+}
+
+// -----------------------------------------------------------------------------
+// 7. PARAMÈTRES DE DISPONIBILITÉ & PÉRIODES BLOQUÉES DU NIMA (Africa/Libreville)
+// -----------------------------------------------------------------------------
+export async function fetchNimaAvailabilitySettings(
+  responsibleId?: string
+): Promise<{ settings: NimaAvailabilitySettings | null; migrationPending: boolean }> {
+  if (!supabase) return { settings: null, migrationPending: false };
+  let query = supabase.from('nima_availability_settings').select('*').limit(1);
+  if (responsibleId) {
+    query = query.eq('responsible_id', responsibleId);
+  }
+  const { data, error } = await query;
+  if (error) {
+    return { settings: null, migrationPending: isWorkflowMigrationPendingError(error) };
+  }
+  return { settings: ((data ?? [])[0] as NimaAvailabilitySettings | undefined) ?? null, migrationPending: false };
+}
+
+export async function saveNimaAvailabilitySettings(input: {
+  workingDays: number[];
+  dayStartTime: string;
+  dayEndTime: string;
+  defaultDurationMinutes: number;
+  bufferMinutes: number;
+  maxConsultationsPerDay: number;
+}): Promise<NimaAvailabilitySettings> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { data, error } = await supabase.rpc('save_nima_availability_settings', {
+    _working_days: input.workingDays,
+    _day_start_time: input.dayStartTime,
+    _day_end_time: input.dayEndTime,
+    _default_duration_minutes: input.defaultDurationMinutes,
+    _buffer_minutes: input.bufferMinutes,
+    _max_consultations_per_day: input.maxConsultationsPerDay,
+  });
+  if (error) throw new Error(formatWorkflowError(error));
+  return data as NimaAvailabilitySettings;
+}
+
+export async function fetchNimaBlockedPeriods(): Promise<{
+  items: NimaBlockedPeriod[];
+  migrationPending: boolean;
+}> {
+  if (!supabase) return { items: [], migrationPending: false };
+  const { data, error } = await supabase
+    .from('nima_blocked_periods')
+    .select('*')
+    .gte('end_at', new Date(Date.now() - 24 * 60 * 60_000).toISOString())
+    .order('start_at', { ascending: true });
+  if (error) {
+    return { items: [], migrationPending: isWorkflowMigrationPendingError(error) };
+  }
+  return { items: (data ?? []) as NimaBlockedPeriod[], migrationPending: false };
+}
+
+export async function manageNimaBlockedPeriod(input: {
+  action: 'create' | 'delete';
+  startAt?: string;
+  endAt?: string;
+  reason?: string;
+  periodId?: string;
+}): Promise<NimaBlockedPeriod> {
+  if (!supabase) throw new Error('Client Supabase non initialisé.');
+  const { data, error } = await supabase.rpc('manage_nima_blocked_period', {
+    _action: input.action,
+    _start_at: input.startAt ? new Date(input.startAt).toISOString() : null,
+    _end_at: input.endAt ? new Date(input.endAt).toISOString() : null,
+    _reason: input.reason?.trim() || null,
+    _period_id: input.periodId ?? null,
+  });
+  if (error) throw new Error(formatWorkflowError(error));
+  return data as NimaBlockedPeriod;
+}
+

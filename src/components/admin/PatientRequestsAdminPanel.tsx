@@ -23,6 +23,7 @@ import type {
   PatientRequestStatus,
 } from '../../types/domain';
 import { formatGabonDateTime } from '../../utils/formatters';
+import { formatConsultationModeShort } from '../../utils/consultationSchedule';
 
 export const PatientRequestsAdminPanel: React.FC = () => {
   const [requests, setRequests] = useState<PatientAccompanimentRequest[]>([]);

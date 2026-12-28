@@ -29,8 +29,6 @@ export type AppointmentStatus =
   | 'accepted'
   | 'postponed'
   | 'refused'
-  | 'awaiting_payment'
-  | 'paid'
   | 'confirmed'
   | 'awaiting_consultation'
   | 'in_progress'
@@ -40,14 +38,20 @@ export type AppointmentStatus =
 
 export type PatientRequestStatus =
   | 'new_request'
+  | 'awaiting_review'
   | 'admin_review'
   | 'awaiting_spiritual_decision'
   | 'additional_info_requested'
+  | 'awaiting_consultant_reply'
   | 'accepted'
   | 'refused'
   | 'appointment_proposed'
   | 'appointment_confirmed'
+  | 'rescheduled'
+  | 'consultation_in_progress'
   | 'accompaniment_in_progress'
+  | 'consultation_completed'
+  | 'cancelled'
   | 'closed';
 
 export type OnlineConsultationStatus =
@@ -59,11 +63,17 @@ export type OnlineConsultationStatus =
   | 'cancelled'
   | 'no_show';
 
-export type PreferredContactMode = 'in_person' | 'remote' | 'undecided';
+export type PreferredContactMode =
+  | 'video'
+  | 'audio'
+  | 'whatsapp'
+  | 'in_person'
+  | 'remote'
+  | 'undecided';
 
-export type ConsultationMode = 'in_person' | 'remote';
+export type ConsultationMode = 'video' | 'audio' | 'whatsapp' | 'in_person' | 'remote';
 
-export type PaymentMethod = 'airtel_money' | 'moov_money' | 'card' | 'cash';
+export type TraditionalBranchKnowledge = 'yes' | 'no' | 'unknown';
 
 export type EditorialValidationStatus =
   | 'draft'
@@ -384,8 +394,62 @@ export interface AppointmentItem {
   consultation_started_at?: string | null;
   consultation_ended_at?: string | null;
   outcome_note?: string | null;
+  duration_minutes?: number | null;
+  whatsapp_phone?: string | null;
+  category_id?: string | null;
+  reschedule_requested_at?: string | null;
+  reschedule_note?: string | null;
+  cancelled_by?: string | null;
+  cancellation_reason?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ConsultationCategory {
+  id: string;
+  slug: string;
+  label: string;
+  description: string | null;
+  default_duration_minutes: number;
+  supports_video: boolean;
+  supports_audio: boolean;
+  supports_whatsapp: boolean;
+  is_active: boolean;
+  display_order: number;
+  updated_by?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ConsultationPrivateNote {
+  id: string;
+  request_id: string;
+  appointment_id: string | null;
+  author_id: string;
+  body: string;
+  created_at: string;
+}
+
+export interface NimaAvailabilitySettings {
+  id?: string;
+  responsible_id: string;
+  timezone: 'Africa/Libreville';
+  working_days: number[];
+  day_start_time: string;
+  day_end_time: string;
+  default_duration_minutes: number;
+  buffer_minutes: number;
+  max_consultations_per_day: number;
+  updated_at?: string;
+}
+
+export interface NimaBlockedPeriod {
+  id: string;
+  responsible_id: string;
+  start_at: string;
+  end_at: string;
+  reason: string | null;
+  created_at: string;
 }
 
 export interface PatientAccompanimentRequest {
@@ -394,11 +458,24 @@ export interface PatientAccompanimentRequest {
   patient_id: string;
   contact_full_name: string;
   contact_phone: string | null;
+  whatsapp_phone?: string | null;
   contact_email: string | null;
   contact_city: string | null;
   contact_country: string | null;
   preferred_mode: PreferredContactMode;
+  category_id?: string | null;
+  category_label?: string | null;
   general_subject: string;
+  request_description?: string | null;
+  is_bwiti_initiated?: boolean | null;
+  knows_traditional_branch?: TraditionalBranchKnowledge | null;
+  traditional_branch?: string | null;
+  consulted_nima_before?: boolean | null;
+  privacy_consent_at?: string | null;
+  reschedule_reason?: string | null;
+  cancellation_reason?: string | null;
+  cancelled_by?: string | null;
+  cancelled_at?: string | null;
   status: PatientRequestStatus;
   is_incomplete: boolean;
   duplicate_of_request_id: string | null;

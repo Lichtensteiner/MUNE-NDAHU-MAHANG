@@ -6,6 +6,7 @@ import {
   Calendar,
   ClipboardList,
   FileText,
+  HelpCircle,
   KeyRound,
   Lock,
   MessageCircle,
@@ -14,11 +15,13 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   User,
   Video,
 } from 'lucide-react';
 import { MessagingWorkspace } from '../components/messaging/MessagingWorkspace';
 import { OnlineUsersPanel } from '../components/presence/OnlineUsersPanel';
+import { ConsultationInfoPanel } from '../components/patient/ConsultationInfoPanel';
 import { PatientOnlineConsultationsPanel } from '../components/patient/PatientOnlineConsultationsPanel';
 import { PatientRemindersPanel } from '../components/patient/PatientRemindersPanel';
 import { PatientRequestsPanel } from '../components/patient/PatientRequestsPanel';
@@ -49,6 +52,7 @@ import type {
   PrivateMessage,
 } from '../types/domain';
 import { formatGabonDateTime } from '../utils/formatters';
+import { formatConsultationModeShort } from '../utils/consultationSchedule';
 
 interface PatientSpacePageProps {
   initialView?: 'dashboard' | 'video';
@@ -64,10 +68,26 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
   const [selectedVideoAppointmentId, setSelectedVideoAppointmentId] = useState<string | null>(
     requestedAppointmentId
   );
-  const [tab, setTab] = useState<'demandes' | 'rappels' | 'dossier' | 'rdv' | 'documents' | 'messages' | 'chat' | 'video'>(() => {
+  const [preselectedCategoryId, setPreselectedCategoryId] = useState<string | null>(null);
+  const [tab, setTab] = useState<
+    | 'presentation'
+    | 'demandes'
+    | 'rappels'
+    | 'dossier'
+    | 'rdv'
+    | 'documents'
+    | 'messages'
+    | 'chat'
+    | 'video'
+    | 'faq'
+  >(() => {
     if (initialView === 'video' || requestedTab === 'consultations' || requestedTab === 'video') {
       return 'video';
     }
+    if (requestedTab === 'presentation' || requestedTab === 'nima' || requestedTab === 'types') {
+      return 'presentation';
+    }
+    if (requestedTab === 'faq') return 'faq';
     if (requestedTab === 'rappels') return 'rappels';
     if (requestedTab === 'demandes') return 'demandes';
     if (requestedTab === 'rdv') return 'rdv';
@@ -92,7 +112,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
 
   const [isAdult, setIsAdult] = useState(false);
   const [intakeNotes, setIntakeNotes] = useState('');
-  const [apptMode, setApptMode] = useState<ConsultationMode>('in_person');
+  const [apptMode, setApptMode] = useState<ConsultationMode>('video');
   const [apptDate, setApptDate] = useState('');
   const [motif, setMotif] = useState('');
   const [msgText, setMsgText] = useState('');
@@ -200,21 +220,25 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
   };
 
   const TAB_TITLES: Record<typeof tab, { title: string; breadcrumb: string }> = {
-    demandes: { title: 'Suivi de mes demandes', breadcrumb: 'Accompagnement' },
-    rappels: { title: 'Mes rappels de rendez-vous', breadcrumb: 'Accompagnement' },
+    presentation: { title: 'Présentation du Nima & Types', breadcrumb: 'Consultations' },
+    demandes: { title: 'Nouvelle demande & Mes consultations', breadcrumb: 'Accompagnement' },
+    rappels: { title: 'Rappels & Notifications', breadcrumb: 'Accompagnement' },
     rdv: { title: 'Mes rendez-vous', breadcrumb: 'Accompagnement' },
-    video: { title: 'Consultation à distance', breadcrumb: 'Consultations' },
+    video: { title: 'Visioconférence & Appel audio', breadcrumb: 'Consultations' },
     chat: { title: 'Messagerie instantanée', breadcrumb: 'Consultations' },
     messages: { title: 'Échanges privés', breadcrumb: 'Consultations' },
+    faq: { title: 'Questions fréquentes', breadcrumb: 'Accompagnement' },
     dossier: { title: 'Dossier personnel & consignes', breadcrumb: 'Confidentialité' },
     documents: { title: 'Documents personnels', breadcrumb: 'Confidentialité' },
   };
 
   const navItems: WorkspaceNavItem[] = [
-    { id: 'demandes', label: 'Mes demandes', icon: <ClipboardList className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
-    { id: 'rdv', label: 'Rendez-vous', icon: <Calendar className="w-[18px] h-[18px]" />, group: 'Accompagnement', badge: appointments.length || undefined, badgeTone: 'neutral' },
-    { id: 'rappels', label: 'Rappels', icon: <BellRing className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
-    { id: 'video', label: 'Consultation à distance', icon: <Video className="w-[18px] h-[18px]" />, group: 'Consultations' },
+    { id: 'presentation', label: 'Le Nima & Types', icon: <Sparkles className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
+    { id: 'demandes', label: 'Mes consultations', icon: <ClipboardList className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
+    { id: 'rdv', label: 'Mes rendez-vous', icon: <Calendar className="w-[18px] h-[18px]" />, group: 'Accompagnement', badge: appointments.length || undefined, badgeTone: 'neutral' },
+    { id: 'rappels', label: 'Notifications & Rappels', icon: <BellRing className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
+    { id: 'faq', label: 'Questions fréquentes', icon: <HelpCircle className="w-[18px] h-[18px]" />, group: 'Accompagnement' },
+    { id: 'video', label: 'Visioconférence', icon: <Video className="w-[18px] h-[18px]" />, group: 'Consultations' },
     { id: 'chat', label: 'Messages directs', icon: <MessageCircle className="w-[18px] h-[18px]" />, group: 'Consultations', badge: unreadChatCount },
     { id: 'messages', label: 'Messagerie privée', icon: <MessageSquare className="w-[18px] h-[18px]" />, group: 'Consultations', badge: messages.length || undefined, badgeTone: 'neutral' },
     { id: 'dossier', label: 'Mon dossier & consignes', icon: <ShieldCheck className="w-[18px] h-[18px]" />, group: 'Confidentialité' },
@@ -275,10 +299,10 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
           <button
             type="button"
             onClick={() => setTab('video')}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#1D3557] text-[#F8F9FA] hover:bg-[#152842] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg bg-[#1B4332] text-[#F8F6F0] hover:bg-[#143326] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Video className="w-4 h-4" />
-            Consultation en ligne
+            Visioconférence / Audio
           </button>
         }
       />
@@ -455,10 +479,31 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
         </WorkspaceSectionCard>
       ) : (
         <>
+          {tab === 'presentation' && (
+            <ConsultationInfoPanel
+              section="presentation"
+              onStartRequest={(categoryId) => {
+                setPreselectedCategoryId(categoryId ?? null);
+                setTab('demandes');
+              }}
+            />
+          )}
+
+          {tab === 'faq' && (
+            <ConsultationInfoPanel
+              section="faq"
+              onStartRequest={(categoryId) => {
+                setPreselectedCategoryId(categoryId ?? null);
+                setTab('demandes');
+              }}
+            />
+          )}
+
           {tab === 'demandes' && (
             <PatientRequestsPanel
               profile={profile}
               appointments={appointments}
+              preselectedCategoryId={preselectedCategoryId}
               onRefreshParent={loadData}
             />
           )}
@@ -546,8 +591,10 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                       onChange={(e) => setApptMode(e.target.value as ConsultationMode)}
                       className="w-full px-3.5 py-2.5 border border-[var(--ws-border)] rounded-lg bg-[var(--ws-bg)] text-[var(--ws-text)] focus:outline-none focus:border-[#457B9D]"
                     >
+                      <option value="video">Visioconférence (privée intégrée)</option>
+                      <option value="audio">Appel audio (privé intégré)</option>
+                      <option value="whatsapp">WhatsApp</option>
                       <option value="in_person">En présentiel à Ntoum</option>
-                      <option value="remote">À distance (Visioconférence)</option>
                     </select>
                   </div>
                   <div>
@@ -604,7 +651,7 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                       <div key={a.id} className="py-3.5 first:pt-0 last:pb-0 space-y-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="font-semibold text-[var(--ws-text)]">
-                            {a.consultation_mode === 'remote' ? 'Visioconférence' : 'Présentiel Ntoum'}
+                            {formatConsultationModeShort(a.consultation_mode)}
                           </p>
                           <WorkspaceStatusText
                             tone={
@@ -614,7 +661,25 @@ export const PatientSpacePage: React.FC<PatientSpacePageProps> = ({
                                 ? 'danger'
                                 : 'warning'
                             }
-                            label={a.status}
+                            label={
+                              a.status === 'confirmed'
+                                ? 'Confirmé'
+                                : a.status === 'postponed'
+                                  ? 'Reporté'
+                                  : a.status === 'completed'
+                                    ? 'Terminé'
+                                    : a.status === 'cancelled'
+                                      ? 'Annulé'
+                                      : a.status === 'refused'
+                                        ? 'Refusé'
+                                        : a.status === 'in_progress'
+                                          ? 'En cours'
+                                          : a.status === 'accepted'
+                                            ? 'Accepté'
+                                            : a.status === 'no_show'
+                                              ? 'Absent'
+                                              : 'En attente de confirmation'
+                            }
                           />
                         </div>
                         <p className="text-[var(--ws-text-muted)]">{a.motif_summary}</p>
